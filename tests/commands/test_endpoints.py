@@ -407,3 +407,31 @@ class TestEndpointsAcyclicBoundary:
         env = '["HOLON_COHERENCE_WEB_PASSWORD=direct-tok"]\n'
         with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=env)):
             assert endpoints_mod.get_container_web_token("direct-box") == "direct-tok"
+
+
+class TestEndpointsEnvSettings:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (None, "holon-coherence-proxy"),
+            ("box", "box"),
+            ("  box  ", "box"),
+            ("", "holon-coherence-proxy"),
+            ("  ", "holon-coherence-proxy"),
+        ],
+    )
+    def test_resolve_container_name_reads_settings(
+        self, raw: str | None, expected: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if raw is None:
+            monkeypatch.delenv("HOLON_CONTAINER_NAME", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_CONTAINER_NAME", raw)
+        assert endpoints_mod._resolve_container_name() == expected
+        assert endpoints_mod._resolve_container_name("explicit") == "explicit"
+
+    def test_is_container_running_defaults_to_env_container_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_CONTAINER_NAME", "env-box")
+        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="true\n")) as mock_run:
+            assert endpoints_mod.is_container_running() is True
+        assert mock_run.call_args[0][0][-1] == "env-box"

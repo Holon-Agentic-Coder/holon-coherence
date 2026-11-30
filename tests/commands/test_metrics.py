@@ -10,9 +10,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import holon_coherence.commands.metrics as metrics_mod
 from holon_coherence.cli import main
 from holon_coherence.commands.endpoints import ExposedEndpoints
 from holon_coherence.commands.metrics import _read_offline_metrics, handle, handle_metrics, register
+from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
 from holon_coherence.mitm_addon import CumulativeMetrics
 
 
@@ -667,3 +669,73 @@ class TestOfflineTelemetryThroughput:
         ]
         for key in shared_keys:
             assert offline[key] == live_dict[key], f"{key}: offline={offline[key]} live={live_dict[key]}"
+
+
+class TestMetricsEnvSettings:
+    @pytest.mark.parametrize(
+        ("raw", "expected_port", "lookup_called"),
+        [
+            (None, 9333, True),
+            ("", 9333, True),
+            ("   ", 9333, True),
+            ("9191", 9191, False),
+            (" 9191 ", 9191, False),
+            ("abc", 8080, False),
+            ("0", 8080, False),
+            ("70000", 8080, False),
+        ],
+    )
+    def test_resolve_target_port_reads_settings(
+        self, raw: str | None, expected_port: int, lookup_called: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if raw is None:
+            monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_PROXY_PORT", raw)
+        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=9333) as mock_lookup:
+            assert metrics_mod._resolve_target_port(None, None, "box") == expected_port
+        assert mock_lookup.called is lookup_called
+
+    def test_resolve_target_port_explicit_arguments_win_over_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
+        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=9333) as mock_lookup:
+            assert metrics_mod._resolve_target_port(argparse.Namespace(port=7001), 7002, "box") == 7001
+            assert metrics_mod._resolve_target_port(None, 7002, "box") == 7002
+        mock_lookup.assert_not_called()
+
+    def test_resolve_target_port_defaults_when_mapped_port_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
+        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=None):
+            assert metrics_mod._resolve_target_port(None, None, "box") == 8080
+
+    def test_offline_candidates_start_with_trimmed_wire_log_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tried: list[str] = []
+
+        def record(wire_log_dir: str) -> None:
+            tried.append(wire_log_dir)
+
+        monkeypatch.setenv("WIRE_LOG_DIR", f"  {tmp_path}  ")
+        with patch("holon_coherence.commands.metrics.read_offline_metrics", side_effect=record):
+            assert metrics_mod._find_and_read_offline_metrics() is None
+        assert tried[:2] == [str(tmp_path), DEFAULT_WIRE_LOG_DIR]
+
+        tried.clear()
+        monkeypatch.setenv("WIRE_LOG_DIR", "   ")
+        with patch("holon_coherence.commands.metrics.read_offline_metrics", side_effect=record):
+            assert metrics_mod._find_and_read_offline_metrics() is None
+        assert tried[0] == DEFAULT_WIRE_LOG_DIR
+        assert all(entry.strip() for entry in tried)
+
+    def test_blank_wire_log_dir_does_not_enable_offline_lookup(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("WIRE_LOG_DIR", "   ")
+        with (
+            patch("holon_coherence.commands.metrics._query_live_proxy_metrics", return_value=None),
+            patch("holon_coherence.commands.metrics.read_offline_metrics") as mock_offline,
+        ):
+            assert handle_metrics(port=8080) == 1
+        mock_offline.assert_not_called()
+        assert "PROXY STATUS: DOWN / UNREACHABLE (Port: 8080)" in capsys.readouterr().out
