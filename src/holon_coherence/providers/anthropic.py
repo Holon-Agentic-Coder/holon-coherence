@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from holon_coherence.providers._common import (
     TokenCounts,
@@ -15,10 +15,7 @@ from holon_coherence.providers._common import (
     merge_consecutive_roles,
     safe_int,
 )
-from holon_coherence.providers.base import ProviderFormat
-
-if TYPE_CHECKING:
-    from holon_coherence.payload_cleaner import JSONContextCleaner
+from holon_coherence.providers.base import ContextCleaner, ProviderFormat
 
 logger = logging.getLogger(__name__)
 
@@ -507,7 +504,7 @@ class AnthropicProvider(ProviderFormat):
 
     def clean(
         self,
-        cleaner: JSONContextCleaner,
+        cleaner: ContextCleaner,
         payload: dict[str, Any],
         seen_content_hashes: dict[str, tuple[int, str]],
         stats: dict[str, int] | None = None,
