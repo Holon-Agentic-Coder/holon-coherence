@@ -90,12 +90,20 @@ passes the rest of the host environment through unchanged, so the client authent
 (for example `OPENAI_API_KEY`) or native host auth; `HOLON_AGENT_KEY` is mapped to vendor keys only by the agent
 commands (`holon-coherence run-agent <agent>` and the `holon-coherence <agent>` aliases). Every turn is recorded in
 `~/.holon/logs` (`transactions.jsonl` plus per-turn `turn_*.json` files), the host directory
-`holon-coherence start` mounts as the container's `WIRE_LOG_DIR`:
+`holon-coherence start` mounts as the container's `WIRE_LOG_DIR`. Disk usage there is bounded: only the newest 500
+`turn_*.json` files are kept, and once `transactions.jsonl` exceeds 5 MiB it rotates to a single `transactions.jsonl.1`
+backup (replacing the previous backup) that the directory readers also read, backup first: the offline fallback of
+`holon-coherence metrics` and `holon-coherence ab-test` when it loads a wire-log directory. `--trace-file` reads only
+the file it is given, so if the log rotated during the two passes, concatenate `transactions.jsonl.1` and
+`transactions.jsonl` in that order and score the combined file; records older than the backup are no longer on disk:
 
 ```bash
-# Start from a stopped proxy and an empty log so the scorecard pairs only these two passes (the old log is kept)
+# Start from a stopped proxy and an empty log so the scorecard pairs only these two passes. The old log and its
+# rotated backup are kept under timestamped names, so a transactions.jsonl.1 seen afterwards is from this session
 holon-coherence stop
-mv ~/.holon/logs/transactions.jsonl ~/.holon/logs/transactions.$(date +%s).jsonl 2>/dev/null || true
+stamp=$(date +%s)
+mv ~/.holon/logs/transactions.jsonl.1 ~/.holon/logs/transactions.$stamp.jsonl.1 2>/dev/null || true
+mv ~/.holon/logs/transactions.jsonl ~/.holon/logs/transactions.$stamp.jsonl 2>/dev/null || true
 
 # Baseline: passive monitoring, no optimisation
 holon-coherence start --passive -d
@@ -117,8 +125,10 @@ holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl
 > Therefore, running `holon-coherence metrics --json` after `holon-coherence stop && holon-coherence start -d` reports
 > only the metrics captured during the second (optimised) pass unless captured prior to the restart. To generate the
 > authentic paired baseline-vs-optimised scorecard reading across both passes, use
-> `holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl`, which processes the append-only JSONL wire log
-> recording both passes.
+> `holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl`, which processes the JSONL wire log recording
+> both passes. That file holds both passes only while it stays under the 5 MiB rotation threshold; if a
+> `transactions.jsonl.1` backup appeared during the passes, score the concatenation of the backup and the current log as
+> described above.
 
 #### Tier 4: End-to-End Agent A/B Test (Arbitrary Agents & Models)
 

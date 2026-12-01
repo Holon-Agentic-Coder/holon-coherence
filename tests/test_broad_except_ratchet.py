@@ -24,7 +24,8 @@ BROAD_EXCEPT_CAPS: dict[str, int] = {
     "src/holon_coherence/proxy/steps/record_metrics.py": 1,
     "src/holon_coherence/proxy/steps/sse_tap.py": 1,
     "src/holon_coherence/proxy/steps/wire_record.py": 1,
-    "src/holon_coherence/proxy/wire_log.py": 3,
+    "src/holon_coherence/proxy/wire_log.py": 1,
+    "src/holon_coherence/proxy/wire_log_store.py": 2,
     "src/holon_coherence/rag_indexer.py": 2,
 }
 

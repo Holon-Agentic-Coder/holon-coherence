@@ -2,14 +2,9 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
-import contextlib
-import json
 import logging
-import os
-import re
 import sys
 import threading
-import uuid
 from typing import Any
 
 try:
@@ -18,6 +13,7 @@ except ImportError:
     ctx = None
 
 from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.proxy.wire_log_store import persist_transaction
 from holon_coherence.settings import DEFAULT_WIRE_LOG_MAX_PENDING, CoherenceSettings
 
 __all__ = [
@@ -107,35 +103,7 @@ def _get_wire_log_executor() -> concurrent.futures.ThreadPoolExecutor:
 
 
 def _write_transaction_sync(record: dict[str, Any], wire_log_dir: str) -> None:
-    try:
-        os.makedirs(wire_log_dir, mode=0o700, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(wire_log_dir, 0o700)
-        safe_turn_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(record.get("turn_id", 0)))
-        safe_flow_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(record.get("flow_id", "flow")))
-        filepath = os.path.join(wire_log_dir, f"turn_{safe_turn_id}_{safe_flow_id}.json")
-        tmp_filepath = f"{filepath}.{uuid.uuid4().hex[:6]}.tmp"
-        try:
-            fd = os.open(tmp_filepath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(record, f, indent=2, ensure_ascii=False, default=str)
-            with contextlib.suppress(OSError):
-                os.chmod(tmp_filepath, 0o600)
-            os.replace(tmp_filepath, filepath)
-            with contextlib.suppress(OSError):
-                os.chmod(filepath, 0o600)
-        except Exception:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_filepath)
-            raise
-        jsonl_path = os.path.join(wire_log_dir, "transactions.jsonl")
-        j_fd = os.open(jsonl_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(j_fd, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-        with contextlib.suppress(OSError):
-            os.chmod(jsonl_path, 0o600)
-    except Exception as exc:
-        logger.warning("Failed to persist wire log transaction: %s", exc)
+    persist_transaction(record, wire_log_dir)
 
 
 def dump_wire_transaction(record: dict[str, Any], wire_log_dir: str | None = None) -> concurrent.futures.Future:

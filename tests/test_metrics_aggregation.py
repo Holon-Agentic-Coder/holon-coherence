@@ -7,11 +7,14 @@ import tokenize
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from holon_coherence.ab_testing.evaluation import (
     ABComparisonScorecard,
     AbEvaluation,
     AbRun,
 )
+from holon_coherence.metrics import aggregation
 from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,
     _compute_metrics_summary,
@@ -376,3 +379,95 @@ def test_metrics_and_ab_testing_files_are_self_documenting() -> None:
 
     assert not docstring_violations, f"Docstrings found in self-doc scope: {docstring_violations}"
     assert not comment_violations, f"Disallowed comments found in self-doc scope: {comment_violations}"
+
+
+def _usage_record(turn_id: str, input_tokens: int, cache_action: str) -> dict[str, object]:
+    return {
+        "turn_id": turn_id,
+        "cache_action": cache_action,
+        "response": {"usage": {"input_tokens": input_tokens, "output_tokens": 10}},
+    }
+
+
+def _write_jsonl(path: Path, records: list[dict[str, object]], prefix: str = "") -> None:
+    path.write_text(prefix + "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+
+def test_read_offline_metrics_reads_rotated_backup_then_current(tmp_path: Path) -> None:
+    _write_jsonl(
+        tmp_path / "transactions.jsonl.1", [_usage_record("turn-1", 100, "HIT"), _usage_record("turn-2", 200, "HIT")]
+    )
+    _write_jsonl(tmp_path / "transactions.jsonl", [_usage_record("turn-3", 400, "MISS")])
+
+    summary = read_offline_metrics(str(tmp_path))
+
+    assert summary is not None
+    assert summary["total_requests"] == 3
+    assert summary["total_turns"] == 3
+    assert summary["cache_hits"] == 2
+    assert summary["cache_misses"] == 1
+    assert summary["total_input_tokens"] == 700
+    assert summary["total_output_tokens"] == 30
+    assert summary["source"] == "offline_wire_log"
+
+
+def test_read_offline_metrics_feeds_backup_records_before_current_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_jsonl(
+        tmp_path / "transactions.jsonl", [_usage_record("turn-3", 1, "MISS"), _usage_record("turn-4", 1, "MISS")]
+    )
+    _write_jsonl(
+        tmp_path / "transactions.jsonl.1", [_usage_record("turn-1", 1, "HIT"), _usage_record("turn-2", 1, "HIT")]
+    )
+    seen_turn_ids: list[str] = []
+    real_process_usage = aggregation._process_record_usage
+
+    def recording_process_usage(record: dict[str, object], state: object) -> tuple[int, int, int]:
+        seen_turn_ids.append(str(record["turn_id"]))
+        return real_process_usage(record, state)
+
+    monkeypatch.setattr(aggregation, "_process_record_usage", recording_process_usage)
+
+    assert read_offline_metrics(str(tmp_path)) is not None
+    assert seen_turn_ids == ["turn-1", "turn-2", "turn-3", "turn-4"]
+
+
+def test_read_offline_metrics_reads_backup_when_current_is_absent_or_blank(tmp_path: Path) -> None:
+    _write_jsonl(tmp_path / "transactions.jsonl.1", [_usage_record("turn-1", 100, "HIT")])
+
+    backup_only = read_offline_metrics(str(tmp_path))
+    (tmp_path / "transactions.jsonl").write_text("\n", encoding="utf-8")
+    backup_with_blank_current = read_offline_metrics(str(tmp_path))
+
+    assert backup_only is not None
+    assert backup_only["total_requests"] == 1
+    assert backup_only["total_input_tokens"] == 100
+    assert backup_with_blank_current == backup_only
+
+
+def test_read_offline_metrics_skips_unparseable_lines_in_backup_and_current(tmp_path: Path) -> None:
+    _write_jsonl(
+        tmp_path / "transactions.jsonl.1", [_usage_record("turn-1", 100, "HIT")], prefix="{truncated\n[1, 2]\n"
+    )
+    _write_jsonl(tmp_path / "transactions.jsonl", [_usage_record("turn-2", 200, "MISS")], prefix="not json\n\n")
+
+    summary = read_offline_metrics(str(tmp_path))
+
+    assert summary is not None
+    assert summary["total_requests"] == 2
+    assert summary["total_input_tokens"] == 300
+
+
+def test_read_offline_metrics_is_none_when_backup_and_current_yield_no_records(tmp_path: Path) -> None:
+    (tmp_path / "transactions.jsonl.1").write_text("not json\n\n", encoding="utf-8")
+    (tmp_path / "transactions.jsonl").write_text("   \n", encoding="utf-8")
+
+    assert read_offline_metrics(str(tmp_path)) is None
+
+
+def test_read_offline_metrics_is_none_when_a_log_cannot_be_decoded(tmp_path: Path) -> None:
+    _write_jsonl(tmp_path / "transactions.jsonl.1", [_usage_record("turn-1", 100, "HIT")])
+    (tmp_path / "transactions.jsonl").write_bytes(b"\xff\xfe\xfa\n")
+
+    assert read_offline_metrics(str(tmp_path)) is None

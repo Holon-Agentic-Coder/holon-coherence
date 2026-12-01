@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.proxy import wire_log
 from holon_coherence.proxy.wire_log import (
     WIRE_LOG_MAX_PENDING,
     _pending_wire_log_futures,
@@ -24,6 +25,7 @@ from holon_coherence.proxy.wire_log import (
     is_wire_logging_enabled,
     log_telemetry,
 )
+from holon_coherence.proxy.wire_log_store import MAX_TRANSACTIONS_JSONL_BYTES, MAX_TURN_FILES
 
 
 def test_is_wire_logging_enabled(monkeypatch) -> None:
@@ -217,3 +219,35 @@ def test_wire_log_env_resolution_is_dynamic_without_import_freeze(
     dump_wire_transaction({"turn_id": 2, "flow_id": "written"}).result(timeout=5)
     flush_wire_logs(timeout=5.0)
     assert (dir_b / "turn_2_written.json").is_file()
+
+
+def test_write_transaction_sync_delegates_to_the_wire_log_store(tmp_path: Path, monkeypatch) -> None:
+    delegated_calls: list[tuple[dict[str, object], str]] = []
+    monkeypatch.setattr(
+        wire_log, "persist_transaction", lambda record, wire_dir: delegated_calls.append((record, wire_dir))
+    )
+    record = {"turn_id": 1, "flow_id": "delegated"}
+
+    assert wire_log._write_transaction_sync(record, str(tmp_path)) is None
+
+    assert delegated_calls == [(record, str(tmp_path))]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_dump_wire_transaction_keeps_wire_log_directory_bounded(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
+    for idx in range(MAX_TURN_FILES + 20):
+        seeded = tmp_path / f"turn_{idx:04d}_seed.json"
+        seeded.write_text("{}", encoding="utf-8")
+        os.utime(seeded, ns=(1_700_000_000_000_000_000 + idx, 1_700_000_000_000_000_000 + idx))
+    (tmp_path / "transactions.jsonl").write_bytes(b"x" * MAX_TRANSACTIONS_JSONL_BYTES + b"\n")
+
+    dump_wire_transaction({"turn_id": 7, "flow_id": "bounded"}, wire_log_dir=str(tmp_path)).result(timeout=5.0)
+    flush_wire_logs(timeout=5.0)
+
+    turn_files = sorted(p.name for p in tmp_path.glob("turn_*.json"))
+    assert len(turn_files) == MAX_TURN_FILES
+    assert "turn_7_bounded.json" in turn_files
+    assert turn_files[0] == "turn_0021_seed.json"
+    assert not (tmp_path / "transactions.jsonl").exists()
+    assert (tmp_path / "transactions.jsonl.1").read_bytes().endswith(b'{"turn_id": 7, "flow_id": "bounded"}\n')
