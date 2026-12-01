@@ -19,7 +19,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 MAX_TURN_FILES = 500
-MAX_TRANSACTIONS_JSONL_BYTES = 5 * 1024 * 1024
+MAX_TRANSACTIONS_JSONL_BYTES = 256 * 1024 * 1024
 TRANSACTIONS_JSONL_FILENAME = "transactions.jsonl"
 TRANSACTIONS_JSONL_BACKUP_FILENAME = f"{TRANSACTIONS_JSONL_FILENAME}.1"
 TURN_FILE_PREFIX = "turn_"
@@ -85,18 +85,28 @@ def _prune_oldest_turn_files(wire_log_dir: str) -> None:
             turn_files = sorted(
                 (entry.stat(follow_symlinks=False).st_mtime_ns, entry.name) for entry in entries if _is_turn_file(entry)
             )
-        for _, name in turn_files[: max(0, len(turn_files) - MAX_TURN_FILES)]:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(os.path.join(wire_log_dir, name))
     except FileNotFoundError:
         return
     except (OSError, ValueError) as exc:
         logger.warning("Failed to prune wire log turn files: %s", exc)
+        return
+    failures: list[Exception] = []
+    for _, name in turn_files[: max(0, len(turn_files) - MAX_TURN_FILES)]:
+        try:
+            os.unlink(os.path.join(wire_log_dir, name))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            failures.append(exc)
+    if failures:
+        logger.warning("Failed to prune %d wire log turn files; first error: %s", len(failures), failures[0])
 
 
 def write_transaction(record: dict[str, Any], wire_log_dir: str) -> None:
+    directory_ready = False
     try:
         os.makedirs(wire_log_dir, mode=0o700, exist_ok=True)
+        directory_ready = True
         with contextlib.suppress(OSError):
             os.chmod(wire_log_dir, 0o700)
         _write_turn_file(record, wire_log_dir)
@@ -104,4 +114,5 @@ def write_transaction(record: dict[str, Any], wire_log_dir: str) -> None:
         _append_transaction(record, wire_log_dir)
     except Exception as exc:
         logger.warning("Failed to persist wire log transaction: %s", exc)
-    _prune_oldest_turn_files(wire_log_dir)
+    if directory_ready:
+        _prune_oldest_turn_files(wire_log_dir)

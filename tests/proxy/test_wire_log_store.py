@@ -38,7 +38,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def test_retention_limits_are_fixed_constants() -> None:
     assert wire_log_store.MAX_TURN_FILES == 500
-    assert wire_log_store.MAX_TRANSACTIONS_JSONL_BYTES == 5 * 1024 * 1024
+    assert wire_log_store.MAX_TRANSACTIONS_JSONL_BYTES == 256 * 1024 * 1024
     assert wire_log_store.TRANSACTIONS_JSONL_FILENAME == "transactions.jsonl"
     assert wire_log_store.TRANSACTIONS_JSONL_BACKUP_FILENAME == "transactions.jsonl.1"
 
@@ -141,8 +141,8 @@ def test_prune_only_touches_regular_turn_files_in_the_directory(
 def test_rotation_moves_jsonl_past_fixed_byte_limit_to_single_backup(tmp_path: Path) -> None:
     oversized = wire_log_store.MAX_TRANSACTIONS_JSONL_BYTES + 1
     jsonl_file = tmp_path / "transactions.jsonl"
-    jsonl_file.write_bytes(b"x" * oversized)
-    jsonl_file.chmod(0o600)
+    jsonl_file.touch(mode=0o600)
+    os.truncate(jsonl_file, oversized)
     record = {"turn_id": 1, "flow_id": "rotated"}
 
     write_transaction(record, str(tmp_path))
@@ -211,26 +211,31 @@ def test_rotation_failure_is_logged_and_record_is_still_appended(
     assert (blocking_dir / "occupant").read_text(encoding="utf-8") == "stay"
 
 
-def test_prune_failure_is_logged_and_swallowed(
+def test_prune_failure_is_logged_once_and_later_stale_files_are_still_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(wire_log_store, "MAX_TURN_FILES", 1)
-    old_seed = _seed_turn_file(tmp_path, "turn_1_seed.json", 1)
+    refused_seeds = [_seed_turn_file(tmp_path, f"turn_{i}_refused.json", i) for i in (1, 2)]
+    deletable_seed = _seed_turn_file(tmp_path, "turn_3_deletable.json", 3)
     real_unlink = os.unlink
 
-    def refuse_turn_files(path: Any, *args: Any, **kwargs: Any) -> None:
-        if os.path.basename(os.fspath(path)).startswith("turn_"):
+    def refuse_marked_turn_files(path: Any, *args: Any, **kwargs: Any) -> None:
+        if os.path.basename(os.fspath(path)).endswith("_refused.json"):
             raise PermissionError(13, "Permission denied", os.fspath(path))
         real_unlink(path, *args, **kwargs)
 
     with monkeypatch.context() as patched, caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
-        patched.setattr(os, "unlink", refuse_turn_files)
-        assert write_transaction({"turn_id": 2, "flow_id": "new"}, str(tmp_path)) is None
+        patched.setattr(os, "unlink", refuse_marked_turn_files)
+        assert write_transaction({"turn_id": 4, "flow_id": "new"}, str(tmp_path)) is None
 
-    assert any("prune" in message for message in _warnings(caplog))
-    assert old_seed.exists()
-    assert (tmp_path / "turn_2_new.json").is_file()
-    assert [json.loads(line)["turn_id"] for line in _jsonl_lines(tmp_path)] == [2]
+    prune_warnings = [message for message in _warnings(caplog) if "prune" in message]
+    assert len(prune_warnings) == 1
+    assert "2 wire log turn files" in prune_warnings[0]
+    assert "turn_1_refused.json" in prune_warnings[0]
+    assert all(seed.exists() for seed in refused_seeds)
+    assert not deletable_seed.exists()
+    assert (tmp_path / "turn_4_new.json").is_file()
+    assert [json.loads(line)["turn_id"] for line in _jsonl_lines(tmp_path)] == [4]
 
 
 def test_persist_failure_is_logged_and_retention_still_runs(
@@ -263,12 +268,20 @@ def test_failed_turn_file_write_leaves_no_temporary_file(tmp_path: Path, caplog:
     assert "cannot render value" in persist_warnings[0]
 
 
-def test_unusable_directory_never_raises(tmp_path: Path) -> None:
+def test_unusable_directory_never_raises_and_warns_once_per_write(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     plain_file = tmp_path / "plain_file"
     plain_file.write_text("not a directory", encoding="utf-8")
+    unusable_directories = [str(plain_file), str(plain_file / "sub"), str(tmp_path / "nul\x00byte")]
 
-    assert write_transaction({"turn_id": 1, "flow_id": "a"}, str(plain_file / "sub")) is None
-    assert write_transaction({"turn_id": 1, "flow_id": "b"}, str(tmp_path / "nul\x00byte")) is None
+    with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
+        for directory in unusable_directories:
+            assert write_transaction({"turn_id": 1, "flow_id": "a"}, directory) is None
 
+    messages = _warnings(caplog)
+    assert len(messages) == len(unusable_directories)
+    assert all("Failed to persist wire log transaction" in message for message in messages)
+    assert not any("prune" in message for message in messages)
     assert plain_file.read_text(encoding="utf-8") == "not a directory"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["plain_file"]
