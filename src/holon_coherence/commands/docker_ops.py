@@ -29,6 +29,7 @@ from holon_coherence.container.lifecycle import (
     get_container_name,
     is_container_bound_to_port,
 )
+from holon_coherence.settings import CoherenceSettings
 
 __all__ = [
     "CONTAINER_NAME",
@@ -94,10 +95,7 @@ def handle_status(
         print("   mitmweb inspector: not running")
         return retcode
 
-    try:
-        fallback_proxy_port = int(os.getenv("HOLON_PROXY_PORT", "8080"))
-    except ValueError:
-        fallback_proxy_port = 8080
+    fallback_proxy_port = CoherenceSettings.from_env().proxy_port
     endpoints = resolve_endpoints(target_container, fallback_proxy_port=fallback_proxy_port)
     proxy_port = endpoints.proxy_port or fallback_proxy_port
     print()

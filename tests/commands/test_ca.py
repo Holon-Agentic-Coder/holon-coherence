@@ -15,6 +15,7 @@ from holon_coherence.commands.ca import (
     handle,
     register,
 )
+from holon_coherence.settings import CoherenceSettings
 
 
 class TestFindSystemCABundle:
@@ -55,6 +56,44 @@ class TestFindSystemCABundle:
 
         mock_paths = MagicMock(cafile=str(ssl_ca))
         with patch("ssl.get_default_verify_paths", return_value=mock_paths):
+            assert find_system_ca_bundle() == str(ssl_ca)
+
+    def test_find_system_ca_bundle_uses_explicit_settings(self, tmp_path: Path) -> None:
+        cert = tmp_path / "curl-cert.pem"
+        cert.write_text("curl")
+        explicit = CoherenceSettings(curl_ca_bundle=str(cert))
+        with patch("holon_coherence.commands.ca.CoherenceSettings.from_env", return_value=explicit) as mock_from_env:
+            assert find_system_ca_bundle() == str(cert)
+        mock_from_env.assert_called_once_with()
+
+    def test_find_system_ca_bundle_env_var_precedence(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        certs = {}
+        for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            certs[env_var] = tmp_path / f"{env_var.lower()}.pem"
+            certs[env_var].write_text(env_var)
+            monkeypatch.setenv(env_var, str(certs[env_var]))
+        assert find_system_ca_bundle() == str(certs["SSL_CERT_FILE"])
+
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+        assert find_system_ca_bundle() == str(certs["REQUESTS_CA_BUNDLE"])
+
+    def test_find_system_ca_bundle_trims_padded_env_value(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cert = tmp_path / "padded-cert.pem"
+        cert.write_text("padded")
+        monkeypatch.setenv("SSL_CERT_FILE", f"  {cert}  ")
+        assert find_system_ca_bundle() == str(cert)
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_find_system_ca_bundle_skips_blank_env_values(
+        self, blank: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            monkeypatch.setenv(env_var, blank)
+        ssl_ca = tmp_path / "ssl-ca.pem"
+        ssl_ca.write_text("ssl")
+        with patch("ssl.get_default_verify_paths", return_value=MagicMock(cafile=str(ssl_ca))):
             assert find_system_ca_bundle() == str(ssl_ca)
 
     def test_find_system_ca_bundle_ignores_merged_bundle(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

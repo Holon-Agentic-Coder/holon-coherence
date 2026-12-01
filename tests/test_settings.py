@@ -6,8 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
+from holon_coherence.commands import endpoints as endpoints_mod
 from holon_coherence.commands.runner import build_proxy_env
 from holon_coherence.commands.web_token import resolve_web_password
+from holon_coherence.container import lifecycle as lifecycle_mod
 from holon_coherence.ringer_orchestrator import get_default_architect_model, get_default_executor_model
 from holon_coherence.settings import (
     DEFAULT_AGENT_ID,
@@ -18,6 +20,7 @@ from holon_coherence.settings import (
     DEFAULT_PROXY_PORT,
     DEFAULT_WIRE_LOG_MAX_PENDING,
     CoherenceSettings,
+    in_container,
     parse_bool,
     parse_non_negative_int,
     parse_optional_path,
@@ -56,6 +59,14 @@ def test_from_env_defaults() -> None:
     assert settings.executor_model == DEFAULT_EXECUTOR_MODEL == "gemini-3.5-flash"
     assert settings.no_proxy is None
     assert settings.no_proxy_lower is None
+    assert settings.proxy_port_raw is None
+    assert settings.ssl_cert_file is None
+    assert settings.requests_ca_bundle is None
+    assert settings.curl_ca_bundle is None
+
+
+def test_from_env_equals_default_instance() -> None:
+    assert CoherenceSettings.from_env({}) == CoherenceSettings()
 
 
 @pytest.mark.parametrize("raw", ["1", "true", "TRUE", " Yes ", "on"])
@@ -224,3 +235,86 @@ def test_ringer_orchestrator_models_read_dynamically(monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("HOLON_EXECUTOR_MODEL")
     assert get_default_architect_model() == DEFAULT_ARCHITECT_MODEL
     assert get_default_executor_model() == DEFAULT_EXECUTOR_MODEL
+
+
+SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "holon_coherence"
+MIGRATED_MODULES = (
+    "commands/ca.py",
+    "commands/metrics.py",
+    "commands/docker_ops.py",
+    "commands/endpoints.py",
+    "host_local.py",
+    "container/lifecycle.py",
+)
+
+
+def test_from_env_parses_ca_bundle_fields() -> None:
+    settings = CoherenceSettings.from_env(
+        {"SSL_CERT_FILE": "  /etc/ssl/a.pem  ", "REQUESTS_CA_BUNDLE": "", "CURL_CA_BUNDLE": "~/c.pem"}
+    )
+    assert (settings.ssl_cert_file, settings.requests_ca_bundle, settings.curl_ca_bundle) == (
+        "/etc/ssl/a.pem",
+        None,
+        "~/c.pem",
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, (None, None, 8080)),
+        ("", (None, None, 8080)),
+        ("   ", (None, None, 8080)),
+        (" abc ", ("abc", None, 8080)),
+        ("70000", ("70000", None, 8080)),
+        (" 9191 ", ("9191", 9191, 9191)),
+    ],
+)
+def test_from_env_proxy_port_raw_distinguishes_unset_from_invalid(
+    raw: str | None, expected: tuple[str | None, int | None, int]
+) -> None:
+    environ = {} if raw is None else {"HOLON_PROXY_PORT": raw}
+    settings = CoherenceSettings.from_env(environ)
+    assert (settings.proxy_port_raw, settings.proxy_port_override, settings.proxy_port) == expected
+
+
+@pytest.mark.parametrize(
+    ("marker_exists", "environ", "expected"),
+    [
+        (False, {}, False),
+        (False, {"HOLON_IN_CONTAINER": "1"}, True),
+        (False, {"HOLON_IN_CONTAINER": "0"}, False),
+        (False, {"HOLON_IN_CONTAINER": "maybe"}, False),
+        (False, {"HOLON_IN_CONTAINER": " TRUE "}, True),
+        (True, {}, True),
+        (True, {"HOLON_IN_CONTAINER": "0"}, True),
+    ],
+)
+def test_in_container_combines_marker_and_env_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker_exists: bool, environ: dict[str, str], expected: bool
+) -> None:
+    marker = tmp_path / ".dockerenv"
+    if marker_exists:
+        marker.touch()
+    monkeypatch.setattr("holon_coherence.settings.DOCKERENV_PATH", str(marker))
+    assert in_container(environ) is expected
+
+
+def test_in_container_reads_process_env_at_call_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holon_coherence.settings.DOCKERENV_PATH", str(tmp_path / ".dockerenv"))
+    monkeypatch.setenv("HOLON_IN_CONTAINER", "1")
+    assert in_container() is True
+    monkeypatch.delenv("HOLON_IN_CONTAINER")
+    assert in_container() is False
+
+
+def test_default_literals_match_across_modules() -> None:
+    assert lifecycle_mod.DEFAULT_CONTAINER_NAME == endpoints_mod.DEFAULT_CONTAINER_NAME == DEFAULT_CONTAINER_NAME
+    assert lifecycle_mod.DEFAULT_PROXY_PORT == DEFAULT_PROXY_PORT
+
+
+@pytest.mark.parametrize("rel_path", MIGRATED_MODULES)
+def test_migrated_modules_have_no_direct_env_reads(rel_path: str) -> None:
+    source = (SRC_ROOT / rel_path).read_text(encoding="utf-8")
+    assert "os.getenv" not in source
+    assert "os.environ.get" not in source

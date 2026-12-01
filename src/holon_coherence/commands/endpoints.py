@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from holon_coherence.settings import CoherenceSettings
 
 DEFAULT_CONTAINER_NAME = "holon-coherence-proxy"
 DOCKER_CMD_TIMEOUT_SECONDS = 5.0
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_container_name(container_name: str | None = None) -> str:
-    return container_name or os.getenv("HOLON_CONTAINER_NAME", DEFAULT_CONTAINER_NAME)
+    return container_name or CoherenceSettings.from_env().container_name
 
 
 def is_container_running(container_name: str | None = None) -> bool:
