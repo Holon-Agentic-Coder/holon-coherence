@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -169,11 +170,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify-base", action="store_true")
     parser.add_argument("--fail-on-stale-overrides", action="store_true")
     args = parser.parse_args(argv)
+    allow_change = os.environ.get("HOLON_ALLOW_MODULE_BUDGET_CHANGE") == "1"
+    if allow_change:
+        print("Frozen config comparison skipped: HOLON_ALLOW_MODULE_BUDGET_CHANGE=1 (authorised by label actor check)")
     errors, notices = check_repo_budgets(
         repo_root=args.repo_root.resolve(),
         config_rel_path=args.config,
         base_ref=args.base_ref,
-        verify_base=args.verify_base or args.base_ref is not None,
+        verify_base=(args.verify_base or args.base_ref is not None) and not allow_change,
         fail_on_stale=args.fail_on_stale_overrides,
     )
     for notice in notices:

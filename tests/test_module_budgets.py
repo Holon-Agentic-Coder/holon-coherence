@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from scripts.check_module_budgets import DEFAULT_CONFIG_REL_PATH, evaluate_budgets, main
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -343,3 +345,55 @@ def test_stale_override_at_or_below_default_notice_and_strict_failure(tmp_path: 
 
 def test_live_repository_passes_module_budgets(capsys: Any) -> None:
     _assert_repo_passes_module_budgets(REPO_ROOT, capsys)
+
+
+def _repo_with_changed_config(tmp_path: Path, files: dict[str, str]) -> Path:
+    base_config = {"default_max_lines": 200, "exclude": [], "overrides": {"src/legacy/big.py": 250}}
+    repo = _init_git_repo(tmp_path, base_config, {"src/legacy/big.py": _lines(250), **files})
+    _git(repo, "checkout", "-b", "feat/budget-change")
+    _write_config(repo, {**base_config, "overrides": {"src/legacy/big.py": 260}})
+    return repo
+
+
+def test_allow_budget_change_env_skips_only_frozen_config_comparison(
+    tmp_path: Path, capsys: Any, monkeypatch: Any
+) -> None:
+    repo = _repo_with_changed_config(tmp_path, {})
+    argv = ["--repo-root", str(repo), "--verify-base", "--base-ref", "main"]
+    monkeypatch.delenv("HOLON_ALLOW_MODULE_BUDGET_CHANGE", raising=False)
+    assert main(argv) == 1
+    assert "override raised" in capsys.readouterr().err
+
+    monkeypatch.setenv("HOLON_ALLOW_MODULE_BUDGET_CHANGE", "1")
+    assert main(argv) == 0
+    assert "Frozen config comparison skipped" in capsys.readouterr().out
+
+
+def test_allow_budget_change_env_still_fails_over_limit_and_missing_override(
+    tmp_path: Path, capsys: Any, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("HOLON_ALLOW_MODULE_BUDGET_CHANGE", "1")
+    over_root = tmp_path / "over"
+    over_root.mkdir()
+    over_repo = _repo_with_changed_config(over_root, {"src/app/new.py": _lines(201)})
+    assert main(["--repo-root", str(over_repo), "--verify-base"]) == 1
+    assert "src/app/new.py: 201 > 200 lines" in capsys.readouterr().err
+
+    missing_root = tmp_path / "missing"
+    missing_root.mkdir()
+    missing_repo = _repo_with_changed_config(missing_root, {})
+    config = json.loads((missing_repo / DEFAULT_CONFIG_REL_PATH).read_text(encoding="utf-8"))
+    config["overrides"]["src/gone/old.py"] = 300
+    _write_config(missing_repo, config)
+    assert main(["--repo-root", str(missing_repo), "--verify-base"]) == 1
+    assert "Missing override target: src/gone/old.py" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["true", "0", "", "yes", " 1"])
+def test_allow_budget_change_env_requires_exact_one(tmp_path: Path, capsys: Any, monkeypatch: Any, value: str) -> None:
+    repo = _repo_with_changed_config(tmp_path, {})
+    monkeypatch.setenv("HOLON_ALLOW_MODULE_BUDGET_CHANGE", value)
+    assert main(["--repo-root", str(repo), "--verify-base", "--base-ref", "main"]) == 1
+    captured = capsys.readouterr()
+    assert "override raised" in captured.err
+    assert "Frozen config comparison skipped" not in captured.out
