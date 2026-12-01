@@ -33,7 +33,7 @@ def load_response(ctx: ResponseContext) -> Outcome:
     flow = ctx.flow
     sse_chunks = getattr(flow, "sse_chunks", None)
     ctx.is_sse = sse_chunks is not None
-    if ctx.is_sse:
+    if sse_chunks is not None:
         ctx.resp_data = b"".join(sse_chunks).decode("utf-8", errors="ignore")
         return Outcome.CONTINUE
     resp_text = flow.response.get_text()

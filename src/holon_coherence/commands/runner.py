@@ -113,7 +113,7 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:  # 
             with contextlib.suppress(ProcessLookupError, ValueError, OSError):
                 proc.send_signal(sig)
 
-    old_handlers: dict[int, Any] = {}
+    old_handlers: dict[signal.Signals, Any] = {}
     forward_signals = [signal.SIGTERM]
     if hasattr(signal, "SIGHUP"):
         forward_signals.append(signal.SIGHUP)

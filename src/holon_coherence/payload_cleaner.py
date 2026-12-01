@@ -100,6 +100,7 @@ class JSONContextCleaner:
             seen_content_hashes=seen_content_hashes,
             stats=stats,
         )
+        assert self.pass_registry is not None
         cleaned_payload = self.pass_registry.run(
             cleaned_payload,
             context,

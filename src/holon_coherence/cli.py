@@ -173,8 +173,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _runner_kwargs(flags: RunnerFlags) -> dict[str, object]:
-    kwargs: dict[str, object] = {
+def _runner_kwargs(flags: RunnerFlags) -> agents.AgentRunOptions:
+    kwargs: agents.AgentRunOptions = {
         "ephemeral": flags.ephemeral,
         "port": flags.port,
         "local_llm_base": flags.local_llm_base,
