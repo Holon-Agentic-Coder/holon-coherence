@@ -7,6 +7,7 @@ import pytest
 
 from holon_coherence.commands.agents import (
     SUPPORTED_AGENTS,
+    _resolve_agent_port,
     build_agent_env,
     extract_runner_flags,
     handle,
@@ -446,6 +447,32 @@ class TestAgentsCoherenceSettingsResolution:
             mock_ensure.assert_called_once_with(port=DEFAULT_PROXY_PORT, host_local_spec="")
         err = capsys.readouterr().err
         assert f"Invalid HOLON_PROXY_PORT '{raw_port}', falling back to {DEFAULT_PROXY_PORT}." in err
+
+    @pytest.mark.parametrize("raw_port", ["0", "70000", "abc"])
+    def test_resolve_agent_port_invalid_env_warns_exact_text(
+        self, raw_port: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", raw_port)
+        assert _resolve_agent_port(None) == DEFAULT_PROXY_PORT
+        expected = f"⚠️  Invalid HOLON_PROXY_PORT '{raw_port}', falling back to {DEFAULT_PROXY_PORT}."
+        assert expected in capsys.readouterr().err
+
+    def test_resolve_agent_port_valid_unset_and_explicit_are_silent(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", "9090")
+        assert _resolve_agent_port(None) == 9090
+        assert _resolve_agent_port(7000) == 7000
+        monkeypatch.delenv("HOLON_PROXY_PORT")
+        assert _resolve_agent_port(None) == DEFAULT_PROXY_PORT
+        assert capsys.readouterr().err == ""
+
+    def test_resolve_agent_port_warns_with_trimmed_raw_value(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", " abc ")
+        assert _resolve_agent_port(None) == DEFAULT_PROXY_PORT
+        assert "Invalid HOLON_PROXY_PORT 'abc', falling back to" in capsys.readouterr().err
 
     def test_build_agent_env_local_llm_base_trims_and_ignores_whitespace(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "   ")

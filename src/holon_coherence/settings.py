@@ -110,6 +110,7 @@ class CoherenceSettings:
     no_proxy: str | None = None
     no_proxy_lower: str | None = None
     proxy_port_raw: str | None = None
+    host_local_hosts: str | None = None
     ssl_cert_file: str | None = None
     requests_ca_bundle: str | None = None
     curl_ca_bundle: str | None = None
@@ -145,6 +146,7 @@ class CoherenceSettings:
             no_proxy=parse_optional_str(env.get("NO_PROXY")),
             no_proxy_lower=parse_optional_str(env.get("no_proxy")),
             proxy_port_raw=parse_optional_str(env.get("HOLON_PROXY_PORT")),
+            host_local_hosts=parse_optional_str(env.get("HOLON_HOST_LOCAL_HOSTS")),
             ssl_cert_file=parse_optional_str(env.get("SSL_CERT_FILE")),
             requests_ca_bundle=parse_optional_str(env.get("REQUESTS_CA_BUNDLE")),
             curl_ca_bundle=parse_optional_str(env.get("CURL_CA_BUNDLE")),

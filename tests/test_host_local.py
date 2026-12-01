@@ -155,6 +155,19 @@ class TestEquivalenceClass:
         assert targets_from_env() == (LocalTarget("localhost", 11434), LocalTarget("127.0.0.1", 11434))
         assert targets_from_env({}) == ()
 
+    def test_targets_from_env_trims_process_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(HOST_LOCAL_ENV_VAR, " localhost:11434 ")
+        assert targets_from_env() == (LocalTarget("localhost", 11434),)
+
+    def test_targets_from_env_injected_mapping_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(HOST_LOCAL_ENV_VAR, "localhost:11434")
+        assert targets_from_env({HOST_LOCAL_ENV_VAR: "127.0.0.1:8081"}) == (LocalTarget("127.0.0.1", 8081),)
+
+    def test_targets_from_env_blank_or_unset_is_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert targets_from_env({HOST_LOCAL_ENV_VAR: "  "}) == ()
+        monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
+        assert targets_from_env() == ()
+
 
 class TestRewriteDecision:
     TARGETS = decode_targets("localhost:8081,127.0.0.1:8081,[::1]:8081,192.168.2.13:8081")
