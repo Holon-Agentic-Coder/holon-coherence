@@ -3,7 +3,7 @@ from __future__ import annotations
 try:
     from mitmproxy import ctx
 except ImportError:
-    ctx = None
+    ctx = None  # type: ignore[assignment]
 
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,

@@ -10,7 +10,7 @@ from typing import Any
 try:
     from mitmproxy import ctx
 except ImportError:
-    ctx = None
+    ctx = None  # type: ignore[assignment]
 
 from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
 from holon_coherence.proxy.wire_log_store import persist_transaction

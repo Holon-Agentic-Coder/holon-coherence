@@ -134,9 +134,9 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:  # 
             with contextlib.suppress(KeyboardInterrupt):
                 proc.wait()
     finally:
-        for sig, handler in old_handlers.items():
+        for saved_sig, handler in old_handlers.items():
             with contextlib.suppress(ValueError, OSError):
-                signal.signal(sig, handler)
+                signal.signal(saved_sig, handler)
 
     returncode = proc.returncode
     if returncode is not None and returncode < 0:

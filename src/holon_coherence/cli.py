@@ -77,6 +77,7 @@ from holon_coherence.commands import (
     wait_for_proxy_ready,
     web_token,
 )
+from holon_coherence.commands.agents import AgentRunOptions
 from holon_coherence.host_local import detect_host_addresses
 
 COMMAND_MODULES = (
@@ -173,12 +174,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _runner_kwargs(flags: RunnerFlags) -> dict[str, object]:
-    kwargs: dict[str, object] = {
-        "ephemeral": flags.ephemeral,
-        "port": flags.port,
-        "local_llm_base": flags.local_llm_base,
-    }
+def _runner_kwargs(flags: RunnerFlags) -> AgentRunOptions:
+    kwargs = AgentRunOptions(ephemeral=flags.ephemeral, port=flags.port, local_llm_base=flags.local_llm_base)
     if flags.model is not None:
         kwargs["model"] = flags.model
     return kwargs
