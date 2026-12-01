@@ -27,6 +27,7 @@ from holon_coherence.metrics.aggregation import (
 from holon_coherence.metrics_math import (
     DEFAULT_WIRE_LOG_DIR,
 )
+from holon_coherence.settings import CoherenceSettings
 
 METRICS_TABLE_WIDTH = 64
 LIVE_METRICS_TIMEOUT_SECONDS = 1.5
@@ -53,12 +54,9 @@ def _resolve_target_port(args: Any, port: int | None, container: str) -> int:
         return target_port
     if port is not None:
         return port
-    env_port = os.getenv("HOLON_PROXY_PORT")
-    if env_port:
-        try:
-            return int(env_port)
-        except ValueError:
-            return DEFAULT_PROXY_PORT
+    settings = CoherenceSettings.from_env()
+    if settings.proxy_port_raw is not None:
+        return settings.proxy_port
     mapped = get_container_mapped_port(container, DEFAULT_PROXY_PORT)
     return mapped if mapped is not None else DEFAULT_PROXY_PORT
 
@@ -80,7 +78,7 @@ def _query_live_proxy_metrics(port: int) -> dict[str, Any] | None:
 
 def _find_and_read_offline_metrics() -> dict[str, Any] | None:
     candidate_dirs: list[str] = []
-    env_wire_log = os.getenv("WIRE_LOG_DIR")
+    env_wire_log = CoherenceSettings.from_env().wire_log_dir_override
     if env_wire_log:
         candidate_dirs.append(env_wire_log)
     candidate_dirs.append(DEFAULT_WIRE_LOG_DIR)
@@ -216,7 +214,7 @@ def handle_metrics(
     target_port = _resolve_target_port(args, port, container)
     is_json = json_output or (getattr(args, "json", False) if args is not None else False)
     allow_offline = bool(getattr(args, "offline", False) if args is not None else False) or bool(
-        os.getenv("WIRE_LOG_DIR")
+        CoherenceSettings.from_env().wire_log_dir_override
     )
 
     endpoint_url = f"http://127.0.0.1:{target_port}/holon/api/metrics"

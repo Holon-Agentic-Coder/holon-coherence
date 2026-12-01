@@ -24,6 +24,7 @@ from holon_coherence.host_local import (
     decode_targets,
     encode_targets,
 )
+from holon_coherence.settings import CoherenceSettings, in_container
 
 DEFAULT_PROXY_PORT = 8080
 DEFAULT_WEB_PORT = 8081
@@ -39,8 +40,6 @@ CA_PEM_FILENAME = "mitmproxy-ca.pem"
 PRIVATE_CA_KEY_FILENAMES = (CA_PEM_FILENAME, "holon-root-ca.key")
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
-TRUTHY_ENV_VALUES = ("1", "true", "yes", "on")
-FALSY_ENV_VALUES = ("0", "false", "no", "off")
 
 _READINESS_PATHS = ("/holon/api/metrics", "/_holon/metrics")
 _READINESS_NETWORK_ERRORS = (
@@ -56,7 +55,7 @@ _READINESS_NETWORK_ERRORS = (
 def get_container_name(override: str | None = None) -> str:
     if override:
         return override
-    return os.getenv("HOLON_CONTAINER_NAME", DEFAULT_CONTAINER_NAME)
+    return CoherenceSettings.from_env().container_name
 
 
 def is_container_running(container_name: str | None = None) -> bool:
@@ -152,15 +151,14 @@ def require_docker_daemon() -> None:
 
 
 def is_in_container() -> bool:
-    return os.path.exists("/.dockerenv") or os.environ.get("HOLON_IN_CONTAINER") == "1"
+    return in_container()
 
 
 def is_start_passive(passive_flag: bool = False) -> bool:
     if passive_flag:
         return True
-    if os.getenv("HOLON_PASSIVE_MONITORING", "0").lower().strip() in TRUTHY_ENV_VALUES:
-        return True
-    return os.getenv("COHERENCE_TOKEN_REDUCTION", "1").lower().strip() in FALSY_ENV_VALUES
+    settings = CoherenceSettings.from_env()
+    return settings.passive_monitoring or not settings.token_reduction
 
 
 def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:

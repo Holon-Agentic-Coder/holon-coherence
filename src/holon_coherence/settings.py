@@ -19,6 +19,7 @@ DEFAULT_WIRE_LOG_DIR = "~/.holon/logs"
 DEFAULT_WIRE_LOG_MAX_PENDING = 256
 DEFAULT_AGENT_ID = "agy"
 DEFAULT_AGENT_ROLE = "executor"
+DOCKERENV_PATH = "/.dockerenv"
 
 
 def parse_bool(raw: str | None, default: bool) -> bool:
@@ -108,6 +109,10 @@ class CoherenceSettings:
     executor_model: str = DEFAULT_EXECUTOR_MODEL
     no_proxy: str | None = None
     no_proxy_lower: str | None = None
+    proxy_port_raw: str | None = None
+    ssl_cert_file: str | None = None
+    requests_ca_bundle: str | None = None
+    curl_ca_bundle: str | None = None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CoherenceSettings:
@@ -139,4 +144,12 @@ class CoherenceSettings:
             executor_model=parse_str(env.get("HOLON_EXECUTOR_MODEL"), DEFAULT_EXECUTOR_MODEL),
             no_proxy=parse_optional_str(env.get("NO_PROXY")),
             no_proxy_lower=parse_optional_str(env.get("no_proxy")),
+            proxy_port_raw=parse_optional_str(env.get("HOLON_PROXY_PORT")),
+            ssl_cert_file=parse_optional_str(env.get("SSL_CERT_FILE")),
+            requests_ca_bundle=parse_optional_str(env.get("REQUESTS_CA_BUNDLE")),
+            curl_ca_bundle=parse_optional_str(env.get("CURL_CA_BUNDLE")),
         )
+
+
+def in_container(environ: Mapping[str, str] | None = None) -> bool:
+    return os.path.exists(DOCKERENV_PATH) or CoherenceSettings.from_env(environ).in_container

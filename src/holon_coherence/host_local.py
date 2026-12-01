@@ -8,6 +8,8 @@ import re
 import socket
 from typing import NamedTuple
 
+from holon_coherence.settings import in_container as in_container
+
 GATEWAY_HOSTNAME = "host.docker.internal"
 HOST_LOCAL_ENV_VAR = "HOLON_HOST_LOCAL_HOSTS"
 NO_PROXY_WILDCARD = "*"
@@ -213,10 +215,6 @@ def resolve_gateway_address() -> str | None:
             return host
         fallback = fallback or host
     return fallback
-
-
-def in_container() -> bool:
-    return os.path.exists("/.dockerenv") or os.environ.get("HOLON_IN_CONTAINER") == "1"
 
 
 def expand_equivalence_class(target: LocalTarget, host_addresses: tuple[str, ...] = ()) -> tuple[LocalTarget, ...]:

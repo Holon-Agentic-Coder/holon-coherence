@@ -17,8 +17,12 @@ from holon_coherence.container.lifecycle import (
     CA_PEM_FILENAME,
     ProxyLifecycle,
     ProxyLifecycleConfig,
+    get_container_name,
+    is_in_container,
+    is_start_passive,
 )
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
+from holon_coherence.settings import CoherenceSettings
 
 LIFECYCLE = "holon_coherence.container.lifecycle"
 
@@ -537,6 +541,67 @@ class TestProxyLifecycleDelegation:
             main(["start", "--local-llm-base", "localhost:notaport"])
         assert exc_info.value.code == 1
         assert "is not a usable endpoint" in capsys.readouterr().err
+
+
+class TestLifecycleEnvSettings:
+    def test_is_in_container_delegates_to_shared_check(self) -> None:
+        with patch(f"{LIFECYCLE}.in_container", return_value=True) as mock_check:
+            assert is_in_container() is True
+        mock_check.assert_called_once_with()
+
+    def test_is_in_container_follows_marker_and_env_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("holon_coherence.settings.DOCKERENV_PATH", str(tmp_path / ".dockerenv"))
+        monkeypatch.setenv("HOLON_IN_CONTAINER", "1")
+        assert is_in_container() is True
+        monkeypatch.delenv("HOLON_IN_CONTAINER")
+        assert is_in_container() is False
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (None, "holon-coherence-proxy"),
+            ("box", "box"),
+            ("  box  ", "box"),
+            ("", "holon-coherence-proxy"),
+            ("  ", "holon-coherence-proxy"),
+        ],
+    )
+    def test_get_container_name_reads_settings(
+        self, raw: str | None, expected: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if raw is None:
+            monkeypatch.delenv("HOLON_CONTAINER_NAME", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_CONTAINER_NAME", raw)
+        assert get_container_name() == expected
+        assert get_container_name("explicit") == "explicit"
+
+    @pytest.mark.parametrize(
+        ("environ", "expected"),
+        [
+            ({}, False),
+            ({"HOLON_PASSIVE_MONITORING": " Yes "}, True),
+            ({"HOLON_PASSIVE_MONITORING": "maybe"}, False),
+            ({"COHERENCE_TOKEN_REDUCTION": "OFF"}, True),
+            ({"COHERENCE_TOKEN_REDUCTION": "maybe"}, False),
+            ({"COHERENCE_TOKEN_REDUCTION": "1", "HOLON_PASSIVE_MONITORING": "0"}, False),
+        ],
+    )
+    def test_is_start_passive_reads_settings(
+        self, environ: dict[str, str], expected: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("HOLON_PASSIVE_MONITORING", raising=False)
+        monkeypatch.delenv("COHERENCE_TOKEN_REDUCTION", raising=False)
+        for key, value in environ.items():
+            monkeypatch.setenv(key, value)
+        assert is_start_passive() is expected
+        assert is_start_passive(True) is True
+
+    def test_helpers_use_explicit_settings_instance(self) -> None:
+        explicit = CoherenceSettings(container_name="explicit-box", passive_monitoring=True)
+        with patch(f"{LIFECYCLE}.CoherenceSettings.from_env", return_value=explicit):
+            assert get_container_name() == "explicit-box"
+            assert is_start_passive() is True
 
 
 class TestDockerfileUserTraversal:

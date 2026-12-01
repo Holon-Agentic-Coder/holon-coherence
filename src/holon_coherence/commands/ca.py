@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.settings import CoherenceSettings
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,8 @@ SYSTEM_CA_BUNDLE_CANDIDATE_PATHS = (
 
 
 def find_system_ca_bundle() -> str | None:
-    for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
-        val = os.environ.get(env_var)
+    settings = CoherenceSettings.from_env()
+    for val in (settings.ssl_cert_file, settings.requests_ca_bundle, settings.curl_ca_bundle):
         if val and not val.endswith(HOLON_CA_FILENAMES) and os.path.isfile(val):
             return os.path.abspath(val)
 

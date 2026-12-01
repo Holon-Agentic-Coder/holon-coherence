@@ -168,6 +168,52 @@ class TestContainerStatusAndPortBinding:
             r.levelno == logging.DEBUG and "Failed to fetch proxy metrics" in r.getMessage() for r in caplog.records
         )
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [(None, 8080), ("9444", 9444), ("abc", 8080), ("", 8080), ("70000", 8080)],
+    )
+    def test_handle_status_fallback_port_reads_settings(
+        self, raw: str | None, expected: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if raw is None:
+            monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_PROXY_PORT", raw)
+        recorded: list[dict[str, object]] = []
+
+        def resolve_endpoints(*_a: object, **kwargs: object) -> MagicMock:
+            recorded.append(kwargs)
+            return MagicMock(proxy_port=None)
+
+        with (
+            patch("subprocess.run", return_value=MagicMock(returncode=0)),
+            patch("holon_coherence.commands.endpoints.print_endpoints"),
+            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")) as mock_urlopen,
+        ):
+            ret = handle_status(
+                argparse.Namespace(name="box"),
+                is_running_fn=lambda _: True,
+                resolve_endpoints_fn=resolve_endpoints,
+            )
+        assert ret == 0
+        assert recorded == [{"fallback_proxy_port": expected}]
+        assert mock_urlopen.call_args[0][0].full_url == f"http://127.0.0.1:{expected}/holon/api/metrics"
+
+    def test_handle_status_resolved_port_wins_over_env_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", "9444")
+        with (
+            patch("subprocess.run", return_value=MagicMock(returncode=0)),
+            patch("holon_coherence.commands.endpoints.print_endpoints"),
+            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")) as mock_urlopen,
+        ):
+            ret = handle_status(
+                argparse.Namespace(name="box"),
+                is_running_fn=lambda _: True,
+                resolve_endpoints_fn=lambda *_a, **_kw: MagicMock(proxy_port=9555),
+            )
+        assert ret == 0
+        assert mock_urlopen.call_args[0][0].full_url == "http://127.0.0.1:9555/holon/api/metrics"
+
     def test_get_container_web_token_reads_container_env(self) -> None:
         env = '["PATH=/usr/bin","HOLON_COHERENCE_WEB_PASSWORD=tok-from-env","OTHER=x"]\n'
         with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=env)) as mock_run:
