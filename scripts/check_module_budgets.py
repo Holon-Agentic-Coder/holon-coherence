@@ -172,7 +172,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     allow_change = os.environ.get("HOLON_ALLOW_MODULE_BUDGET_CHANGE") == "1"
     if allow_change:
-        print("Frozen config comparison skipped: HOLON_ALLOW_MODULE_BUDGET_CHANGE=1 (authorised by label actor check)")
+        print(
+            "Frozen config comparison skipped: HOLON_ALLOW_MODULE_BUDGET_CHANGE=1"
+            " (pending the 'Check module budget label actor' step)"
+        )
     errors, notices = check_repo_budgets(
         repo_root=args.repo_root.resolve(),
         config_rel_path=args.config,
