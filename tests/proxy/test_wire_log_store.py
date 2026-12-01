@@ -190,6 +190,30 @@ def test_rotation_replaces_previous_backup_and_never_keeps_a_second_one(
     ]
 
 
+def test_each_successful_rotation_is_logged_once_at_warning_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    records = [{"turn_id": i, "flow_id": "rot", "pad": "x" * 40} for i in range(5)]
+    line_bytes = len((json.dumps(records[0]) + "\n").encode("utf-8"))
+    monkeypatch.setattr(wire_log_store, "MAX_TRANSACTIONS_JSONL_BYTES", line_bytes)
+    jsonl_file = tmp_path / "transactions.jsonl"
+    backup = tmp_path / "transactions.jsonl.1"
+    warnings_after_each_write: list[int] = []
+
+    with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
+        for record in records:
+            write_transaction(record, str(tmp_path))
+            warnings_after_each_write.append(len(_warnings(caplog)))
+
+    messages = _warnings(caplog)
+    assert warnings_after_each_write == [0, 0, 1, 1, 2]
+    for message in messages:
+        assert f"exceeded {line_bytes} bytes ({2 * line_bytes} bytes)" in message
+        assert f"moved {jsonl_file} to {backup}" in message
+        assert "read only transactions.jsonl," in message
+        assert "Failed" not in message
+
+
 def test_rotation_failure_is_logged_and_record_is_still_appended(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -204,7 +228,9 @@ def test_rotation_failure_is_logged_and_record_is_still_appended(
     with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
         assert write_transaction(record, str(tmp_path)) is None
 
-    assert any("rotate" in message for message in _warnings(caplog))
+    messages = _warnings(caplog)
+    assert len(messages) == 1
+    assert "Failed to rotate wire log transactions file" in messages[0]
     lines = _jsonl_lines(tmp_path)
     assert len(lines) == 2
     assert json.loads(lines[-1]) == record

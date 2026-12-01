@@ -53,13 +53,26 @@ def _write_turn_file(record: dict[str, Any], wire_log_dir: str) -> None:
 
 def _rotate_oversized_transactions_jsonl(wire_log_dir: str) -> None:
     jsonl_path = os.path.join(wire_log_dir, TRANSACTIONS_JSONL_FILENAME)
+    backup_path = os.path.join(wire_log_dir, TRANSACTIONS_JSONL_BACKUP_FILENAME)
     try:
-        if os.path.getsize(jsonl_path) > MAX_TRANSACTIONS_JSONL_BYTES:
-            os.replace(jsonl_path, os.path.join(wire_log_dir, TRANSACTIONS_JSONL_BACKUP_FILENAME))
+        size = os.path.getsize(jsonl_path)
+        if size <= MAX_TRANSACTIONS_JSONL_BYTES:
+            return
+        os.replace(jsonl_path, backup_path)
     except FileNotFoundError:
         return
     except (OSError, ValueError) as exc:
         logger.warning("Failed to rotate wire log transactions file: %s", exc)
+        return
+    logger.warning(
+        "Wire log transactions file exceeded %d bytes (%d bytes): moved %s to %s, replacing any earlier backup; "
+        "offline metrics and ab-test read only %s, so records written before this point are no longer scored",
+        MAX_TRANSACTIONS_JSONL_BYTES,
+        size,
+        jsonl_path,
+        backup_path,
+        TRANSACTIONS_JSONL_FILENAME,
+    )
 
 
 def _append_transaction(record: dict[str, Any], wire_log_dir: str) -> None:
