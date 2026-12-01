@@ -1,0 +1,33 @@
+name: "Bookkeeping-Only PR Gate"
+description: "Determines whether a pull request push only adds or modifies bookkeeping files on top of a green previous head that contains the base of the tested merge commit."
+inputs:
+  check-name:
+    description: "Exact GitHub check-run name for the current job."
+    required: true
+  token:
+    description: "GitHub token with checks:read and contents:read permissions."
+    required: true
+  allow-markdown:
+    description: "Whether Markdown bookkeeping files may be skipped; set 'false' for jobs that lint or format Markdown."
+    required: false
+    default: "true"
+outputs:
+  skip:
+    description: "Whether expensive job steps may be skipped ('true' or 'false')."
+    value: ${{ steps.gate.outputs.skip }}
+  reason:
+    description: "Short explanation of the gate decision."
+    value: ${{ steps.gate.outputs.reason }}
+runs:
+  using: "composite"
+  steps:
+    - name: Evaluate bookkeeping gate
+      id: gate
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        ALLOW_MARKDOWN: ${{ inputs.allow-markdown }}
+      run: |
+        python3 "${GITHUB_WORKSPACE}/scripts/ci_bookkeeping_gate.py" \
+          --check-name "${CHECK_NAME}" --allow-markdown "${ALLOW_MARKDOWN}"
