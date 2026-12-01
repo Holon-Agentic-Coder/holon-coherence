@@ -100,7 +100,7 @@ class JSONContextCleaner:
             seen_content_hashes=seen_content_hashes,
             stats=stats,
         )
-        registry = self.pass_registry or default_pass_registry()
+        registry = self.pass_registry if self.pass_registry is not None else default_pass_registry()
         cleaned_payload = registry.run(
             cleaned_payload,
             context,
