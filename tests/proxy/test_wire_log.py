@@ -11,7 +11,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import holon_coherence.proxy as proxy_package
+from holon_coherence import mitm_addon
 from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.proxy import wire_log
 from holon_coherence.proxy.wire_log import (
     WIRE_LOG_MAX_PENDING,
     _pending_wire_log_futures,
@@ -217,3 +220,36 @@ def test_wire_log_env_resolution_is_dynamic_without_import_freeze(
     dump_wire_transaction({"turn_id": 2, "flow_id": "written"}).result(timeout=5)
     flush_wire_logs(timeout=5.0)
     assert (dir_b / "turn_2_written.json").is_file()
+
+
+def test_write_transaction_sync_is_one_shared_delegating_wrapper(tmp_path: Path, monkeypatch) -> None:
+    assert mitm_addon._write_transaction_sync is wire_log._write_transaction_sync
+    assert proxy_package._write_transaction_sync is wire_log._write_transaction_sync
+
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr("holon_coherence.proxy.wire_log.write_transaction", lambda *args: calls.append(args))
+    record = {"turn_id": 1, "flow_id": "delegated"}
+    directory = str(tmp_path / "never_created")
+
+    assert wire_log._write_transaction_sync(record, directory) is None
+
+    assert calls == [(record, directory)]
+    assert calls[0][0] is record
+    assert not (tmp_path / "never_created").exists()
+
+
+def test_dump_wire_transaction_applies_turn_file_retention(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
+    monkeypatch.setattr("holon_coherence.proxy.wire_log_store.MAX_TURN_FILES", 2)
+    wire_dir = tmp_path / "retained"
+
+    try:
+        for turn_id in (1, 2, 3):
+            dump_wire_transaction({"turn_id": turn_id, "flow_id": "kept"}, wire_log_dir=str(wire_dir))
+            flush_wire_logs(timeout=5.0)
+    finally:
+        flush_wire_logs(timeout=5.0)
+
+    assert sorted(p.name for p in wire_dir.glob("turn_*")) == ["turn_2_kept.json", "turn_3_kept.json"]
+    lines = (wire_dir / "transactions.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["turn_id"] for line in lines] == [1, 2, 3]
