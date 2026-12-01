@@ -26,6 +26,7 @@ MARKDOWN_ROOTS = frozenset({"plans", "executions"})
 LEDGER_ROOT = ("holon-knowledge", "ledger")
 LEDGER_NAMES = frozenset({"intents", "plans", "executions"})
 SKIPPABLE_FILE_STATUSES = frozenset({"added", "modified"})
+BASE_CONTAINED_STATUSES = frozenset({"ahead", "identical"})
 MAX_COMPARE_FILES = 300
 DEFAULT_API_URL = "https://api.github.com"
 
@@ -67,6 +68,27 @@ def _all_runs_green(runs: tuple[CheckRunInfo, ...], check_name: str) -> bool:
     return bool(named) and all(run.status == "completed" and run.conclusion == "success" for run in named)
 
 
+def _base_sha(event: Mapping[str, Any]) -> str:
+    pull_request = event.get("pull_request")
+    base = pull_request.get("base") if isinstance(pull_request, dict) else None
+    sha = base.get("sha") if isinstance(base, dict) else None
+    return sha if isinstance(sha, str) else ""
+
+
+def _check_commit_range(
+    client: Any, base_sha: str, before: str, after: str, allow_markdown: bool
+) -> GateDecision | None:
+    compare = client.compare_commits(before, after)
+    if compare.status != "ahead":
+        return GateDecision(False, f"compare status is {compare.status}, not ahead")
+    if not all_bookkeeping_files(compare.files, allow_markdown):
+        return GateDecision(False, "diff includes non-bookkeeping or truncated files")
+    base_status = client.compare_commits(base_sha, before).status
+    if base_status not in BASE_CONTAINED_STATUSES:
+        return GateDecision(False, f"base {base_sha[:12]} is not contained in {before[:12]} ({base_status})")
+    return None
+
+
 def _evaluate_synchronize_event(
     event: Mapping[str, Any], client: Any, check_name: str, allow_markdown: bool
 ) -> GateDecision:
@@ -74,11 +96,12 @@ def _evaluate_synchronize_event(
     after = event.get("after", "")
     if not isinstance(before, str) or not isinstance(after, str) or not before or not after or before == after:
         return GateDecision(False, "missing or identical before/after sha")
-    compare = client.compare_commits(before, after)
-    if compare.status != "ahead":
-        return GateDecision(False, f"compare status is {compare.status}, not ahead")
-    if not all_bookkeeping_files(compare.files, allow_markdown):
-        return GateDecision(False, "diff includes non-bookkeeping or truncated files")
+    base_sha = _base_sha(event)
+    if not base_sha:
+        return GateDecision(False, "missing pull_request base sha")
+    blocked = _check_commit_range(client, base_sha, before, after, allow_markdown)
+    if blocked is not None:
+        return blocked
     if not _all_runs_green(client.list_check_runs(before, check_name), check_name):
         return GateDecision(False, f"check-runs for {check_name} on {before[:12]} are not all green")
     return GateDecision(True, f"bookkeeping-only diff on green {before[:12]}")

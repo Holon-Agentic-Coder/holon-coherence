@@ -29,7 +29,12 @@ from tests.test_repo_hygiene import NESTED_FORBIDDEN_DIRS, forbidden_dir, is_exe
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_NAME = "unit (ubuntu-latest)"
 SKIP_CONDITION = "steps.bookkeeping_gate.outputs.skip != 'true'"
-SYNC_EVENT = {"action": "synchronize", "before": "c0", "after": "c1"}
+SYNC_EVENT: dict[str, Any] = {
+    "action": "synchronize",
+    "before": "c0",
+    "after": "c1",
+    "pull_request": {"base": {"sha": "b0"}},
+}
 ALLOWED_PATHS = (
     "plans/foo.md",
     "plans/I-1/P-1.md",
@@ -74,9 +79,13 @@ def _ahead(*files: tuple[str, str]) -> CompareResult:
 def _sync_client(
     compare: CompareResult | Exception | None = None,
     runs: tuple[CheckRunInfo, ...] | Exception | None = None,
+    base_compare: CompareResult | Exception | None = None,
 ) -> FakeBookkeepingClient:
     return FakeBookkeepingClient(
-        compares={("c0", "c1"): _ahead() if compare is None else compare},
+        compares={
+            ("c0", "c1"): _ahead() if compare is None else compare,
+            ("b0", "c0"): _ahead(("src/app.py", "modified")) if base_compare is None else base_compare,
+        },
         check_runs={"c0": (_run(),) if runs is None else runs},
     )
 
@@ -173,10 +182,13 @@ def test_evaluate_gate_skips_bookkeeping_synchronize_on_green_previous_head() ->
 
 def test_evaluate_gate_skips_when_only_the_previous_head_has_check_runs() -> None:
     client = FakeBookkeepingClient(
-        compares={("c2", "c3"): _ahead(("executions/e3.md", "added"))},
+        compares={
+            ("c2", "c3"): _ahead(("executions/e3.md", "added")),
+            ("b0", "c2"): _ahead(("src/app.py", "modified")),
+        },
         check_runs={"c2": (_run(),)},
     )
-    decision = evaluate_gate({"action": "synchronize", "before": "c2", "after": "c3"}, _pr_env(), client, CHECK_NAME)
+    decision = evaluate_gate(dict(SYNC_EVENT, before="c2", after="c3"), _pr_env(), client, CHECK_NAME)
     assert decision.skip is True
     assert client.check_run_queries == ["c2"]
 
@@ -190,6 +202,33 @@ def test_evaluate_gate_runs_on_non_bookkeeping_synchronize() -> None:
 def test_evaluate_gate_fails_closed_on_non_ahead_compare_status(status: str) -> None:
     client = _sync_client(compare=CompareResult(status=status, files=(("plans/p1.md", "added"),)))
     assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is False
+
+
+@pytest.mark.parametrize("status", ["diverged", "behind", "unknown"])
+def test_evaluate_gate_fails_closed_when_base_is_not_contained_in_previous_head(status: str) -> None:
+    client = _sync_client(base_compare=CompareResult(status=status, files=()))
+    decision = evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME)
+    assert decision.skip is False
+    assert "b0" in decision.reason
+    assert client.check_run_queries == []
+
+
+def test_evaluate_gate_skips_when_base_is_identical_to_previous_head() -> None:
+    client = _sync_client(base_compare=CompareResult(status="identical", files=()))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is True
+
+
+@pytest.mark.parametrize(
+    "pull_request",
+    [None, "b0", {}, {"base": None}, {"base": "b0"}, {"base": {}}, {"base": {"sha": ""}}, {"base": {"sha": 7}}],
+)
+def test_evaluate_gate_fails_closed_on_missing_base_sha(pull_request: Any) -> None:
+    event = dict(SYNC_EVENT, pull_request=pull_request)
+    decision = evaluate_gate(event, _pr_env(), FakeBookkeepingClient(), CHECK_NAME)
+    assert decision.skip is False
+    assert "base sha" in decision.reason
+    without_key = {key: value for key, value in SYNC_EVENT.items() if key != "pull_request"}
+    assert evaluate_gate(without_key, _pr_env(), FakeBookkeepingClient(), CHECK_NAME).skip is False
 
 
 @pytest.mark.parametrize(
@@ -229,6 +268,12 @@ def test_evaluate_gate_rejects_non_pr_unsupported_action_and_reruns() -> None:
 def test_evaluate_gate_fails_closed_on_api_errors() -> None:
     compare_err = _sync_client(compare=GitHubApiError("boom"))
     assert evaluate_gate(SYNC_EVENT, _pr_env(), compare_err, CHECK_NAME).skip is False
+
+    base_err = _sync_client(base_compare=GitHubApiError("base boom"))
+    base_decision = evaluate_gate(SYNC_EVENT, _pr_env(), base_err, CHECK_NAME)
+    assert base_decision.skip is False
+    assert "base boom" in base_decision.reason
+    assert base_err.check_run_queries == []
 
     runs_err = _sync_client(runs=GitHubApiError("rate limited"))
     assert evaluate_gate(SYNC_EVENT, _pr_env(), runs_err, CHECK_NAME).skip is False
