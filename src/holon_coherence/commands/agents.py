@@ -219,11 +219,13 @@ def _resolve_agent_port(port: int | None) -> int | None:
             print(f"Error: Port must be between {MIN_TCP_PORT} and {MAX_TCP_PORT}, got {port}.", file=sys.stderr)
             return None
         return port
-    resolved_port = CoherenceSettings.from_env().proxy_port
-    raw_env_port = os.environ.get("HOLON_PROXY_PORT")
-    if raw_env_port and parse_port(raw_env_port, 0) == 0:
-        print(f"⚠️  Invalid HOLON_PROXY_PORT '{raw_env_port}', falling back to {resolved_port}.", file=sys.stderr)
-    return resolved_port
+    settings = CoherenceSettings.from_env()
+    if settings.proxy_port_raw and parse_port(settings.proxy_port_raw, 0) == 0:
+        print(
+            f"⚠️  Invalid HOLON_PROXY_PORT '{settings.proxy_port_raw}', falling back to {settings.proxy_port}.",
+            file=sys.stderr,
+        )
+    return settings.proxy_port
 
 
 def _report_missing_binary(agent_name: str) -> None:

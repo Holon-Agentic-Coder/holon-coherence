@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -32,7 +31,6 @@ from holon_coherence.container.lifecycle import (
 )
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
-    HOST_LOCAL_ENV_VAR,
     LocalTarget,
     PruningPlan,
     decode_targets,
@@ -368,7 +366,7 @@ def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str)
 
 
 def handle_start(args: Any) -> None:
-    host_local_spec, route = _resolve_start_local_llm(args, os.environ.get(HOST_LOCAL_ENV_VAR, "").strip())
+    host_local_spec, route = _resolve_start_local_llm(args, CoherenceSettings.from_env().host_local_hosts or "")
     if is_in_container():
         _serve_in_container(args, host_local_spec)
         return

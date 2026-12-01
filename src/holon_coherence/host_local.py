@@ -3,11 +3,11 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import logging
-import os
 import re
 import socket
 from typing import NamedTuple
 
+from holon_coherence.settings import CoherenceSettings
 from holon_coherence.settings import in_container as in_container
 
 GATEWAY_HOSTNAME = "host.docker.internal"
@@ -250,8 +250,7 @@ def decode_targets(spec: str | None) -> tuple[LocalTarget, ...]:
 
 
 def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget, ...]:
-    env = os.environ if environ is None else environ
-    return decode_targets(env.get(HOST_LOCAL_ENV_VAR))
+    return decode_targets(CoherenceSettings.from_env(environ).host_local_hosts)
 
 
 def decide_rewrite(  # noqa: C901, PLR0911

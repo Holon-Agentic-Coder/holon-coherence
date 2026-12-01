@@ -243,6 +243,8 @@ MIGRATED_MODULES = (
     "commands/metrics.py",
     "commands/docker_ops.py",
     "commands/endpoints.py",
+    "commands/start.py",
+    "commands/agents.py",
     "host_local.py",
     "container/lifecycle.py",
 )
@@ -276,6 +278,19 @@ def test_from_env_proxy_port_raw_distinguishes_unset_from_invalid(
     environ = {} if raw is None else {"HOLON_PROXY_PORT": raw}
     settings = CoherenceSettings.from_env(environ)
     assert (settings.proxy_port_raw, settings.proxy_port_override, settings.proxy_port) == expected
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, None),
+        ({"HOLON_HOST_LOCAL_HOSTS": "   "}, None),
+        ({"HOLON_HOST_LOCAL_HOSTS": "  localhost:11434,127.0.0.1:8081  "}, "localhost:11434,127.0.0.1:8081"),
+    ],
+)
+def test_from_env_parses_host_local_hosts(environ: dict[str, str], expected: str | None) -> None:
+    assert CoherenceSettings.from_env(environ).host_local_hosts == expected
+    assert CoherenceSettings().host_local_hosts is None
 
 
 @pytest.mark.parametrize(
