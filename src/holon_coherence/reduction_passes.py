@@ -2,17 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from holon_coherence.providers import get_provider
-
-if TYPE_CHECKING:
-    from holon_coherence.payload_cleaner import JSONContextCleaner
+from holon_coherence.providers.base import ContextCleaner
 
 
 @dataclass
 class ReductionContext:
-    cleaner: JSONContextCleaner
+    cleaner: ContextCleaner
     provider: str
     seen_content_hashes: dict[str, tuple[int, str]]
     stats: dict[str, int]
