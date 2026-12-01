@@ -106,6 +106,17 @@ class GitHubBookkeepingClient:
             raise GitHubApiError("invalid compare response payload")
         return CompareResult(status=payload["status"], files=_parse_files(payload.get("files")))
 
+    def commit_parents(self, sha: str) -> tuple[str, ...]:
+        quoted_sha = urllib.parse.quote(sha, safe="")
+        payload = _get_json(f"{self._repo_base()}/git/commits/{quoted_sha}", self.token)
+        raw_parents = payload.get("parents") if isinstance(payload, dict) else None
+        if not isinstance(raw_parents, list):
+            raise GitHubApiError("invalid commit response payload")
+        parents = tuple(entry.get("sha") if isinstance(entry, dict) else None for entry in raw_parents)
+        if not all(isinstance(parent, str) and parent for parent in parents):
+            raise GitHubApiError("invalid parent sha in commit payload")
+        return parents
+
     def list_check_runs(self, sha: str, check_name: str) -> tuple[CheckRunInfo, ...]:
         quoted_sha = urllib.parse.quote(sha, safe="")
         quoted_name = urllib.parse.quote(check_name, safe="")

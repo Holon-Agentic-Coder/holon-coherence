@@ -1,5 +1,5 @@
 name: "Bookkeeping-Only PR Gate"
-description: "Determines whether a pull request push only adds or modifies bookkeeping files on top of a green previous head that contains the base tip."
+description: "Determines whether a pull request push only adds or modifies bookkeeping files on top of a green previous head that contains the base of the tested merge commit."
 inputs:
   check-name:
     description: "Exact GitHub check-run name for the current job."

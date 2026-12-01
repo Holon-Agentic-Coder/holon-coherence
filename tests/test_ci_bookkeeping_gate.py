@@ -29,6 +29,7 @@ from tests.test_repo_hygiene import NESTED_FORBIDDEN_DIRS, forbidden_dir, is_exe
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_NAME = "unit (ubuntu-latest)"
 SKIP_CONDITION = "steps.bookkeeping_gate.outputs.skip != 'true'"
+MERGE_SHA = "m1"
 SYNC_EVENT: dict[str, Any] = {
     "action": "synchronize",
     "before": "c0",
@@ -49,13 +50,21 @@ class FakeBookkeepingClient:
         self,
         compares: dict[tuple[str, str], CompareResult | Exception] | None = None,
         check_runs: dict[str, tuple[CheckRunInfo, ...] | Exception] | None = None,
+        parents: dict[str, tuple[str, ...] | Exception] | None = None,
     ) -> None:
         self._compares = compares or {}
         self._check_runs = check_runs or {}
+        self._parents = parents or {}
         self.check_run_queries: list[str] = []
 
     def compare_commits(self, before: str, after: str) -> CompareResult:
         result = self._compares[(before, after)]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def commit_parents(self, sha: str) -> tuple[str, ...]:
+        result = self._parents[sha]
         if isinstance(result, Exception):
             raise result
         return result
@@ -80,6 +89,7 @@ def _sync_client(
     compare: CompareResult | Exception | None = None,
     runs: tuple[CheckRunInfo, ...] | Exception | None = None,
     base_compare: CompareResult | Exception | None = None,
+    parents: tuple[str, ...] | Exception = ("b0", "c1"),
 ) -> FakeBookkeepingClient:
     return FakeBookkeepingClient(
         compares={
@@ -87,6 +97,7 @@ def _sync_client(
             ("b0", "c0"): _ahead(("src/app.py", "modified")) if base_compare is None else base_compare,
         },
         check_runs={"c0": (_run(),) if runs is None else runs},
+        parents={MERGE_SHA: parents},
     )
 
 
@@ -94,6 +105,7 @@ def _pr_env(**overrides: str) -> dict[str, str]:
     base = {
         "GITHUB_EVENT_NAME": "pull_request",
         "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_SHA": MERGE_SHA,
     }
     base.update(overrides)
     return base
@@ -187,6 +199,7 @@ def test_evaluate_gate_skips_when_only_the_previous_head_has_check_runs() -> Non
             ("b0", "c2"): _ahead(("src/app.py", "modified")),
         },
         check_runs={"c2": (_run(),)},
+        parents={MERGE_SHA: ("b0", "c3")},
     )
     decision = evaluate_gate(dict(SYNC_EVENT, before="c2", after="c3"), _pr_env(), client, CHECK_NAME)
     assert decision.skip is True
@@ -218,17 +231,45 @@ def test_evaluate_gate_skips_when_base_is_identical_to_previous_head() -> None:
     assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is True
 
 
-@pytest.mark.parametrize(
-    "pull_request",
-    [None, "b0", {}, {"base": None}, {"base": "b0"}, {"base": {}}, {"base": {"sha": ""}}, {"base": {"sha": 7}}],
-)
-def test_evaluate_gate_fails_closed_on_missing_base_sha(pull_request: Any) -> None:
-    event = dict(SYNC_EVENT, pull_request=pull_request)
-    decision = evaluate_gate(event, _pr_env(), FakeBookkeepingClient(), CHECK_NAME)
+def test_evaluate_gate_fails_closed_when_payload_base_sha_is_stale() -> None:
+    client = FakeBookkeepingClient(
+        compares={
+            ("c0", "c1"): _ahead(),
+            ("b0", "c0"): _ahead(("src/app.py", "modified")),
+            ("b1", "c0"): CompareResult(status="diverged", files=()),
+        },
+        check_runs={"c0": (_run(),)},
+        parents={MERGE_SHA: ("b1", "c1")},
+    )
+    assert SYNC_EVENT["pull_request"]["base"]["sha"] == "b0"
+    decision = evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME)
     assert decision.skip is False
-    assert "base sha" in decision.reason
-    without_key = {key: value for key, value in SYNC_EVENT.items() if key != "pull_request"}
-    assert evaluate_gate(without_key, _pr_env(), FakeBookkeepingClient(), CHECK_NAME).skip is False
+    assert "b1" in decision.reason
+    assert client.check_run_queries == []
+
+
+def test_evaluate_gate_ignores_the_payload_base_sha() -> None:
+    for pull_request in (None, {}, {"base": {"sha": "stale"}}):
+        event = dict(SYNC_EVENT, pull_request=pull_request)
+        assert evaluate_gate(event, _pr_env(), _sync_client(), CHECK_NAME).skip is True
+
+
+@pytest.mark.parametrize("parents", [(), ("b0",), ("b0", "c0"), ("c1", "b0"), ("b0", "c1", "x")])
+def test_evaluate_gate_fails_closed_when_tested_commit_is_not_a_merge_of_the_new_head(
+    parents: tuple[str, ...],
+) -> None:
+    client = _sync_client(parents=parents)
+    decision = evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME)
+    assert decision.skip is False
+    assert "not a merge" in decision.reason
+    assert client.check_run_queries == []
+
+
+def test_evaluate_gate_fails_closed_on_missing_merge_sha() -> None:
+    for env in (_pr_env(GITHUB_SHA=""), {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ATTEMPT": "1"}):
+        decision = evaluate_gate(SYNC_EVENT, env, _sync_client(), CHECK_NAME)
+        assert decision.skip is False
+        assert "GITHUB_SHA" in decision.reason
 
 
 @pytest.mark.parametrize(
@@ -275,6 +316,12 @@ def test_evaluate_gate_fails_closed_on_api_errors() -> None:
     assert "base boom" in base_decision.reason
     assert base_err.check_run_queries == []
 
+    parents_err = _sync_client(parents=GitHubApiError("parents boom"))
+    parents_decision = evaluate_gate(SYNC_EVENT, _pr_env(), parents_err, CHECK_NAME)
+    assert parents_decision.skip is False
+    assert "parents boom" in parents_decision.reason
+    assert parents_err.check_run_queries == []
+
     runs_err = _sync_client(runs=GitHubApiError("rate limited"))
     assert evaluate_gate(SYNC_EVENT, _pr_env(), runs_err, CHECK_NAME).skip is False
 
@@ -292,6 +339,7 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
     responses: list[dict[str, Any]] = [
         {"status": "ahead", "files": [{"filename": "plans/a.md", "status": "added"}]},
         {"total_count": 1, "check_runs": [green]},
+        {"sha": "m1", "parents": [{"sha": "b0"}, {"sha": "c1"}]},
         {"status": "ahead", "files": [{"filename": "plans/a.md"}]},
         {"total_count": CHECK_RUNS_PAGE_SIZE, "check_runs": [green] * CHECK_RUNS_PAGE_SIZE},
     ]
@@ -307,9 +355,11 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
     client = GitHubBookkeepingClient(api_url="https://api.github.com", repo="org/repo", token="tok")
     assert client.compare_commits("c0", "c1") == CompareResult(status="ahead", files=(("plans/a.md", "added"),))
     assert client.list_check_runs("c0", CHECK_NAME) == (_run(),)
+    assert client.commit_parents("m1") == ("b0", "c1")
     assert seen_urls == [
         "https://api.github.com/repos/org/repo/compare/c0...c1",
         "https://api.github.com/repos/org/repo/commits/c0/check-runs?check_name=unit%20%28ubuntu-latest%29&per_page=100",
+        "https://api.github.com/repos/org/repo/git/commits/m1",
     ]
     with pytest.raises(GitHubApiError):
         client.compare_commits("c0", "c1")
@@ -324,6 +374,20 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
         client.compare_commits("c0", "c1")
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [[], {}, {"parents": None}, {"parents": ["b0", "c1"]}, {"parents": [{"sha": "b0"}, {"sha": ""}]}, {"parents": [7]}],
+)
+def test_github_client_rejects_malformed_commit_parents(monkeypatch: pytest.MonkeyPatch, payload: Any) -> None:
+    def fake_urlopen(req: urllib.request.Request, timeout: int = 15) -> _FakeHttpResponse:
+        return _FakeHttpResponse(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    client = GitHubBookkeepingClient(api_url="https://api.github.com", repo="org/repo", token="tok")
+    with pytest.raises(GitHubApiError):
+        client.commit_parents("m1")
+
+
 def test_cli_main_writes_github_output_and_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out_file = tmp_path / "github_output.txt"
     event_file = tmp_path / "event.json"
@@ -336,6 +400,7 @@ def test_cli_main_writes_github_output_and_fails_closed(tmp_path: Path, monkeypa
     env = {
         "GITHUB_EVENT_NAME": "pull_request",
         "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_SHA": MERGE_SHA,
         "GITHUB_TOKEN": "tok",
         "GITHUB_REPOSITORY": "org/repo",
         "GITHUB_EVENT_PATH": str(event_file),

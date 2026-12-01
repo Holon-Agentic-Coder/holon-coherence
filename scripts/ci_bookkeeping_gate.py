@@ -68,21 +68,18 @@ def _all_runs_green(runs: tuple[CheckRunInfo, ...], check_name: str) -> bool:
     return bool(named) and all(run.status == "completed" and run.conclusion == "success" for run in named)
 
 
-def _base_sha(event: Mapping[str, Any]) -> str:
-    pull_request = event.get("pull_request")
-    base = pull_request.get("base") if isinstance(pull_request, dict) else None
-    sha = base.get("sha") if isinstance(base, dict) else None
-    return sha if isinstance(sha, str) else ""
-
-
 def _check_commit_range(
-    client: Any, base_sha: str, before: str, after: str, allow_markdown: bool
+    client: Any, merge_sha: str, before: str, after: str, allow_markdown: bool
 ) -> GateDecision | None:
     compare = client.compare_commits(before, after)
     if compare.status != "ahead":
         return GateDecision(False, f"compare status is {compare.status}, not ahead")
     if not all_bookkeeping_files(compare.files, allow_markdown):
         return GateDecision(False, "diff includes non-bookkeeping or truncated files")
+    parents = client.commit_parents(merge_sha)
+    if len(parents) != 2 or parents[1] != after:
+        return GateDecision(False, f"{merge_sha[:12]} is not a merge of {after[:12]} into the base")
+    base_sha = parents[0]
     base_status = client.compare_commits(base_sha, before).status
     if base_status not in BASE_CONTAINED_STATUSES:
         return GateDecision(False, f"base {base_sha[:12]} is not contained in {before[:12]} ({base_status})")
@@ -90,16 +87,13 @@ def _check_commit_range(
 
 
 def _evaluate_synchronize_event(
-    event: Mapping[str, Any], client: Any, check_name: str, allow_markdown: bool
+    event: Mapping[str, Any], merge_sha: str, client: Any, check_name: str, allow_markdown: bool
 ) -> GateDecision:
     before = event.get("before", "")
     after = event.get("after", "")
     if not isinstance(before, str) or not isinstance(after, str) or not before or not after or before == after:
         return GateDecision(False, "missing or identical before/after sha")
-    base_sha = _base_sha(event)
-    if not base_sha:
-        return GateDecision(False, "missing pull_request base sha")
-    blocked = _check_commit_range(client, base_sha, before, after, allow_markdown)
+    blocked = _check_commit_range(client, merge_sha, before, after, allow_markdown)
     if blocked is not None:
         return blocked
     if not _all_runs_green(client.list_check_runs(before, check_name), check_name):
@@ -114,6 +108,8 @@ def _check_gate_preconditions(env: Mapping[str, str], check_name: str) -> GateDe
         return GateDecision(False, f"re-run or unknown attempt: {env.get('GITHUB_RUN_ATTEMPT', 'unknown')}")
     if not check_name:
         return GateDecision(False, "missing check name")
+    if not env.get("GITHUB_SHA"):
+        return GateDecision(False, "missing GITHUB_SHA")
     return None
 
 
@@ -131,7 +127,7 @@ def evaluate_gate(
     if action != "synchronize":
         return GateDecision(False, f"unsupported pull_request action: {action}")
     try:
-        return _evaluate_synchronize_event(event, client, check_name, allow_markdown)
+        return _evaluate_synchronize_event(event, env["GITHUB_SHA"], client, check_name, allow_markdown)
     except GitHubApiError as exc:
         return GateDecision(False, f"github api error: {exc}")
 
