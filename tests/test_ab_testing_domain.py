@@ -206,3 +206,29 @@ def test_load_transactions_from_path_raises_as_before_when_no_log_yields_records
     with pytest.raises(ValueError) as backup_only:
         load_transactions_from_path(str(tmp_path))
     assert str(backup_only.value) == f"No valid transaction records found in {tmp_path / 'transactions.jsonl.1'}"
+
+
+@pytest.mark.parametrize("corrupt_name", ["transactions.jsonl.1", "transactions.jsonl"])
+def test_load_transactions_from_path_raises_for_undecodable_log_beside_valid_one(
+    tmp_path: Path, corrupt_name: str
+) -> None:
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1"])
+    _write_turns(tmp_path / "transactions.jsonl", ["t2"])
+    (tmp_path / corrupt_name).write_bytes(b'{"turn_id": "\xff\xfe"}\n')
+
+    with pytest.raises(UnicodeDecodeError):
+        load_transactions_from_path(str(tmp_path))
+
+
+@pytest.mark.parametrize("corrupt_name", ["transactions.jsonl.1", "transactions.jsonl"])
+def test_load_transactions_from_path_raises_for_malformed_json_array_log_beside_valid_one(
+    tmp_path: Path, corrupt_name: str
+) -> None:
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1"])
+    _write_turns(tmp_path / "transactions.jsonl", ["t2"])
+    corrupt = tmp_path / corrupt_name
+    corrupt.write_text('[{"turn_id": "t0"},', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Invalid JSON array") as malformed:
+        load_transactions_from_path(str(tmp_path))
+    assert str(corrupt) in str(malformed.value)

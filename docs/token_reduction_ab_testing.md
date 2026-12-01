@@ -98,9 +98,12 @@ the file it is given, so if the log rotated during the two passes, concatenate `
 `transactions.jsonl` in that order and score the combined file; records older than the backup are no longer on disk:
 
 ```bash
-# Start from a stopped proxy and an empty log so the scorecard pairs only these two passes (the old log is kept)
+# Start from a stopped proxy and an empty log so the scorecard pairs only these two passes. The old log and its
+# rotated backup are kept under timestamped names, so a transactions.jsonl.1 seen afterwards is from this session
 holon-coherence stop
-mv ~/.holon/logs/transactions.jsonl ~/.holon/logs/transactions.$(date +%s).jsonl 2>/dev/null || true
+stamp=$(date +%s)
+mv ~/.holon/logs/transactions.jsonl.1 ~/.holon/logs/transactions.$stamp.jsonl.1 2>/dev/null || true
+mv ~/.holon/logs/transactions.jsonl ~/.holon/logs/transactions.$stamp.jsonl 2>/dev/null || true
 
 # Baseline: passive monitoring, no optimisation
 holon-coherence start --passive -d
@@ -122,8 +125,10 @@ holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl
 > Therefore, running `holon-coherence metrics --json` after `holon-coherence stop && holon-coherence start -d` reports
 > only the metrics captured during the second (optimised) pass unless captured prior to the restart. To generate the
 > authentic paired baseline-vs-optimised scorecard reading across both passes, use
-> `holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl`, which processes the append-only JSONL wire log
-> recording both passes.
+> `holon-coherence ab-test --trace-file ~/.holon/logs/transactions.jsonl`, which processes the JSONL wire log recording
+> both passes. That file holds both passes only while it stays under the 5 MiB rotation threshold; if a
+> `transactions.jsonl.1` backup appeared during the passes, score the concatenation of the backup and the current log as
+> described above.
 
 #### Tier 4: End-to-End Agent A/B Test (Arbitrary Agents & Models)
 

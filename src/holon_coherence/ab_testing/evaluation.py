@@ -237,17 +237,18 @@ def _parse_jsonl_stream(file_obj: Any, file_path: str) -> list[dict[str, Any]]:
     return transactions
 
 
+def _read_trace_records(file_path: str) -> list[dict[str, Any]]:
+    with open(file_path, encoding="utf-8-sig") as f:
+        if _peek_first_char(f) == "[":
+            return _parse_json_array_stream(f, file_path)
+        return _parse_jsonl_stream(f, file_path)
+
+
 def load_trace_transactions(file_path: str) -> list[dict[str, Any]]:
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"Trace file not found: {file_path}")
 
-    with open(file_path, encoding="utf-8-sig") as f:
-        first_char = _peek_first_char(f)
-        if first_char == "[":
-            transactions = _parse_json_array_stream(f, file_path)
-        else:
-            transactions = _parse_jsonl_stream(f, file_path)
-
+    transactions = _read_trace_records(file_path)
     if not transactions:
         raise ValueError(f"No valid transaction records found in {file_path}")
 
@@ -268,10 +269,7 @@ def _load_single_trace_candidate(file_path: str) -> list[dict[str, Any]]:
 
 def _load_trace_directory(dir_path: str) -> list[dict[str, Any]]:
     log_paths = existing_transaction_log_paths(dir_path)
-    txs: list[dict[str, Any]] = []
-    for log_path in log_paths:
-        with contextlib.suppress(ValueError):
-            txs.extend(load_trace_transactions(log_path))
+    txs = [tx for log_path in log_paths for tx in _read_trace_records(log_path)]
     if log_paths:
         return txs or load_trace_transactions(log_paths[-1])
     for root, _, files in os.walk(dir_path):
