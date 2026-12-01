@@ -146,3 +146,63 @@ def test_check_structural_parity_symbol_and_behavior() -> None:
     assert _check_structural_parity(orig, {"messages": []}) is False
     assert _check_structural_parity(orig, {}) is False
     assert _check_structural_parity(orig, diff_role) is False
+
+
+def _write_turns(path: Path, turn_ids: list[str], prefix: str = "") -> None:
+    path.write_text(prefix + "".join(json.dumps({"turn_id": t}) + "\n" for t in turn_ids), encoding="utf-8")
+
+
+def _loaded_turn_ids(directory: Path) -> list[str]:
+    return [tx["turn_id"] for tx in load_transactions_from_path(str(directory))]
+
+
+def test_load_transactions_from_path_reads_rotated_backup_then_current(tmp_path: Path) -> None:
+    _write_turns(tmp_path / "transactions.jsonl", ["t3", "t4"])
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1", "t2"])
+    (tmp_path / "turn_t9_flow.json").write_text('{"turn_id": "t9"}', encoding="utf-8")
+
+    assert _loaded_turn_ids(tmp_path) == ["t1", "t2", "t3", "t4"]
+
+
+def test_load_transactions_from_path_reads_backup_when_current_is_absent(tmp_path: Path) -> None:
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1", "t2"])
+    (tmp_path / "turn_t9_flow.json").write_text('{"turn_id": "t9"}', encoding="utf-8")
+
+    assert _loaded_turn_ids(tmp_path) == ["t1", "t2"]
+
+
+def test_load_transactions_from_path_tolerates_one_log_without_records(tmp_path: Path) -> None:
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1"])
+    (tmp_path / "transactions.jsonl").write_text("", encoding="utf-8")
+    assert _loaded_turn_ids(tmp_path) == ["t1"]
+
+    (tmp_path / "transactions.jsonl.1").write_text("not json\n", encoding="utf-8")
+    _write_turns(tmp_path / "transactions.jsonl", ["t2"])
+    assert _loaded_turn_ids(tmp_path) == ["t2"]
+
+
+def test_load_transactions_from_path_skips_unparseable_lines_in_backup_and_current(tmp_path: Path) -> None:
+    _write_turns(tmp_path / "transactions.jsonl.1", ["t1"], prefix="{truncated\n[1]\n")
+    _write_turns(tmp_path / "transactions.jsonl", ["t2"], prefix="\nnot json\n")
+
+    assert _loaded_turn_ids(tmp_path) == ["t1", "t2"]
+
+
+def test_load_transactions_from_path_raises_as_before_when_no_log_yields_records(tmp_path: Path) -> None:
+    current = tmp_path / "transactions.jsonl"
+    current.write_text("not json\n", encoding="utf-8")
+    (tmp_path / "turn_t9_flow.json").write_text('{"turn_id": "t9"}', encoding="utf-8")
+
+    with pytest.raises(ValueError) as current_only:
+        load_transactions_from_path(str(tmp_path))
+    assert str(current_only.value) == f"No valid transaction records found in {current}"
+
+    (tmp_path / "transactions.jsonl.1").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError) as backup_and_current:
+        load_transactions_from_path(str(tmp_path))
+    assert str(backup_and_current.value) == f"No valid transaction records found in {current}"
+
+    current.unlink()
+    with pytest.raises(ValueError) as backup_only:
+        load_transactions_from_path(str(tmp_path))
+    assert str(backup_only.value) == f"No valid transaction records found in {tmp_path / 'transactions.jsonl.1'}"

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,8 +14,7 @@ from holon_coherence.metrics_math import (
     positive_rate,
     positive_seconds,
 )
-
-WIRE_LOG_FILENAME = "transactions.jsonl"
+from holon_coherence.wire_log_files import existing_transaction_log_paths
 
 
 @dataclass
@@ -120,27 +118,29 @@ def _compute_metrics_summary(state: OfflineMetricsAccumulator) -> dict[str, Any]
     return summary
 
 
-def read_offline_metrics(wire_log_dir: str) -> dict[str, Any] | None:
-    jsonl_path = os.path.join(wire_log_dir, WIRE_LOG_FILENAME)
-    if not os.path.exists(jsonl_path):
-        return None
+def _accumulate_transaction_log(jsonl_path: str, state: OfflineMetricsAccumulator) -> None:
+    with open(jsonl_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(record, dict):
+                continue
+            _process_record_cache_and_deltas(record, state)
+            in_toks, out_toks, cache_read_toks = _process_record_usage(record, state)
+            _process_record_timing(record, in_toks, out_toks, cache_read_toks, state)
 
+
+def read_offline_metrics(wire_log_dir: str) -> dict[str, Any] | None:
+    jsonl_paths = existing_transaction_log_paths(wire_log_dir)
     state = OfflineMetricsAccumulator()
     try:
-        with open(jsonl_path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except Exception:
-                    continue
-                if not isinstance(record, dict):
-                    continue
-                _process_record_cache_and_deltas(record, state)
-                in_toks, out_toks, cache_read_toks = _process_record_usage(record, state)
-                _process_record_timing(record, in_toks, out_toks, cache_read_toks, state)
+        for jsonl_path in jsonl_paths:
+            _accumulate_transaction_log(jsonl_path, state)
     except Exception:
         return None
 

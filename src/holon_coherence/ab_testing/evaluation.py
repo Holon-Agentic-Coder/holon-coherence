@@ -9,6 +9,7 @@ from typing import Any
 
 from holon_coherence.parsers.tokens import estimate_chars, safe_int
 from holon_coherence.payload_cleaner import JSONContextCleaner
+from holon_coherence.wire_log_files import existing_transaction_log_paths
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,6 @@ CHARS_PER_ESTIMATED_TOKEN = 4
 DEFAULT_PROVIDER = "anthropic"
 REAL_TRAFFIC_MODE_LABEL = "Real Intercepted Traffic"
 OFFLINE_REPLAY_MODE_LABEL = "Offline Differential Replay (Trace File)"
-TRANSACTIONS_JSONL_FILENAME = "transactions.jsonl"
 
 
 @dataclass
@@ -267,10 +267,13 @@ def _load_single_trace_candidate(file_path: str) -> list[dict[str, Any]]:
 
 
 def _load_trace_directory(dir_path: str) -> list[dict[str, Any]]:
-    jsonl_path = os.path.join(dir_path, TRANSACTIONS_JSONL_FILENAME)
-    if os.path.isfile(jsonl_path):
-        return load_trace_transactions(jsonl_path)
+    log_paths = existing_transaction_log_paths(dir_path)
     txs: list[dict[str, Any]] = []
+    for log_path in log_paths:
+        with contextlib.suppress(ValueError):
+            txs.extend(load_trace_transactions(log_path))
+    if log_paths:
+        return txs or load_trace_transactions(log_paths[-1])
     for root, _, files in os.walk(dir_path):
         for file in sorted(files):
             txs.extend(_load_single_trace_candidate(os.path.join(root, file)))
@@ -283,10 +286,7 @@ def load_transactions_from_path(path: str) -> list[dict[str, Any]]:
     if not os.path.exists(path):
         raise FileNotFoundError(f"Trace path not found: {path}")
 
-    if os.path.isdir(path):
-        return _load_trace_directory(path)
-
-    return load_trace_transactions(path)
+    return _load_trace_directory(path) if os.path.isdir(path) else load_trace_transactions(path)
 
 
 def _extract_request_payload(tx: dict[str, Any]) -> dict[str, Any] | None:
