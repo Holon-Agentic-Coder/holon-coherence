@@ -35,6 +35,7 @@ jobs:
         with:
           check-name: hygiene (${{ matrix.os }})
           token: ${{ secrets.GITHUB_TOKEN }}
+          allow-markdown: "false"
 
       - name: CI Timing Gate (Start)
         if: steps.bookkeeping_gate.outputs.skip != 'true'
@@ -85,7 +86,6 @@ jobs:
         run: uv run python scripts/check_module_budgets.py --verify-base
 
       - name: Check markdown formatting with Prettier
-        if: steps.bookkeeping_gate.outputs.skip != 'true'
         run: npx --yes prettier@3.8.4 --check "**/*.md"
 
       - name: Test clean task

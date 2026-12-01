@@ -11,6 +11,7 @@ from typing import Any
 HTTP_TIMEOUT_S = 15
 API_VERSION = "2022-11-28"
 USER_AGENT = "holon-coherence-bookkeeping-gate"
+CHECK_RUNS_PAGE_SIZE = 100
 
 
 class GitHubApiError(RuntimeError):
@@ -20,14 +21,7 @@ class GitHubApiError(RuntimeError):
 @dataclass(frozen=True)
 class CompareResult:
     status: str
-    files: tuple[tuple[str, str | None], ...]
-
-
-@dataclass(frozen=True)
-class CommitInfo:
-    sha: str
-    parents: tuple[str, ...]
-    files: tuple[tuple[str, str | None], ...]
+    files: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -60,30 +54,19 @@ def _get_json(url: str, token: str) -> Any:
         raise GitHubApiError(f"request failed for {url}: {exc}") from exc
 
 
-def _parse_files(raw_files: Any) -> tuple[tuple[str, str | None], ...]:
+def _parse_files(raw_files: Any) -> tuple[tuple[str, str], ...]:
     if not isinstance(raw_files, list):
         raise GitHubApiError("expected list for files payload")
-    parsed: list[tuple[str, str | None]] = []
+    parsed: list[tuple[str, str]] = []
     for entry in raw_files:
         if not isinstance(entry, dict):
             raise GitHubApiError("expected dict for file entry")
         filename = entry.get("filename")
-        previous = entry.get("previous_filename")
-        if not isinstance(filename, str) or (previous is not None and not isinstance(previous, str)):
-            raise GitHubApiError("invalid filename fields in file entry")
-        parsed.append((filename, previous))
+        status = entry.get("status")
+        if not isinstance(filename, str) or not isinstance(status, str):
+            raise GitHubApiError("invalid filename or status in file entry")
+        parsed.append((filename, status))
     return tuple(parsed)
-
-
-def _parse_parents(raw_parents: Any) -> tuple[str, ...]:
-    if not isinstance(raw_parents, list):
-        raise GitHubApiError("expected list for commit parents")
-    parents: list[str] = []
-    for entry in raw_parents:
-        if not isinstance(entry, dict) or not isinstance(entry.get("sha"), str):
-            raise GitHubApiError("invalid parent entry in commit payload")
-        parents.append(entry["sha"])
-    return tuple(parents)
 
 
 def _parse_check_runs(raw_runs: Any) -> tuple[CheckRunInfo, ...]:
@@ -123,22 +106,14 @@ class GitHubBookkeepingClient:
             raise GitHubApiError("invalid compare response payload")
         return CompareResult(status=payload["status"], files=_parse_files(payload.get("files")))
 
-    def get_commit(self, sha: str) -> CommitInfo:
-        quoted = urllib.parse.quote(sha, safe="")
-        payload = _get_json(f"{self._repo_base()}/commits/{quoted}", self.token)
-        if not isinstance(payload, dict) or not isinstance(payload.get("sha"), str):
-            raise GitHubApiError("invalid commit response payload")
-        return CommitInfo(
-            sha=payload["sha"],
-            parents=_parse_parents(payload.get("parents")),
-            files=_parse_files(payload.get("files")),
-        )
-
     def list_check_runs(self, sha: str, check_name: str) -> tuple[CheckRunInfo, ...]:
         quoted_sha = urllib.parse.quote(sha, safe="")
         quoted_name = urllib.parse.quote(check_name, safe="")
-        url = f"{self._repo_base()}/commits/{quoted_sha}/check-runs?check_name={quoted_name}&per_page=100"
-        payload = _get_json(url, self.token)
+        query = f"check_name={quoted_name}&per_page={CHECK_RUNS_PAGE_SIZE}"
+        payload = _get_json(f"{self._repo_base()}/commits/{quoted_sha}/check-runs?{query}", self.token)
         if not isinstance(payload, dict):
             raise GitHubApiError("invalid check-runs response payload")
-        return _parse_check_runs(payload.get("check_runs"))
+        runs = _parse_check_runs(payload.get("check_runs"))
+        if len(runs) >= CHECK_RUNS_PAGE_SIZE:
+            raise GitHubApiError("check-runs listing may be truncated")
+        return runs

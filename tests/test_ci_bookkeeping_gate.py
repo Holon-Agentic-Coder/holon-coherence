@@ -9,37 +9,45 @@ from typing import Any
 
 import pytest
 
+from scripts.check_ledger_stores import EXPECTED_LEDGER_STORES, check_ledger_store_paths
 from scripts.ci_bookkeeping_api import (
+    CHECK_RUNS_PAGE_SIZE,
     CheckRunInfo,
-    CommitInfo,
     CompareResult,
     GitHubApiError,
     GitHubBookkeepingClient,
 )
 from scripts.ci_bookkeeping_gate import (
-    MAX_CHAIN_DEPTH,
     MAX_COMPARE_FILES,
     all_bookkeeping_files,
     evaluate_gate,
     is_bookkeeping_path,
     main,
-    verify_green_ancestor_chain,
 )
+from tests.test_repo_hygiene import NESTED_FORBIDDEN_DIRS, forbidden_dir, is_exempt
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_NAME = "unit (ubuntu-latest)"
+SKIP_CONDITION = "steps.bookkeeping_gate.outputs.skip != 'true'"
+SYNC_EVENT = {"action": "synchronize", "before": "c0", "after": "c1"}
+ALLOWED_PATHS = (
+    "plans/foo.md",
+    "plans/I-1/P-1.md",
+    "executions/E-1.md",
+    "holon-knowledge/ledger/plans.jsonl",
+    "holon-knowledge/ledger/pending/executions/E-1.jsonl",
+)
 
 
 class FakeBookkeepingClient:
     def __init__(
         self,
         compares: dict[tuple[str, str], CompareResult | Exception] | None = None,
-        commits: dict[str, CommitInfo | Exception] | None = None,
         check_runs: dict[str, tuple[CheckRunInfo, ...] | Exception] | None = None,
     ) -> None:
         self._compares = compares or {}
-        self._commits = commits or {}
         self._check_runs = check_runs or {}
+        self.check_run_queries: list[str] = []
 
     def compare_commits(self, before: str, after: str) -> CompareResult:
         result = self._compares[(before, after)]
@@ -47,21 +55,30 @@ class FakeBookkeepingClient:
             raise result
         return result
 
-    def get_commit(self, sha: str) -> CommitInfo:
-        result = self._commits[sha]
-        if isinstance(result, Exception):
-            raise result
-        return result
-
     def list_check_runs(self, sha: str, check_name: str) -> tuple[CheckRunInfo, ...]:
+        self.check_run_queries.append(sha)
         result = self._check_runs.get(sha, ())
         if isinstance(result, Exception):
             raise result
         return result
 
 
-def _green_runs(name: str = CHECK_NAME) -> tuple[CheckRunInfo, ...]:
-    return (CheckRunInfo(name=name, status="completed", conclusion="success"),)
+def _run(status: str = "completed", conclusion: str | None = "success", name: str = CHECK_NAME) -> CheckRunInfo:
+    return CheckRunInfo(name=name, status=status, conclusion=conclusion)
+
+
+def _ahead(*files: tuple[str, str]) -> CompareResult:
+    return CompareResult(status="ahead", files=files or (("plans/p1.md", "added"),))
+
+
+def _sync_client(
+    compare: CompareResult | Exception | None = None,
+    runs: tuple[CheckRunInfo, ...] | Exception | None = None,
+) -> FakeBookkeepingClient:
+    return FakeBookkeepingClient(
+        compares={("c0", "c1"): _ahead() if compare is None else compare},
+        check_runs={"c0": (_run(),) if runs is None else runs},
+    )
 
 
 def _pr_env(**overrides: str) -> dict[str, str]:
@@ -73,16 +90,7 @@ def _pr_env(**overrides: str) -> dict[str, str]:
     return base
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "plans/foo.md",
-        "plans/I-1/P-1.md",
-        "executions/E-1.md",
-        "holon-knowledge/ledger/plans.jsonl",
-        "holon-knowledge/kb/patterns/p.json",
-    ],
-)
+@pytest.mark.parametrize("path", ALLOWED_PATHS)
 def test_is_bookkeeping_path_allows_valid_paths(path: str) -> None:
     assert is_bookkeeping_path(path) is True
 
@@ -93,156 +101,137 @@ def test_is_bookkeeping_path_allows_valid_paths(path: str) -> None:
         "",
         "src/holon_coherence/cli.py",
         "scripts/ci_bookkeeping_gate.py",
+        "plans",
         "plans/script.py",
         "plans/notes.txt",
+        "plans/data.json",
         "docs/readme.md",
         "../plans/a.md",
         "plans/../src/a.md",
         "/plans/a.md",
+        "plans//a.md",
         "plans\\a.md",
+        "plans/.hidden/a.md",
         "holon-config/hygiene/module_budgets.json",
+        "holon-knowledge/notes.md",
+        "holon-knowledge/kb/README.md",
+        "holon-knowledge/kb/patterns/p.json",
+        "holon-knowledge/kb/patterns/index.json",
+        "holon-knowledge/other/extra.jsonl",
+        "holon-knowledge/ledger/extra.jsonl",
+        "holon-knowledge/ledger/pending.jsonl",
+        "holon-knowledge/ledger/pending/plans.jsonl",
+        "holon-knowledge/ledger/pending/other/x.jsonl",
+        "holon-knowledge/ledger/pending/plans/sub/x.jsonl",
+        "holon-knowledge/ledger/pending/plans/.gitkeep",
     ],
 )
 def test_is_bookkeeping_path_rejects_disallowed_paths(path: str) -> None:
     assert is_bookkeeping_path(path) is False
 
 
-def test_all_bookkeeping_files_handles_renames_empty_and_truncation() -> None:
-    assert all_bookkeeping_files((("plans/b.md", "plans/a.md"),)) is True
-    assert all_bookkeeping_files((("plans/b.md", "src/a.py"),)) is False
-    assert all_bookkeeping_files((("src/b.py", "plans/a.md"),)) is False
+@pytest.mark.parametrize("name", sorted(NESTED_FORBIDDEN_DIRS))
+def test_is_bookkeeping_path_rejects_forbidden_directories(name: str) -> None:
+    assert is_bookkeeping_path(f"plans/{name}/a.md") is False
+    assert is_bookkeeping_path(f"executions/{name}/e.md") is False
+
+
+def test_allowed_paths_are_outside_the_tree_checks_of_the_skipped_unit_job() -> None:
+    for path in ALLOWED_PATHS:
+        assert is_exempt(path)
+        assert not forbidden_dir(path)
+    assert check_ledger_store_paths([*EXPECTED_LEDGER_STORES, *ALLOWED_PATHS]) == []
+
+
+def test_markdown_is_not_bookkeeping_for_jobs_that_format_it() -> None:
+    assert is_bookkeeping_path("plans/foo.md", allow_markdown=False) is False
+    assert is_bookkeeping_path("executions/E-1.md", allow_markdown=False) is False
+    assert is_bookkeeping_path("holon-knowledge/ledger/pending/plans/P-1.jsonl", allow_markdown=False) is True
+    mixed = (("holon-knowledge/ledger/pending/plans/P-1.jsonl", "added"), ("plans/p1.md", "added"))
+    assert all_bookkeeping_files(mixed) is True
+    assert all_bookkeeping_files(mixed, allow_markdown=False) is False
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), _sync_client(), CHECK_NAME, allow_markdown=False).skip is False
+    ledger_only = _sync_client(compare=_ahead(("holon-knowledge/ledger/pending/plans/P-1.jsonl", "added")))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), ledger_only, CHECK_NAME, allow_markdown=False).skip is True
+
+
+def test_all_bookkeeping_files_handles_statuses_empty_and_truncation() -> None:
+    assert all_bookkeeping_files((("plans/a.md", "added"), ("executions/e.md", "modified"))) is True
+    assert all_bookkeeping_files((("src/a.py", "modified"),)) is False
+    for status in ("removed", "renamed", "copied", "changed", "unchanged", ""):
+        assert all_bookkeeping_files((("holon-knowledge/ledger/plans.jsonl", status),)) is False
     assert all_bookkeeping_files(()) is False
-    truncated = tuple((f"plans/f{idx}.md", None) for idx in range(MAX_COMPARE_FILES))
+    truncated = tuple((f"plans/f{idx}.md", "added") for idx in range(MAX_COMPARE_FILES))
     assert all_bookkeeping_files(truncated) is False
 
 
-def test_evaluate_gate_skips_bookkeeping_synchronize_with_green_ancestor() -> None:
-    client = FakeBookkeepingClient(
-        compares={("c0", "c1"): CompareResult(status="ahead", files=(("plans/p1.md", None),))},
-        commits={"c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),))},
-        check_runs={"c0": _green_runs()},
-    )
-    event = {"action": "synchronize", "before": "c0", "after": "c1"}
-    decision = evaluate_gate(event, _pr_env(), client, CHECK_NAME)
+def test_evaluate_gate_skips_bookkeeping_synchronize_on_green_previous_head() -> None:
+    decision = evaluate_gate(SYNC_EVENT, _pr_env(), _sync_client(), CHECK_NAME)
     assert decision.skip is True
     assert "c0" in decision.reason
 
 
-def test_evaluate_gate_runs_on_non_bookkeeping_synchronize() -> None:
+def test_evaluate_gate_skips_when_only_the_previous_head_has_check_runs() -> None:
     client = FakeBookkeepingClient(
-        compares={("c0", "c1"): CompareResult(status="ahead", files=(("plans/p1.md", None), ("src/app.py", None)))},
-        commits={"c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),))},
-        check_runs={"c0": _green_runs()},
+        compares={("c2", "c3"): _ahead(("executions/e3.md", "added"))},
+        check_runs={"c2": (_run(),)},
     )
-    event = {"action": "synchronize", "before": "c0", "after": "c1"}
-    decision = evaluate_gate(event, _pr_env(), client, CHECK_NAME)
-    assert decision.skip is False
+    decision = evaluate_gate({"action": "synchronize", "before": "c2", "after": "c3"}, _pr_env(), client, CHECK_NAME)
+    assert decision.skip is True
+    assert client.check_run_queries == ["c2"]
+
+
+def test_evaluate_gate_runs_on_non_bookkeeping_synchronize() -> None:
+    client = _sync_client(compare=_ahead(("plans/p1.md", "added"), ("src/app.py", "modified")))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is False
 
 
 @pytest.mark.parametrize("status", ["diverged", "behind", "identical", "unknown"])
 def test_evaluate_gate_fails_closed_on_non_ahead_compare_status(status: str) -> None:
-    client = FakeBookkeepingClient(
-        compares={("c0", "c1"): CompareResult(status=status, files=(("plans/p1.md", None),))},
-        commits={"c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),))},
-        check_runs={"c0": _green_runs()},
-    )
-    event = {"action": "synchronize", "before": "c0", "after": "c1"}
-    decision = evaluate_gate(event, _pr_env(), client, CHECK_NAME)
-    assert decision.skip is False
+    client = _sync_client(compare=CompareResult(status=status, files=(("plans/p1.md", "added"),)))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is False
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        (),
+        (_run(conclusion="failure"),),
+        (_run(), _run(conclusion="failure")),
+        (_run(conclusion="failure"), _run()),
+        (_run(), _run(conclusion="cancelled")),
+        (_run(), _run(status="in_progress", conclusion=None)),
+        (_run(), _run(status="queued", conclusion=None)),
+        (_run(name="unit (macos-latest)"),),
+    ],
+)
+def test_evaluate_gate_requires_every_run_of_the_check_to_be_green(runs: tuple[CheckRunInfo, ...]) -> None:
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), _sync_client(runs=runs), CHECK_NAME).skip is False
+
+
+def test_evaluate_gate_accepts_repeated_green_runs() -> None:
+    client = _sync_client(runs=(_run(), _run(), _run(conclusion="failure", name="unit (macos-latest)")))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), client, CHECK_NAME).skip is True
 
 
 def test_evaluate_gate_rejects_non_pr_unsupported_action_and_reruns() -> None:
-    client = FakeBookkeepingClient()
-    sync_event = {"action": "synchronize", "before": "c0", "after": "c1"}
-    assert evaluate_gate(sync_event, _pr_env(GITHUB_EVENT_NAME="push"), client, CHECK_NAME).skip is False
-    assert evaluate_gate(sync_event, _pr_env(GITHUB_EVENT_NAME="workflow_dispatch"), client, CHECK_NAME).skip is False
-    assert evaluate_gate(sync_event, _pr_env(GITHUB_RUN_ATTEMPT="2"), client, CHECK_NAME).skip is False
-    assert evaluate_gate({"action": "opened"}, _pr_env(), client, CHECK_NAME).skip is False
-    assert evaluate_gate({"action": "reopened"}, _pr_env(), client, CHECK_NAME).skip is False
-
-
-@pytest.mark.parametrize("action", ["labeled", "unlabeled"])
-def test_evaluate_gate_label_events_respect_result_affecting_labels(action: str) -> None:
-    client = FakeBookkeepingClient(
-        commits={"c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),))},
-        check_runs={"c0": _green_runs()},
-    )
-    benign = {"action": action, "label": {"name": "documentation"}, "pull_request": {"head": {"sha": "c0"}}}
-    assert evaluate_gate(benign, _pr_env(), client, CHECK_NAME).skip is True
-
-    for label in ("module-budget-change", "ci-timing-override", "timing-regression-accepted"):
-        sensitive = {"action": action, "label": {"name": label}, "pull_request": {"head": {"sha": "c0"}}}
-        assert evaluate_gate(sensitive, _pr_env(), client, CHECK_NAME).skip is False
-
-
-def test_chain_traversal_walks_consecutive_bookkeeping_commits() -> None:
-    client = FakeBookkeepingClient(
-        compares={("c2", "c3"): CompareResult(status="ahead", files=(("executions/e3.md", None),))},
-        commits={
-            "c2": CommitInfo(sha="c2", parents=("c1",), files=(("executions/e2.md", None),)),
-            "c1": CommitInfo(sha="c1", parents=("c0",), files=(("plans/p1.md", None),)),
-            "c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),)),
-        },
-        check_runs={"c2": _green_runs(), "c1": _green_runs(), "c0": _green_runs()},
-    )
-    decision = evaluate_gate({"action": "synchronize", "before": "c2", "after": "c3"}, _pr_env(), client, CHECK_NAME)
-    assert decision.skip is True
-    assert "c0" in decision.reason
-
-
-def test_chain_traversal_fails_closed_on_failed_base_merge_or_depth() -> None:
-    failed_base = FakeBookkeepingClient(
-        commits={
-            "c1": CommitInfo(sha="c1", parents=("c0",), files=(("plans/p1.md", None),)),
-            "c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),)),
-        },
-        check_runs={
-            "c1": _green_runs(),
-            "c0": (CheckRunInfo(name=CHECK_NAME, status="completed", conclusion="failure"),),
-        },
-    )
-    assert verify_green_ancestor_chain(failed_base, "c1", CHECK_NAME).skip is False
-
-    merge_client = FakeBookkeepingClient(
-        commits={"c1": CommitInfo(sha="c1", parents=("c0", "other"), files=(("plans/p1.md", None),))},
-        check_runs={"c1": _green_runs()},
-    )
-    assert verify_green_ancestor_chain(merge_client, "c1", CHECK_NAME).skip is False
-
-    deep_commits = {
-        f"c{i}": CommitInfo(sha=f"c{i}", parents=(f"c{i - 1}",), files=(("plans/p.md", None),))
-        for i in range(1, MAX_CHAIN_DEPTH + 3)
-    }
-    deep_runs = {sha: _green_runs() for sha in deep_commits}
-    deep_client = FakeBookkeepingClient(commits=deep_commits, check_runs=deep_runs)
-    assert verify_green_ancestor_chain(deep_client, f"c{MAX_CHAIN_DEPTH + 2}", CHECK_NAME).skip is False
+    client = _sync_client()
+    assert evaluate_gate(SYNC_EVENT, _pr_env(GITHUB_EVENT_NAME="push"), client, CHECK_NAME).skip is False
+    assert evaluate_gate(SYNC_EVENT, _pr_env(GITHUB_EVENT_NAME="workflow_dispatch"), client, CHECK_NAME).skip is False
+    assert evaluate_gate(SYNC_EVENT, _pr_env(GITHUB_RUN_ATTEMPT="2"), client, CHECK_NAME).skip is False
+    assert evaluate_gate(SYNC_EVENT, {"GITHUB_EVENT_NAME": "pull_request"}, client, CHECK_NAME).skip is False
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), client, "").skip is False
+    for action in ("opened", "reopened", "labeled", "unlabeled"):
+        assert evaluate_gate(dict(SYNC_EVENT, action=action), _pr_env(), client, CHECK_NAME).skip is False
+    assert evaluate_gate(dict(SYNC_EVENT, after="c0"), _pr_env(), client, CHECK_NAME).skip is False
 
 
 def test_evaluate_gate_fails_closed_on_api_errors() -> None:
-    compare_err = FakeBookkeepingClient(compares={("c0", "c1"): GitHubApiError("boom")})
-    assert (
-        evaluate_gate({"action": "synchronize", "before": "c0", "after": "c1"}, _pr_env(), compare_err, CHECK_NAME).skip
-        is False
-    )
+    compare_err = _sync_client(compare=GitHubApiError("boom"))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), compare_err, CHECK_NAME).skip is False
 
-    runs_err = FakeBookkeepingClient(
-        compares={("c0", "c1"): CompareResult(status="ahead", files=(("plans/p1.md", None),))},
-        check_runs={"c0": GitHubApiError("rate limited")},
-    )
-    assert (
-        evaluate_gate({"action": "synchronize", "before": "c0", "after": "c1"}, _pr_env(), runs_err, CHECK_NAME).skip
-        is False
-    )
-
-    commit_err = FakeBookkeepingClient(
-        compares={("c0", "c1"): CompareResult(status="ahead", files=(("plans/p1.md", None),))},
-        check_runs={"c0": _green_runs()},
-        commits={"c0": GitHubApiError("not found")},
-    )
-    assert (
-        evaluate_gate({"action": "synchronize", "before": "c0", "after": "c1"}, _pr_env(), commit_err, CHECK_NAME).skip
-        is False
-    )
+    runs_err = _sync_client(runs=GitHubApiError("rate limited"))
+    assert evaluate_gate(SYNC_EVENT, _pr_env(), runs_err, CHECK_NAME).skip is False
 
 
 class _FakeHttpResponse(io.BytesIO):
@@ -254,10 +243,12 @@ class _FakeHttpResponse(io.BytesIO):
 
 
 def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    green = {"name": CHECK_NAME, "status": "completed", "conclusion": "success"}
     responses: list[dict[str, Any]] = [
-        {"status": "ahead", "files": [{"filename": "plans/a.md", "previous_filename": "plans/old.md"}]},
-        {"sha": "c0", "parents": [{"sha": "root"}], "files": [{"filename": "src/a.py"}]},
-        {"check_runs": [{"name": CHECK_NAME, "status": "completed", "conclusion": "success"}]},
+        {"status": "ahead", "files": [{"filename": "plans/a.md", "status": "added"}]},
+        {"total_count": 1, "check_runs": [green]},
+        {"status": "ahead", "files": [{"filename": "plans/a.md"}]},
+        {"total_count": CHECK_RUNS_PAGE_SIZE, "check_runs": [green] * CHECK_RUNS_PAGE_SIZE},
     ]
     seen_urls: list[str] = []
 
@@ -269,14 +260,16 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     client = GitHubBookkeepingClient(api_url="https://api.github.com", repo="org/repo", token="tok")
-    cmp_res = client.compare_commits("c0", "c1")
-    commit = client.get_commit("c0")
-    runs = client.list_check_runs("c0", CHECK_NAME)
-
-    assert cmp_res == CompareResult(status="ahead", files=(("plans/a.md", "plans/old.md"),))
-    assert commit == CommitInfo(sha="c0", parents=("root",), files=(("src/a.py", None),))
-    assert runs == (CheckRunInfo(name=CHECK_NAME, status="completed", conclusion="success"),)
-    assert len(seen_urls) == 3
+    assert client.compare_commits("c0", "c1") == CompareResult(status="ahead", files=(("plans/a.md", "added"),))
+    assert client.list_check_runs("c0", CHECK_NAME) == (_run(),)
+    assert seen_urls == [
+        "https://api.github.com/repos/org/repo/compare/c0...c1",
+        "https://api.github.com/repos/org/repo/commits/c0/check-runs?check_name=unit%20%28ubuntu-latest%29&per_page=100",
+    ]
+    with pytest.raises(GitHubApiError):
+        client.compare_commits("c0", "c1")
+    with pytest.raises(GitHubApiError):
+        client.list_check_runs("c0", CHECK_NAME)
 
     def failing_urlopen(req: urllib.request.Request, timeout: int = 15) -> _FakeHttpResponse:
         raise urllib.error.URLError("offline")
@@ -289,15 +282,11 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
 def test_cli_main_writes_github_output_and_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out_file = tmp_path / "github_output.txt"
     event_file = tmp_path / "event.json"
-    event_file.write_text(json.dumps({"action": "synchronize", "before": "c0", "after": "c1"}), encoding="utf-8")
+    event_file.write_text(json.dumps(SYNC_EVENT), encoding="utf-8")
 
     monkeypatch.setattr(
         "scripts.ci_bookkeeping_gate.GitHubBookkeepingClient",
-        lambda api_url, repo, token: FakeBookkeepingClient(
-            compares={("c0", "c1"): CompareResult(status="ahead", files=(("plans/p1.md", None),))},
-            commits={"c0": CommitInfo(sha="c0", parents=("root",), files=(("src/app.py", None),))},
-            check_runs={"c0": _green_runs()},
-        ),
+        lambda api_url, repo, token: _sync_client(),
     )
     env = {
         "GITHUB_EVENT_NAME": "pull_request",
@@ -311,6 +300,13 @@ def test_cli_main_writes_github_output_and_fails_closed(tmp_path: Path, monkeypa
     lines = out_file.read_text(encoding="utf-8").splitlines()
     assert "skip=true" in lines
     assert any(line.startswith("reason=") for line in lines)
+
+    no_markdown_out = tmp_path / "no_markdown_output.txt"
+    no_markdown_env = dict(env, GITHUB_OUTPUT=str(no_markdown_out))
+    assert main(["--check-name", CHECK_NAME, "--allow-markdown", "false"], env=no_markdown_env) == 0
+    assert "skip=false" in no_markdown_out.read_text(encoding="utf-8").splitlines()
+    with pytest.raises(SystemExit):
+        main(["--check-name", CHECK_NAME, "--allow-markdown", ""], env=no_markdown_env)
 
     bad_out = tmp_path / "bad_output.txt"
     assert main(["--check-name", CHECK_NAME], env={"GITHUB_OUTPUT": str(bad_out)}) == 0
@@ -331,6 +327,7 @@ def _extract_step_blocks(yaml_text: str) -> dict[str, str]:
         stripped = line.lstrip()
         if line.startswith("      - name: "):
             current_name = stripped[len("- name: ") :].strip()
+            assert current_name not in steps
             steps[current_name] = [line]
         elif current_name is not None:
             steps[current_name].append(line)
@@ -340,73 +337,47 @@ def _extract_step_blocks(yaml_text: str) -> dict[str, str]:
 def test_composite_action_invokes_gate_script_and_exports_outputs() -> None:
     action_text = (REPO_ROOT / ".github/actions/bookkeeping-gate/action.yml").read_text(encoding="utf-8")
     assert "scripts/ci_bookkeeping_gate.py" in action_text
+    assert "ALLOW_MARKDOWN: ${{ inputs.allow-markdown }}" in action_text
+    assert '--allow-markdown "${ALLOW_MARKDOWN}"' in action_text
     assert "steps.gate.outputs.skip" in action_text
     assert "steps.gate.outputs.reason" in action_text
 
 
+UNGATED_STEPS = frozenset(
+    {
+        "Bookkeeping-only PR gate",
+        "CI timing gate (record)",
+        "Upload CI timing record (main only)",
+    }
+)
+PRETTIER_STEP = "Check markdown formatting with Prettier"
+
+
 @pytest.mark.parametrize(
-    ("workflow_rel", "expected_check_name", "required_gated_steps"),
+    ("workflow_rel", "expected_check_name", "extra_ungated_steps", "allow_markdown"),
     [
-        (
-            ".github/workflows/test-unit.yml",
-            "unit (${{ matrix.os }})",
-            (
-                "Set up Miniconda",
-                "Run unit tests",
-                "CI timing gate (compare with main)",
-                "CI Timing Gate (Check <= 5 min)",
-            ),
-        ),
-        (
-            ".github/workflows/test-integration.yml",
-            "integration (${{ matrix.os }})",
-            (
-                "Set up Miniconda",
-                "Build Docker image via make build-image",
-                "Run integration tests",
-                "CI timing gate (compare with main)",
-            ),
-        ),
-        (
-            ".github/workflows/test-hygiene.yml",
-            "hygiene (${{ matrix.os }})",
-            ("Set up Miniconda", "Lint with Ruff", "Check module line budgets", "CI timing gate (compare with main)"),
-        ),
-        (
-            ".github/workflows/make.yml",
-            "make (${{ matrix.os }})",
-            (
-                "Install Conda",
-                "Install the conda environment",
-                "Verify make check-prerequisites",
-                "CI timing gate (compare with main)",
-            ),
-        ),
-        (
-            ".github/workflows/docker-build.yml",
-            "docker-build",
-            (
-                "Set up QEMU",
-                "Build Docker image via make build-image",
-                "Verify Docker image",
-                "CI timing gate (compare with main)",
-            ),
-        ),
+        (".github/workflows/test-unit.yml", "unit (${{ matrix.os }})", ("Checkout code",), True),
+        (".github/workflows/test-integration.yml", "integration (${{ matrix.os }})", ("Checkout code",), True),
+        (".github/workflows/test-hygiene.yml", "hygiene (${{ matrix.os }})", ("Checkout code", PRETTIER_STEP), False),
+        (".github/workflows/make.yml", "make (${{ matrix.os }})", ("Checkout code",), True),
+        (".github/workflows/docker-build.yml", "docker-build", ("Checkout repository",), True),
     ],
 )
 def test_workflows_wire_bookkeeping_gate_and_permissions(
     workflow_rel: str,
     expected_check_name: str,
-    required_gated_steps: tuple[str, ...],
+    extra_ungated_steps: tuple[str, ...],
+    allow_markdown: bool,
 ) -> None:
     text = (REPO_ROOT / workflow_rel).read_text(encoding="utf-8")
     assert "checks: read" in text
     steps = _extract_step_blocks(text)
-    assert "Bookkeeping-only PR gate" in steps
     gate_block = steps["Bookkeeping-only PR gate"]
     assert "id: bookkeeping_gate" in gate_block
     assert "uses: ./.github/actions/bookkeeping-gate" in gate_block
     assert f"check-name: {expected_check_name}" in gate_block
-    for step_name in required_gated_steps:
-        assert step_name in steps
-        assert "steps.bookkeeping_gate.outputs.skip != 'true'" in steps[step_name]
+    markdown_inputs = [line.strip() for line in gate_block.splitlines() if "allow-markdown" in line]
+    assert markdown_inputs == ([] if allow_markdown else ['allow-markdown: "false"'])
+    ungated = {name for name, block in steps.items() if SKIP_CONDITION not in block}
+    assert ungated == UNGATED_STEPS | set(extra_ungated_steps)
+    assert list(steps)[:2] == [extra_ungated_steps[0], "Bookkeeping-only PR gate"]

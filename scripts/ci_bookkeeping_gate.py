@@ -6,7 +6,7 @@ import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 try:
@@ -22,17 +22,11 @@ except ModuleNotFoundError:
         GitHubBookkeepingClient,
     )
 
-ALLOWED_PREFIXES = ("plans/", "executions/", "holon-knowledge/")
-ALLOWED_SUFFIXES = (".md", ".json", ".jsonl")
-RESULT_AFFECTING_LABELS = frozenset(
-    {
-        "module-budget-change",
-        "ci-timing-override",
-        "timing-regression-accepted",
-    }
-)
+MARKDOWN_ROOTS = frozenset({"plans", "executions"})
+LEDGER_ROOT = ("holon-knowledge", "ledger")
+LEDGER_NAMES = frozenset({"intents", "plans", "executions"})
+SKIPPABLE_FILE_STATUSES = frozenset({"added", "modified"})
 MAX_COMPARE_FILES = 300
-MAX_CHAIN_DEPTH = 20
 DEFAULT_API_URL = "https://api.github.com"
 
 
@@ -42,68 +36,40 @@ class GateDecision:
     reason: str
 
 
-def is_bookkeeping_path(path: str) -> bool:
-    if not path or path.startswith("/") or "\\" in path:
+def _is_ledger_path(parts: list[str]) -> bool:
+    if tuple(parts[:2]) != LEDGER_ROOT or not parts[-1].endswith(".jsonl"):
         return False
-    pure = PurePosixPath(path)
-    if ".." in pure.parts:
-        return False
-    return path.startswith(ALLOWED_PREFIXES) and pure.suffix in ALLOWED_SUFFIXES
+    if len(parts) == 3:
+        return parts[2].removesuffix(".jsonl") in LEDGER_NAMES
+    return len(parts) == 5 and parts[2] == "pending" and parts[3] in LEDGER_NAMES
 
 
-def all_bookkeeping_files(files: tuple[tuple[str, str | None], ...]) -> bool:
+def is_bookkeeping_path(path: str, allow_markdown: bool = True) -> bool:
+    parts = path.split("/")
+    if "\\" in path or any(not part or part.startswith(".") for part in parts):
+        return False
+    if parts[0] in MARKDOWN_ROOTS:
+        return allow_markdown and len(parts) > 1 and path.endswith(".md")
+    return _is_ledger_path(parts)
+
+
+def all_bookkeeping_files(files: tuple[tuple[str, str], ...], allow_markdown: bool = True) -> bool:
     if not files or len(files) >= MAX_COMPARE_FILES:
         return False
-    for filename, previous_filename in files:
-        if not is_bookkeeping_path(filename):
-            return False
-        if previous_filename and not is_bookkeeping_path(previous_filename):
-            return False
-    return True
+    return all(
+        status in SKIPPABLE_FILE_STATUSES and is_bookkeeping_path(filename, allow_markdown)
+        for filename, status in files
+    )
 
 
-def _has_green_check(runs: tuple[CheckRunInfo, ...], check_name: str) -> bool:
-    return any(run.name == check_name and run.status == "completed" and run.conclusion == "success" for run in runs)
+def _all_runs_green(runs: tuple[CheckRunInfo, ...], check_name: str) -> bool:
+    named = [run for run in runs if run.name == check_name]
+    return bool(named) and all(run.status == "completed" and run.conclusion == "success" for run in named)
 
 
-def verify_green_ancestor_chain(
-    client: Any,
-    start_sha: str,
-    check_name: str,
-    max_depth: int = MAX_CHAIN_DEPTH,
+def _evaluate_synchronize_event(
+    event: Mapping[str, Any], client: Any, check_name: str, allow_markdown: bool
 ) -> GateDecision:
-    visited: set[str] = set()
-    sha = start_sha
-    for _ in range(max_depth):
-        if not sha or sha in visited:
-            return GateDecision(False, "invalid or cyclic ancestor sha")
-        visited.add(sha)
-        runs = client.list_check_runs(sha, check_name)
-        if not _has_green_check(runs, check_name):
-            return GateDecision(False, f"no green check-run for {check_name} on {sha[:12]}")
-        commit = client.get_commit(sha)
-        if not all_bookkeeping_files(commit.files):
-            return GateDecision(True, f"verified green ancestor {sha[:12]}")
-        if len(commit.parents) != 1:
-            return GateDecision(False, f"non-linear bookkeeping ancestor {sha[:12]}")
-        sha = commit.parents[0]
-    return GateDecision(False, "ancestor chain exceeded max depth")
-
-
-def _evaluate_label_event(event: Mapping[str, Any], client: Any, check_name: str) -> GateDecision:
-    label = event.get("label")
-    label_name = label.get("name", "") if isinstance(label, Mapping) else ""
-    if not isinstance(label_name, str) or not label_name or label_name in RESULT_AFFECTING_LABELS:
-        return GateDecision(False, f"result-affecting label: {label_name or 'unknown'}")
-    pr = event.get("pull_request")
-    head = pr.get("head") if isinstance(pr, Mapping) else None
-    head_sha = head.get("sha", "") if isinstance(head, Mapping) else ""
-    if not isinstance(head_sha, str) or not head_sha:
-        return GateDecision(False, "missing pull_request head sha")
-    return verify_green_ancestor_chain(client, head_sha, check_name)
-
-
-def _evaluate_synchronize_event(event: Mapping[str, Any], client: Any, check_name: str) -> GateDecision:
     before = event.get("before", "")
     after = event.get("after", "")
     if not isinstance(before, str) or not isinstance(after, str) or not before or not after or before == after:
@@ -111,32 +77,38 @@ def _evaluate_synchronize_event(event: Mapping[str, Any], client: Any, check_nam
     compare = client.compare_commits(before, after)
     if compare.status != "ahead":
         return GateDecision(False, f"compare status is {compare.status}, not ahead")
-    if not all_bookkeeping_files(compare.files):
+    if not all_bookkeeping_files(compare.files, allow_markdown):
         return GateDecision(False, "diff includes non-bookkeeping or truncated files")
-    return verify_green_ancestor_chain(client, before, check_name)
+    if not _all_runs_green(client.list_check_runs(before, check_name), check_name):
+        return GateDecision(False, f"check-runs for {check_name} on {before[:12]} are not all green")
+    return GateDecision(True, f"bookkeeping-only diff on green {before[:12]}")
 
 
 def _check_gate_preconditions(env: Mapping[str, str], check_name: str) -> GateDecision | None:
     if env.get("GITHUB_EVENT_NAME") != "pull_request":
         return GateDecision(False, f"non-pull_request event: {env.get('GITHUB_EVENT_NAME', 'unknown')}")
-    if env.get("GITHUB_RUN_ATTEMPT", "1") != "1":
-        return GateDecision(False, f"re-run attempt {env.get('GITHUB_RUN_ATTEMPT')}")
+    if env.get("GITHUB_RUN_ATTEMPT") != "1":
+        return GateDecision(False, f"re-run or unknown attempt: {env.get('GITHUB_RUN_ATTEMPT', 'unknown')}")
     if not check_name:
         return GateDecision(False, "missing check name")
     return None
 
 
-def evaluate_gate(event: Mapping[str, Any], env: Mapping[str, str], client: Any, check_name: str) -> GateDecision:
+def evaluate_gate(
+    event: Mapping[str, Any],
+    env: Mapping[str, str],
+    client: Any,
+    check_name: str,
+    allow_markdown: bool = True,
+) -> GateDecision:
     precondition = _check_gate_preconditions(env, check_name)
     if precondition is not None:
         return precondition
     action = event.get("action")
-    try:
-        if action in {"labeled", "unlabeled"}:
-            return _evaluate_label_event(event, client, check_name)
-        if action == "synchronize":
-            return _evaluate_synchronize_event(event, client, check_name)
+    if action != "synchronize":
         return GateDecision(False, f"unsupported pull_request action: {action}")
+    try:
+        return _evaluate_synchronize_event(event, client, check_name, allow_markdown)
     except GitHubApiError as exc:
         return GateDecision(False, f"github api error: {exc}")
 
@@ -169,13 +141,14 @@ def _run_from_env(args: argparse.Namespace, env: Mapping[str, str]) -> GateDecis
         repo=repo,
         token=token,
     )
-    return evaluate_gate(event, env, client, args.check_name)
+    return evaluate_gate(event, env, client, args.check_name, args.allow_markdown == "true")
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check-name", required=True)
     parser.add_argument("--event-path", default=None)
+    parser.add_argument("--allow-markdown", choices=("true", "false"), default="true")
     args = parser.parse_args(argv)
     try:
         decision = _run_from_env(args, env)
