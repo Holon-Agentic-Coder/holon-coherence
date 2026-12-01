@@ -6,8 +6,8 @@ from typing import Any
 try:
     from mitmproxy import ctx, http
 except ImportError:
-    ctx = None
-    http = None
+    ctx = None  # type: ignore[assignment]
+    http = None  # type: ignore[assignment]
 
 from holon_coherence.host_local import in_container, resolve_gateway_address
 from holon_coherence.proxy.routing import is_local_target

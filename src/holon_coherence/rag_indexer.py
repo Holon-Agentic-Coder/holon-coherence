@@ -63,7 +63,7 @@ class RAGCodebaseIndexer:
         if not query_words:
             return []
 
-        results = []
+        results: list[dict[str, Any]] = []
 
         for rel_path, lines in self.file_index.items():
             score = 0

@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 try:
     from mitmproxy import http
 except ImportError:
-    http = None
+    http = None  # type: ignore[assignment]
 
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
