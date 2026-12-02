@@ -14,6 +14,7 @@ permissions:
   actions: read
   pull-requests: read
   checks: read
+  issues: read
 
 jobs:
   hygiene:
@@ -83,7 +84,23 @@ jobs:
       - name: Check module line budgets
         if: steps.bookkeeping_gate.outputs.skip != 'true'
         shell: bash -el {0}
+        env:
+          HOLON_ALLOW_MODULE_BUDGET_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'module-budget-change') && '1' || '' }}
         run: uv run python scripts/check_module_budgets.py --verify-base
+
+      - name: Check module budget label actor
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            python3 scripts/check_module_budget_label_actor.py --pr "$PULL_REQUEST_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" --base "$BASE_SHA" --head "$HEAD_SHA"
+          fi
 
       - name: Check markdown formatting with Prettier
         run: npx --yes prettier@3.8.4 --check "**/*.md"

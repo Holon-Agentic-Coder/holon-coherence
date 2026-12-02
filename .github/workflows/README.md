@@ -11,8 +11,10 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   `make build-image` using Buildx Bake with multi-architecture caching and verifies image creation.
 - `test-hygiene.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It pulls out all repository hygiene
   into an isolated build: verifying dependencies with `uv sync`, ensuring `uv.lock` is up-to-date, running Ruff linting
-  and formatting via `uv run task lint`, checking markdown formatting with Prettier, and validating cleanup via
-  `uv run task clean`.
+  and formatting via `uv run task lint`, checking module line budgets against the frozen
+  `holon-config/hygiene/module_budgets.json`, checking who applied the `module-budget-change` label (see
+  [Module Budget Change Label](#module-budget-change-label)), checking markdown formatting with Prettier, and validating
+  cleanup via `uv run task clean`.
 - `test-unit.yml`: Runs on pushes to `main` and pull requests for both `ubuntu-latest` and `macos-latest`. It executes
   unit tests (`uv run task test`) using the Conda environment, writing a pytest JUnit report that feeds the per-test
   timing report.
@@ -91,6 +93,37 @@ The gate needs `actions: read` (artefact listing) and `pull-requests: read` (lab
 `test-unit` gain exactly these; `docker-build` and `test-integration` already hold `actions: write` for the Buildx
 cache and gain only `pull-requests: read`. The token is passed through the step environment and never printed, and it
 is not forwarded to the blob-storage redirect when an artefact is downloaded.
+
+`test-hygiene` also holds `issues: read` so `Check module budget label actor` can list the pull request's issue events
+and read the label actor's collaborator permission. The token is passed through the step environment, sent only as an
+unredirected `Authorization` header and never printed.
+
+## Module Budget Change Label
+
+`Check module line budgets` runs `scripts/check_module_budgets.py --verify-base`, which rejects any change to
+`holon-config/hygiene/module_budgets.json` that relaxes a budget compared with the base branch. Only the maintainer may
+relax a budget, so a pull request that changes the config passes only when both of these hold:
+
+- an intent row added by the pull request (to `holon-knowledge/ledger/intents.jsonl` or a file under
+  `holon-knowledge/ledger/pending/intents/`) carries a non-empty `module_budget_change` string recording the
+  maintainer's instruction; and
+- the last `labeled` event for the `module-budget-change` label, with no later `unlabeled` event, was performed by a
+  `User` account (not a `Bot` or `Organization`) with `admin` permission on the repository. `write` or `maintain` is
+  not enough.
+
+When the label is on the pull request, the budgets step receives `HOLON_ALLOW_MODULE_BUDGET_CHANGE=1`. This skips only
+the comparison with the base config; over-limit modules and overrides that point at missing modules still fail. Only
+the exact value `1` enables the bypass.
+
+The next step, `Check module budget label actor`, runs `scripts/check_module_budget_label_actor.py` with the runner's
+system `python3`. If the config is unchanged it exits 0 without any API call. Otherwise it reads the issue events (all
+pages) and the label actor's collaborator permission live from the API and fails closed on any missing, malformed or
+unauthorised answer. Because the authorisation is checked against live data, a stale event payload can only make the
+freeze stricter.
+
+`github.event.pull_request.labels` is captured when the run is triggered, and re-runs reuse that payload. After adding
+the label, push a commit or close and reopen the pull request so the budgets step sees it. On `push` and
+`workflow_dispatch` the label check does not run and the full freeze applies.
 
 ## Key Configuration: Conda Package Resolution
 
