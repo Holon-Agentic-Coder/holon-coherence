@@ -8,15 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = REPO_ROOT / "src" / "holon_coherence"
 PACKAGE_NAME = "holon_coherence"
 
-BASELINE_CYCLE_EDGES: dict[tuple[str, str], int] = {
-    ("hybrid_cache", "proxy"): 1,
-    ("payload_cleaner", "providers"): 2,
-    ("payload_cleaner", "reduction_passes"): 1,
-    ("providers", "payload_cleaner"): 4,
-    ("proxy", "hybrid_cache"): 1,
-    ("reduction_passes", "payload_cleaner"): 1,
-    ("reduction_passes", "providers"): 1,
-}
+BASELINE_CYCLE_EDGES: dict[tuple[str, str], int] = {}
 
 
 def discover_subpackages(package_root: Path) -> frozenset[str]:
@@ -180,6 +172,7 @@ def test_live_subpackage_import_cycle_ratchet() -> None:
     observed = find_cyclic_edges(collect_top_level_edges(PACKAGE_ROOT))
     regressions = find_cycle_regressions(observed, BASELINE_CYCLE_EDGES)
     assert regressions == [], "\n".join(regressions)
+    assert observed == {}, f"cyclic edges between top-level nodes: {sorted(observed)}"
 
 
 def test_acyclic_package_graph_has_no_cyclic_edges(tmp_path: Path) -> None:

@@ -46,3 +46,19 @@ def test_scrub_payload_nested() -> None:
     assert scrubbed["nested"]["safe"] == "hello"
     assert scrubbed["nested"]["list"][0] == "[REDACTED_SECRET]"
     assert scrubbed["nested"]["list"][1] == "world"
+
+
+def test_proxy_scrubbing_shim_exposes_leaf_symbols_and_constants() -> None:
+    import holon_coherence.scrubbing as leaf
+    from holon_coherence.proxy import scrubbing as shim
+
+    for name in (
+        "REDACTED_VALUE",
+        "REDACTED_SECRET_VALUE",
+        "_BODY_SECRET_PATTERNS",
+        "_SECRET_DICT_KEY_PATTERN",
+        "_SECRET_HEADER_NAMES",
+        "_URL_QUERY_SECRET_PATTERN",
+    ):
+        assert getattr(shim, name) is getattr(leaf, name)
+    assert scrub_string("sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456789") == shim.REDACTED_SECRET_VALUE

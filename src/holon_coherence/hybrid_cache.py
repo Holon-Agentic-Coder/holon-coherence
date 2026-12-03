@@ -9,6 +9,8 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
+from holon_coherence.scrubbing import scrub_headers, scrub_payload
+
 logger = logging.getLogger(__name__)
 
 _ISO_TIMESTAMP_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?")
@@ -32,8 +34,6 @@ def _scrub_nested_headers(data: Any, scrub_headers_fn: Any) -> Any:
 
 
 def scrub_sensitive_data(data: Any) -> Any:
-    from holon_coherence.proxy.scrubbing import scrub_headers, scrub_payload
-
     return _scrub_nested_headers(scrub_payload(data), scrub_headers)
 
 
