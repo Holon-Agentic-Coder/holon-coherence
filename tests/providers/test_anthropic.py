@@ -7,12 +7,11 @@ from typing import Any
 from holon_coherence.payload_cleaner import JSONContextCleaner
 from holon_coherence.providers.anthropic import (
     AnthropicProvider,
-    _iter_cache_control_holders,
-    _parse_ttl_rank,
     count_existing_cache_controls,
     inject_anthropic_cache_control,
     sanitize_and_normalize_cache_controls,
 )
+from holon_coherence.providers.anthropic_cache_control import _iter_cache_control_holders, _parse_ttl_rank
 
 
 def test_anthropic_payload_cleaning_dedup_and_cache_control() -> None:
