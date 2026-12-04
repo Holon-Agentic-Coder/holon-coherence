@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, NoReturn
 
 DOCKER_BUILD_TIMEOUT_SECONDS = 600
 DOCKER_TAG_TIMEOUT_SECONDS = 30
@@ -32,92 +33,90 @@ def resolve_build_context(start_path: str | os.PathLike[str] | None = None) -> t
     )
 
 
-def ensure_docker_image(image: str, rebuild: bool = False) -> None:  # noqa: C901, PLR0912
-    if not rebuild:
-        img_check = subprocess.run(
-            ["docker", "image", "inspect", image],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+def _exit_with_error(message: str) -> NoReturn:
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def _run_or_exit(cmd: list[str], timeout: int, timeout_message: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    try:
+        return subprocess.run(cmd, timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired:
+        _exit_with_error(timeout_message)
+
+
+def _image_present(image: str) -> bool:
+    img_check = subprocess.run(
+        ["docker", "image", "inspect", image],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return img_check.returncode == 0
+
+
+def _build_image(image: str, repo_root: str, dockerfile: str) -> None:
+    print(f"🔨 Building Docker image '{image}' from {dockerfile}...")
+    build_res = _run_or_exit(
+        ["docker", "build", "-t", image, repo_root],
+        DOCKER_BUILD_TIMEOUT_SECONDS,
+        f"Error: Docker build timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s. "
+        "Check your Docker daemon or network connection.",
+    )
+    if build_res.returncode != 0:
+        _exit_with_error(f"Error: Failed to build Docker image '{image}'.")
+
+
+def _pull_and_tag_from_ghcr(image: str) -> None:
+    ghcr_img = f"{GHCR_IMAGE_PREFIX}/{image}"
+    print(f"📥 Attempting pull from {ghcr_img}...")
+    ghcr_res = _run_or_exit(
+        ["docker", "pull", ghcr_img],
+        DOCKER_BUILD_TIMEOUT_SECONDS,
+        f"Error: Docker pull from GHCR timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s.",
+    )
+    if ghcr_res.returncode != 0:
+        _exit_with_error(
+            f"Error: Could not find or pull Docker image '{image}' or '{ghcr_img}'.\n"
+            "Please verify your network connection or build the image locally."
         )
-        if img_check.returncode == 0:
-            return
+    tag_res = _run_or_exit(
+        ["docker", "tag", ghcr_img, image],
+        DOCKER_TAG_TIMEOUT_SECONDS,
+        f"Error: Docker tag timed out after {DOCKER_TAG_TIMEOUT_SECONDS}s.",
+    )
+    if tag_res.returncode != 0:
+        _exit_with_error(f"Error: Failed to tag Docker image '{ghcr_img}' as '{image}'.")
+
+
+def _pull_image(image: str) -> None:
+    print(f"📥 Pulling Docker image '{image}'...")
+    pull_res = _run_or_exit(
+        ["docker", "pull", image],
+        DOCKER_BUILD_TIMEOUT_SECONDS,
+        f"Error: Docker pull timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s.",
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if pull_res.returncode == 0:
+        return
+    if "/" not in image:
+        _pull_and_tag_from_ghcr(image)
+        return
+    _exit_with_error(
+        f"Error: Could not find or pull Docker image '{image}'.\n"
+        "Please verify your network connection or build the image locally."
+    )
+
+
+def ensure_docker_image(image: str, rebuild: bool = False) -> None:
+    if not rebuild and _image_present(image):
+        return
 
     try:
         repo_root, dockerfile = resolve_build_context()
     except FileNotFoundError:
         repo_root, dockerfile = None, None
     if repo_root is not None and dockerfile is not None:
-        print(f"🔨 Building Docker image '{image}' from {dockerfile}...")
-        try:
-            build_res = subprocess.run(
-                ["docker", "build", "-t", image, repo_root],
-                timeout=DOCKER_BUILD_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired:
-            print(
-                f"Error: Docker build timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s. "
-                "Check your Docker daemon or network connection.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        if build_res.returncode != 0:
-            print(f"Error: Failed to build Docker image '{image}'.", file=sys.stderr)
-            sys.exit(1)
+        _build_image(image, repo_root, dockerfile)
     else:
-        print(f"📥 Pulling Docker image '{image}'...")
-        try:
-            pull_res = subprocess.run(
-                ["docker", "pull", image],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=DOCKER_BUILD_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired:
-            print(
-                f"Error: Docker pull timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        if pull_res.returncode != 0:
-            if "/" not in image:
-                ghcr_img = f"{GHCR_IMAGE_PREFIX}/{image}"
-                print(f"📥 Attempting pull from {ghcr_img}...")
-                try:
-                    ghcr_res = subprocess.run(
-                        ["docker", "pull", ghcr_img],
-                        timeout=DOCKER_BUILD_TIMEOUT_SECONDS,
-                    )
-                except subprocess.TimeoutExpired:
-                    print(
-                        f"Error: Docker pull from GHCR timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s.",
-                        file=sys.stderr,
-                    )
-                    sys.exit(1)
-                if ghcr_res.returncode != 0:
-                    print(
-                        f"Error: Could not find or pull Docker image '{image}' or '{ghcr_img}'.\n"
-                        "Please verify your network connection or build the image locally.",
-                        file=sys.stderr,
-                    )
-                    sys.exit(1)
-                try:
-                    tag_res = subprocess.run(
-                        ["docker", "tag", ghcr_img, image],
-                        timeout=DOCKER_TAG_TIMEOUT_SECONDS,
-                    )
-                except subprocess.TimeoutExpired:
-                    print(
-                        f"Error: Docker tag timed out after {DOCKER_TAG_TIMEOUT_SECONDS}s.",
-                        file=sys.stderr,
-                    )
-                    sys.exit(1)
-                if tag_res.returncode != 0:
-                    print(f"Error: Failed to tag Docker image '{ghcr_img}' as '{image}'.", file=sys.stderr)
-                    sys.exit(1)
-            else:
-                print(
-                    f"Error: Could not find or pull Docker image '{image}'.\n"
-                    "Please verify your network connection or build the image locally.",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
+        _pull_image(image)

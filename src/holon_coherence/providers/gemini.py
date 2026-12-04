@@ -220,19 +220,27 @@ def _process_gemini_candidates(
     return added_len
 
 
+def _recent_user_turns(contents: list[Any], max_recent_turns: int) -> list[dict[str, Any]]:
+    user_turns = [turn for turn in contents if isinstance(turn, dict) and turn.get("role") in ("user", None, "")]
+    return user_turns[-max_recent_turns:] if max_recent_turns > 0 else user_turns
+
+
+def _user_part_texts(parts: Any) -> list[str]:
+    texts: list[str] = []
+    if isinstance(parts, list):
+        for part in parts:
+            if isinstance(part, str):
+                texts.append(part)
+            elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+    return texts
+
+
 def _extract_gemini_user_content(contents: Any, prompt: Any, max_recent_turns: int) -> str:
     user_texts: list[str] = []
     if isinstance(contents, list):
-        user_turns = [turn for turn in contents if isinstance(turn, dict) and turn.get("role") in ("user", None, "")]
-        recent = user_turns[-max_recent_turns:] if max_recent_turns > 0 else user_turns
-        for turn in recent:
-            parts = turn.get("parts")
-            if isinstance(parts, list):
-                for part in parts:
-                    if isinstance(part, str):
-                        user_texts.append(part)
-                    elif isinstance(part, dict) and isinstance(part.get("text"), str):
-                        user_texts.append(part["text"])
+        for turn in _recent_user_turns(contents, max_recent_turns):
+            user_texts.extend(_user_part_texts(turn.get("parts")))
     if not user_texts and isinstance(prompt, str) and prompt:
         user_texts.append(prompt)
     return " ".join(user_texts)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from holon_coherence.parsers.tokens import TokenCounts
@@ -16,7 +17,16 @@ DEFAULT_MAX_TRAVERSAL_DEPTH = 10
 ANTHROPIC_PROVIDER_NAME = "anthropic"
 
 
-def find_nested_key(  # noqa: C901, PLR0912
+def _find_in_children(children: Iterable[Any], target_keys: tuple[str, ...], max_depth: int) -> Any:
+    for child in children:
+        if isinstance(child, (dict, list)):
+            res = find_nested_key(child, target_keys, max_depth - 1)
+            if res is not None:
+                return res
+    return None
+
+
+def find_nested_key(
     data: Any,
     target_keys: tuple[str, ...] | str,
     max_depth: int = DEFAULT_MAX_TRAVERSAL_DEPTH,
@@ -32,18 +42,8 @@ def find_nested_key(  # noqa: C901, PLR0912
         for key in target_keys:
             if key in data and data[key] is not None:
                 return data[key]
-        for val in data.values():
-            if isinstance(val, (dict, list)):
-                res = find_nested_key(val, target_keys, max_depth - 1)
-                if res is not None:
-                    return res
-    elif isinstance(data, list):
-        for item in data:
-            if isinstance(item, (dict, list)):
-                res = find_nested_key(item, target_keys, max_depth - 1)
-                if res is not None:
-                    return res
-    return None
+        return _find_in_children(data.values(), target_keys, max_depth)
+    return _find_in_children(data, target_keys, max_depth)
 
 
 def __getattr__(name: str) -> Any:
