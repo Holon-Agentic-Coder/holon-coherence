@@ -114,6 +114,7 @@ def _cleaner_attributes_read(source: str) -> set[str]:
             and len(node.args) >= 2
             and _is_cleaner_reference(node.args[0])
             and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
         ):
             read.add(node.args[1].value)
     return read
@@ -188,7 +189,7 @@ def test_json_context_cleaner_satisfies_context_cleaner_structurally() -> None:
 
 
 @pytest.mark.parametrize("provider_class", [ProviderFormat, AnthropicProvider, GeminiProvider, OpenAIProvider])
-def test_provider_clean_types_cleaner_with_protocol(provider_class: type) -> None:
+def test_provider_clean_types_cleaner_with_protocol(provider_class: type[ProviderFormat]) -> None:
     assert typing.get_type_hints(provider_class.clean)["cleaner"] is ContextCleaner
 
 

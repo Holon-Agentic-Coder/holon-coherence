@@ -610,7 +610,8 @@ lint: pre-commit-check lint-json lint-yaml lint-shell lint-md
 	@if [ -n "$(DRY_RUN)" ]; then exit 0; fi; \
 	if command -v uv >/dev/null 2>&1; then \
 		echo "$(COLOR_BOLD)Running Python linting...$(COLOR_RESET)"; \
-		uv run task lint; \
+		uv run task lint && \
+		uv run task typecheck; \
 	fi
 
 check: pre-commit-check lint

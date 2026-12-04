@@ -7,7 +7,7 @@ import json
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from mitmproxy.test import tflow
@@ -57,6 +57,7 @@ def _local_sse_server(chunks: list[bytes]) -> Iterator[int]:
 
 def _make_sse_tflow(url: str, payload: dict[str, Any], *, bridged: bool = False) -> Any:
     flow = tflow.tflow(resp=True)
+    assert flow.response is not None
     flow.request.method = "POST"
     flow.request.url = url
     flow.request.headers["content-type"] = "application/json"
@@ -64,7 +65,7 @@ def _make_sse_tflow(url: str, payload: dict[str, Any], *, bridged: bool = False)
     flow.response.status_code = 200
     flow.response.headers["content-type"] = "text/event-stream; charset=utf-8"
     flow.response.content = b""
-    flow.is_gemini_bridged = bridged
+    cast(Any, flow).is_gemini_bridged = bridged
     return flow
 
 

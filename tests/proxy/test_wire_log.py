@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -236,7 +237,7 @@ def test_write_transaction_sync_delegates_to_the_wire_log_store(tmp_path: Path, 
     )
     record = {"turn_id": 1, "flow_id": "delegated"}
 
-    assert wire_log._write_transaction_sync(record, str(tmp_path)) is None
+    assert cast(object, wire_log._write_transaction_sync(record, str(tmp_path))) is None
 
     assert delegated_calls == [(record, str(tmp_path))]
     assert list(tmp_path.iterdir()) == []
