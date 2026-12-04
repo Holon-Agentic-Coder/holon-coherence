@@ -19,16 +19,6 @@ def _free_ports(port: int, host: str = "127.0.0.1") -> bool:
     return False
 
 
-class _Returning:
-    def __init__(self, result: object) -> None:
-        self.result = result
-        self.calls: list[tuple[tuple, dict]] = []
-
-    def __call__(self, *args: object, **kwargs: object) -> object:
-        self.calls.append((args, kwargs))
-        return self.result
-
-
 class TestMitmwebInspectorDefault:
     @staticmethod
     def _host_start(
@@ -37,7 +27,7 @@ class TestMitmwebInspectorDefault:
         in_use: Any = _free_ports,
         token: str = "tok123",
         env_capture: dict[str, Any] | None = None,
-    ) -> tuple[list[str], _Returning, _Returning]:
+    ) -> tuple[list[str], Recorder, Recorder]:
         run_calls: list[tuple[tuple, dict]] = []
 
         def fake_run(cmd: list[str], *args: Any, **kwargs: Any) -> SimpleNamespace:
@@ -49,8 +39,8 @@ class TestMitmwebInspectorDefault:
                 env_capture["content"] = env_path.read_text(encoding="utf-8")
             return SimpleNamespace(returncode=0)
 
-        resolve = _Returning(token)
-        save = _Returning("")
+        resolve = Recorder.returning(token)
+        save = Recorder.returning("")
         with monkeypatch.context() as mp:
             mp.setattr("holon_coherence.commands.start.is_in_container", lambda *a, **k: False)
             mp.setattr("holon_coherence.container.lifecycle.check_docker_daemon", lambda *a, **k: (True, ""))
@@ -305,7 +295,7 @@ class TestMitmwebInspectorDefault:
 
     def test_ensure_proxy_running_stays_headless(self, monkeypatch: pytest.MonkeyPatch) -> None:
         mock_resolve = Recorder()
-        mock_run = _Returning(SimpleNamespace(returncode=0))
+        mock_run = Recorder.returning(SimpleNamespace(returncode=0))
         with monkeypatch.context() as mp:
             mp.setattr("holon_coherence.container.lifecycle.check_docker_daemon", lambda *a, **k: (True, ""))
             mp.setattr("holon_coherence.container.lifecycle.is_port_in_use", lambda *a, **k: False)
