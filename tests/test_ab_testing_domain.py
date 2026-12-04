@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,13 +78,7 @@ def test_evaluate_offline_ab_run_parity_failure() -> None:
 
     class DummyCleaner:
         def process_payload_with_stats(self, payload: dict, provider: str = "anthropic"):
-            from unittest.mock import MagicMock
-
-            res = MagicMock()
-            res.payload = {"no_messages": True}
-            res.tool_outputs_omitted = 0
-            res.cache_control_injected = 0
-            return res
+            return SimpleNamespace(payload={"no_messages": True}, tool_outputs_omitted=0, cache_control_injected=0)
 
     scorecard = evaluate_offline_ab_run([tx], cleaner=DummyCleaner())
     assert scorecard.semantic_parity_verified is False

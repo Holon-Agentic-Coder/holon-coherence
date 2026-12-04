@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,
@@ -58,12 +57,8 @@ def test_cumulative_metrics_record_flow() -> None:
     metrics.record_request()
     assert metrics.total_requests == 2
 
-    clean_mock = MagicMock()
-    clean_mock.tool_outputs_omitted = 3
-    clean_mock.chars_saved = 400
-    clean_mock.turns_summarized = 1
-    clean_mock.cache_control_injected = 2
-    metrics.record_cleaner(clean_mock)
+    clean_res = SimpleNamespace(tool_outputs_omitted=3, chars_saved=400, turns_summarized=1, cache_control_injected=2)
+    metrics.record_cleaner(clean_res)
 
     assert metrics.tool_calls_pruned == 3
     assert metrics.chars_saved == 400
