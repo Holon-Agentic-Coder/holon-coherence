@@ -593,7 +593,8 @@ Lifecycle and code quality tasks are managed via `taskipy`:
 | :------------------------ | :------------------------------------------------------------- |
 | `uv run task test`        | Run unit test suite (excludes integration tests)               |
 | `uv run task test-docker` | Run Docker integration test suite                              |
-| `uv run task lint`        | Run Ruff linter and formatting checks                          |
+| `uv run task lint`        | Run Ruff, module budget and mypy checks                        |
+| `uv run task typecheck`   | Type-check src and tests with mypy                             |
 | `uv run task fix-ruff`    | Automatically fix Ruff lint and format errors                  |
 | `uv run task clean`       | Clean build, cache, and bytecode artifacts (preserves `.venv`) |
 
