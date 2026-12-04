@@ -57,6 +57,8 @@ ALLOWED_BUILD_DIRECTIVE_PREFIXES = (
     "# SPDX-License-Identifier:",
 )
 
+ALLOWED_YAML_INLINE_COMMENT_PREFIXES = (*ALLOWED_BUILD_DIRECTIVE_PREFIXES, "# why: ")
+
 YAML_BLOCK_SCALAR_MARKERS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
 
 
@@ -185,7 +187,7 @@ def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
         if block_indent is not None or not stripped:
             continue
         inline = _find_yaml_inline_comment(line)
-        if inline is not None and not _is_allowed_build_directive(inline, line_no):
+        if inline is not None and not inline.startswith(ALLOWED_YAML_INLINE_COMMENT_PREFIXES):
             violations.append(f"{rel_path}:{line_no}: disallowed inline comment: {inline}")
         code_part = line[: len(line) - len(inline)] if inline is not None else line
         if _starts_yaml_block_scalar(code_part):
@@ -262,15 +264,20 @@ def test_self_doc_classifiers_detect_violations_and_allow_pragmas() -> None:
         "# header comment\n"
         "permissions:\n"
         "  actions: read # inline comment\n"
+        "# why: v7\n"
+        "  contents: read # whyv7\n"
         "steps:\n"
         "  - run: |\n"
         "      # shell comment\n"
         "      echo ok\n"
     )
-    assert len(_find_yaml_comment_violations(yaml_bad, "wf.yml")) == 3
+    assert len(_find_yaml_comment_violations(yaml_bad, "wf.yml")) == 5
 
     yaml_good = 'name: "CI # literal"\nsteps:\n  - run: |\n      if [ "$#" -eq 0 ]; then echo "ok # literal"; fi\n'
     assert _find_yaml_comment_violations(yaml_good, "wf.yml") == []
+
+    yaml_pinned = "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # why: v7\n"
+    assert _find_yaml_comment_violations(yaml_pinned, "wf.yml") == []
 
 
 def test_repo_self_doc_is_the_sole_self_doc_test_file() -> None:
