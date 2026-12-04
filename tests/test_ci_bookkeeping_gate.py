@@ -29,6 +29,7 @@ from tests.test_repo_hygiene import NESTED_FORBIDDEN_DIRS, forbidden_dir, is_exe
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_NAME = "unit (ubuntu-latest)"
 SKIP_CONDITION = "steps.bookkeeping_gate.outputs.skip != 'true'"
+MACOS_SKIP_CONDITION = "steps.macos_gate.outputs.skip != 'true'"
 MERGE_SHA = "m1"
 SYNC_EVENT: dict[str, Any] = {
     "action": "synchronize",
@@ -430,10 +431,30 @@ def test_cli_main_writes_github_output_and_fails_closed(tmp_path: Path, monkeypa
     assert "skip=false" in bad_json_out.read_text(encoding="utf-8").splitlines()
 
 
-def _extract_step_blocks(yaml_text: str) -> dict[str, str]:
+def _extract_job_blocks(yaml_text: str) -> dict[str, str]:
+    jobs: dict[str, list[str]] = {}
+    in_jobs = False
+    current_job: str | None = None
+    for line in yaml_text.splitlines():
+        if not in_jobs:
+            if line == "jobs:":
+                in_jobs = True
+            continue
+        if line and not line.startswith(" "):
+            break
+        if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+            current_job = line.strip()[:-1]
+            assert current_job not in jobs
+            jobs[current_job] = [line]
+        elif current_job is not None:
+            jobs[current_job].append(line)
+    return {name: "\n".join(lines) for name, lines in jobs.items()}
+
+
+def _extract_step_blocks(job_yaml_text: str) -> dict[str, str]:
     steps: dict[str, list[str]] = {}
     current_name: str | None = None
-    for line in yaml_text.splitlines():
+    for line in job_yaml_text.splitlines():
         stripped = line.lstrip()
         if line.startswith("      - name: "):
             current_name = stripped[len("- name: ") :].strip()
@@ -464,24 +485,50 @@ PRETTIER_STEP = "Check markdown formatting with Prettier"
 
 
 @pytest.mark.parametrize(
-    ("workflow_rel", "expected_check_name", "extra_ungated_steps", "allow_markdown"),
+    ("workflow_rel", "job_id", "expected_check_name", "extra_ungated_steps", "allow_markdown"),
     [
-        (".github/workflows/test-unit.yml", "unit (${{ matrix.os }})", ("Checkout code",), True),
-        (".github/workflows/test-integration.yml", "integration (${{ matrix.os }})", ("Checkout code",), True),
-        (".github/workflows/test-hygiene.yml", "hygiene (${{ matrix.os }})", ("Checkout code", PRETTIER_STEP), False),
-        (".github/workflows/make.yml", "make (${{ matrix.os }})", ("Checkout code",), True),
-        (".github/workflows/docker-build.yml", "docker-build", ("Checkout repository",), True),
+        (
+            ".github/workflows/test-unit.yml",
+            "unit",
+            "unit (${{ matrix.os }})",
+            ("Checkout code", "macOS gate decision"),
+            True,
+        ),
+        (
+            ".github/workflows/test-integration.yml",
+            "integration",
+            "integration (${{ matrix.os }})",
+            ("Checkout code",),
+            True,
+        ),
+        (
+            ".github/workflows/test-hygiene.yml",
+            "hygiene",
+            "hygiene (${{ matrix.os }})",
+            ("Checkout code", PRETTIER_STEP),
+            False,
+        ),
+        (
+            ".github/workflows/make.yml",
+            "make",
+            "make (${{ matrix.os }})",
+            ("Checkout code", "macOS gate decision"),
+            True,
+        ),
+        (".github/workflows/docker-build.yml", "docker-build", "docker-build", ("Checkout repository",), True),
     ],
 )
 def test_workflows_wire_bookkeeping_gate_and_permissions(
     workflow_rel: str,
+    job_id: str,
     expected_check_name: str,
     extra_ungated_steps: tuple[str, ...],
     allow_markdown: bool,
 ) -> None:
     text = (REPO_ROOT / workflow_rel).read_text(encoding="utf-8")
     assert "checks: read" in text
-    steps = _extract_step_blocks(text)
+    jobs = _extract_job_blocks(text)
+    steps = _extract_step_blocks(jobs[job_id])
     gate_block = steps["Bookkeeping-only PR gate"]
     assert "id: bookkeeping_gate" in gate_block
     assert "uses: ./.github/actions/bookkeeping-gate" in gate_block
@@ -491,3 +538,56 @@ def test_workflows_wire_bookkeeping_gate_and_permissions(
     ungated = {name for name, block in steps.items() if SKIP_CONDITION not in block}
     assert ungated == UNGATED_STEPS | set(extra_ungated_steps)
     assert list(steps)[:2] == [extra_ungated_steps[0], "Bookkeeping-only PR gate"]
+
+
+@pytest.mark.parametrize(
+    ("workflow_rel", "job_id", "expected_macos_check_name"),
+    [
+        (".github/workflows/make.yml", "make", "make (macos-latest)"),
+        (".github/workflows/test-unit.yml", "unit", "unit (macos-latest)"),
+    ],
+)
+def test_macos_workflows_wire_ubuntu_gate_job_and_runner_redirect(
+    workflow_rel: str,
+    job_id: str,
+    expected_macos_check_name: str,
+) -> None:
+    text = (REPO_ROOT / workflow_rel).read_text(encoding="utf-8")
+    jobs = _extract_job_blocks(text)
+    assert "gate" in jobs
+    gate_job = jobs["gate"]
+    assert "name: macOS gate" in gate_job
+    assert "runs-on: ubuntu-latest" in gate_job
+    for perm in ("contents: read", "actions: read", "pull-requests: read", "checks: read"):
+        assert perm in gate_job
+    assert "skip: ${{ steps.legs_skipped.outcome == 'success' }}" in gate_job
+    gate_steps = _extract_step_blocks(gate_job)
+    assert "Checkout code" in gate_steps
+    bookkeeping_step = gate_steps["Bookkeeping-only PR gate (macOS)"]
+    assert "id: bookkeeping_macos" in bookkeeping_step
+    assert "uses: ./.github/actions/bookkeeping-gate" in bookkeeping_step
+    assert f"check-name: {expected_macos_check_name}" in bookkeeping_step
+    skipped_step = gate_steps["macOS legs skipped"]
+    assert "id: legs_skipped" in skipped_step
+    assert "if: steps.bookkeeping_macos.outputs.skip == 'true'" in skipped_step
+
+    matrix_job = jobs[job_id]
+    assert "needs: gate" in matrix_job
+    assert "if: ${{ !cancelled() }}" in matrix_job
+    expected_runs_on = (
+        "runs-on: ${{ matrix.os == 'macos-latest' && needs.gate.outputs.skip == 'true' "
+        "&& 'ubuntu-latest' || matrix.os }}"
+    )
+    assert expected_runs_on in matrix_job
+    matrix_steps = _extract_step_blocks(matrix_job)
+    macos_gate_step = matrix_steps["macOS gate decision"]
+    assert "id: macos_gate" in macos_gate_step
+    assert (
+        "MACOS_LEG_SKIPPED: ${{ matrix.os == 'macos-latest' && needs.gate.outputs.skip == 'true' }}" in macos_gate_step
+    )
+    assert "skip=${MACOS_LEG_SKIPPED}" in macos_gate_step
+    exempt = UNGATED_STEPS | {"Checkout code", "macOS gate decision"}
+    for name, block in matrix_steps.items():
+        if name not in exempt:
+            assert SKIP_CONDITION in block
+            assert MACOS_SKIP_CONDITION in block

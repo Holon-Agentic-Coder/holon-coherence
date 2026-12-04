@@ -22,6 +22,21 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   `make build-image` and executes integration tests that require Docker services, writing a pytest JUnit report that
   feeds the per-test timing report. For why Docker runs only on Ubuntu, see [macos-docker.md](../macos-docker.md).
 
+## macOS Bookkeeping Gate
+
+Both `make.yml` and `test-unit.yml` run an `ubuntu-latest` `gate` job (`macOS gate`) ahead of their OS matrix job
+(`needs: gate`, `if: ${{ !cancelled() }}`) so bookkeeping-only pull request updates do not queue or claim a
+`macos-latest` runner.
+
+- The `gate` job invokes `./.github/actions/bookkeeping-gate` for `make (macos-latest)` or `unit (macos-latest)` and
+  exposes `outputs.skip` (`steps.legs_skipped.outcome == 'success'`). If `gate` fails or cannot verify the previous head,
+  the matrix job still runs (`if: ${{ !cancelled() }}`) and fails closed onto `matrix.os`.
+- When `outputs.skip == 'true'`, the `macos-latest` matrix leg dynamically redirects `runs-on` to `ubuntu-latest` while
+  keeping its required branch-protection check name (`make (macos-latest)` or `unit (macos-latest)`) unchanged.
+- Inside the matrix job, `macOS gate decision` (`id: macos_gate`) records whether the leg was redirected by `gate`, and
+  every expensive or PR timing-gate step requires both `steps.bookkeeping_gate.outputs.skip != 'true'` and
+  `steps.macos_gate.outputs.skip != 'true'`.
+
 ## CI Timing Regression Gate
 
 Every job in every workflow ends with `scripts/ci_timing_gate.py`, a standard-library script run with the runner's
