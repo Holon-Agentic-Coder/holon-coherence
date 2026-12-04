@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
 
 
 def test_normalize_anthropic_request_cloud_bypass() -> None:
-    flow = MagicMock()
-    flow.request.pretty_host = "api.anthropic.com"
+    flow = SimpleNamespace(request=SimpleNamespace(pretty_host="api.anthropic.com"))
     data = {
         "thinking": {"type": "enabled", "budget_tokens": 1024},
         "messages": [{"role": "user", "content": "hi"}],
@@ -18,8 +17,7 @@ def test_normalize_anthropic_request_cloud_bypass() -> None:
 
 
 def test_normalize_anthropic_request_local_stripping() -> None:
-    flow = MagicMock()
-    flow.request.headers = {"anthropic-beta": "prompt-caching-2024-07-31"}
+    flow = SimpleNamespace(request=SimpleNamespace(headers={"anthropic-beta": "prompt-caching-2024-07-31"}))
     data = {
         "thinking": {"type": "enabled", "budget_tokens": 1024},
         "output_config": {"format": "json"},

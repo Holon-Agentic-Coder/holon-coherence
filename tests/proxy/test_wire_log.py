@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,8 +44,7 @@ def test_is_passive_monitoring(monkeypatch) -> None:
 
 
 def test_is_flow_passive_header_override() -> None:
-    flow = MagicMock()
-    flow.request.headers = {"x-holon-passive": "1"}
+    flow = SimpleNamespace(request=SimpleNamespace(headers={"x-holon-passive": "1"}))
     assert is_flow_passive(flow) is True
 
     flow.request.headers = {"x-holon-passive": "0"}
@@ -155,30 +154,39 @@ def test_wire_log_max_pending_invalid_env_falls_back_to_default(tmp_path: Path, 
         get_dropped_wire_log_count(reset=True)
 
 
+class _RaisingHeaders:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def get(self, *_args: object, **_kwargs: object) -> str:
+        raise self.error
+
+
+def _raise_runtime_error(*_args: object, **_kwargs: object) -> None:
+    raise RuntimeError("ctx log unavailable")
+
+
 def test_is_flow_passive_logs_debug_on_header_error(caplog: pytest.LogCaptureFixture) -> None:
-    flow = MagicMock()
-    flow.request.headers.get.side_effect = TypeError("bad header lookup")
+    headers = _RaisingHeaders(TypeError("bad header lookup"))
+    flow = SimpleNamespace(request=SimpleNamespace(headers=headers))
     with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
         assert is_flow_passive(flow, default_passive=True) is True
     assert any(r.levelno == logging.DEBUG and "bad header lookup" in r.getMessage() for r in caplog.records)
 
     caplog.clear()
-    flow.request.headers.get.side_effect = AttributeError("missing header method")
+    headers.error = AttributeError("missing header method")
     with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
         assert is_flow_passive(flow, default_passive=False) is False
     assert any(r.levelno == logging.DEBUG and "missing header method" in r.getMessage() for r in caplog.records)
 
 
 def test_log_telemetry_logs_debug_and_falls_back_on_ctx_runtime_error(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_ctx = MagicMock()
-    fake_ctx.log.info.side_effect = RuntimeError("ctx log unavailable")
-    with (
-        patch("holon_coherence.proxy.wire_log.ctx", fake_ctx),
-        patch.dict("sys.modules", {"holon_coherence.mitm_addon": None}),
-        caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"),
-    ):
+    fake_ctx = SimpleNamespace(log=SimpleNamespace(info=_raise_runtime_error))
+    monkeypatch.setattr("holon_coherence.proxy.wire_log.ctx", fake_ctx)
+    monkeypatch.setitem(sys.modules, "holon_coherence.mitm_addon", None)
+    with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
         log_telemetry("telemetry fallback message")
 
     assert any(r.levelno == logging.DEBUG and "ctx log unavailable" in r.getMessage() for r in caplog.records)

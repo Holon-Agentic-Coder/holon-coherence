@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import os
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -210,10 +210,12 @@ def test_build_proxy_env_normalizes_bools_and_merges_no_proxy(monkeypatch: pytes
     monkeypatch.setenv("NO_PROXY", "corp.internal,shared.local")
     monkeypatch.setenv("no_proxy", "dev.internal,shared.local")
 
-    with (
-        patch("os.path.exists", return_value=True),
-        patch("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/tmp/merged.crt"),
-    ):
+    with monkeypatch.context() as m:
+        m.setattr(os.path, "exists", lambda _path: True)
+        m.setattr(
+            "holon_coherence.commands.runner.get_or_create_merged_ca_bundle",
+            lambda *_args, **_kwargs: "/tmp/merged.crt",
+        )
         env = build_proxy_env("http://127.0.0.1:8080")
 
     assert env["COHERENCE_TOKEN_REDUCTION"] == "0"

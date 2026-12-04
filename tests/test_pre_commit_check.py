@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import pathlib
-from unittest.mock import patch
+
+import pytest
 
 from scripts.pre_commit_check import (
     BUDGET_CONFIG_REL_PATH,
@@ -16,6 +17,21 @@ from scripts.pre_commit_check import (
     mask_secret,
     scan_file,
 )
+
+
+class _Recorder:
+    def __init__(self, *results: object) -> None:
+        self._results = list(results)
+        self.calls: list[tuple[tuple, dict]] = []
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        self.calls.append((args, kwargs))
+        if not self._results:
+            raise AssertionError(f"unexpected extra call: {args!r} {kwargs!r}")
+        result = self._results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
 
 def test_is_disallowed_path():
@@ -119,9 +135,10 @@ def test_main_with_arguments(tmp_path: pathlib.Path):
     assert main([str(clean_file), str(bad_file)]) == 1
 
 
-def test_main_empty_staged_files():
-    with patch("scripts.pre_commit_check.get_staged_files", return_value=[]):
-        assert main([]) == 0
+def test_main_empty_staged_files(monkeypatch: pytest.MonkeyPatch):
+    get_staged = _Recorder([])
+    monkeypatch.setattr("scripts.pre_commit_check.get_staged_files", get_staged)
+    assert main([]) == 0
 
 
 def test_get_staged_files():
@@ -145,38 +162,37 @@ def test_should_check_module_budgets(tmp_path: pathlib.Path):
     assert not _should_check_module_budgets([str(tmp_path / "outside.py")], check_all=False)
 
 
-def test_run_module_budget_check_prints_notices_and_returns_errors(capsys):
-    with patch(
-        "scripts.check_module_budgets.check_repo_budgets",
-        return_value=(["src/app/mod.py: 205 > 200 lines"], ["Ratchet notice: src/app/old.py"]),
-    ) as mock_check:
-        errors = _run_module_budget_check()
-    mock_check.assert_called_once_with(REPO_ROOT)
+def test_run_module_budget_check_prints_notices_and_returns_errors(capsys, monkeypatch: pytest.MonkeyPatch):
+    check = _Recorder((["src/app/mod.py: 205 > 200 lines"], ["Ratchet notice: src/app/old.py"]))
+    monkeypatch.setattr("scripts.check_module_budgets.check_repo_budgets", check)
+    errors = _run_module_budget_check()
+    assert check.calls == [((REPO_ROOT,), {})]
     assert errors == ["src/app/mod.py: 205 > 200 lines"]
     assert "Ratchet notice: src/app/old.py" in capsys.readouterr().out
 
 
-def test_main_propagates_module_budget_failures_and_skips_unrelated(tmp_path: pathlib.Path, capsys):
+def test_main_propagates_module_budget_failures_and_skips_unrelated(
+    tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch
+):
     unrelated = tmp_path / "clean.py"
     unrelated.write_text('print("ok")\n', encoding="utf-8")
-    with patch("scripts.pre_commit_check._run_module_budget_check", return_value=["budget failure"]) as mock_budget:
+    with monkeypatch.context() as m:
+        budget = _Recorder(["budget failure"])
+        m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main([str(unrelated)]) == 0
-        mock_budget.assert_not_called()
+        assert budget.calls == []
 
-    with (
-        patch("scripts.pre_commit_check.scan_file", return_value=[]),
-        patch(
-            "scripts.pre_commit_check._run_module_budget_check",
-            return_value=["src/app/mod.py: 205 > 200 lines"],
-        ) as mock_budget,
-    ):
+    with monkeypatch.context() as m:
+        m.setattr("scripts.pre_commit_check.scan_file", _Recorder([]))
+        budget = _Recorder(["src/app/mod.py: 205 > 200 lines"])
+        m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main(["src/app/mod.py"]) == 1
-        mock_budget.assert_called_once_with()
+        assert budget.calls == [((), {})]
     assert "src/app/mod.py: 205 > 200 lines" in capsys.readouterr().out
 
-    with (
-        patch("scripts.pre_commit_check.scan_file", return_value=[]),
-        patch("scripts.pre_commit_check._run_module_budget_check", return_value=[]) as mock_budget,
-    ):
+    with monkeypatch.context() as m:
+        m.setattr("scripts.pre_commit_check.scan_file", _Recorder([]))
+        budget = _Recorder([])
+        m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main([BUDGET_CONFIG_REL_PATH]) == 0
-        mock_budget.assert_called_once_with()
+        assert budget.calls == [((), {})]

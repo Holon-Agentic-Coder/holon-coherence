@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import pathlib
-from unittest import mock
+import time
+
+import pytest
 
 from scripts import check_ci_runtime_budget
 
@@ -27,13 +29,14 @@ def test_negative_start_epoch(capsys):
     assert "non-positive start epoch" in captured
 
 
-def test_budget_within_limit(tmp_path: pathlib.Path, capsys):
+def test_budget_within_limit(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     elapsed_within_budget_seconds = 100.0
     now_time = start_time + elapsed_within_budget_seconds
 
-    with mock.patch("time.time", return_value=now_time):
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: now_time)
         ret = check_ci_runtime_budget.main(
             [
                 "--start-epoch",
@@ -56,13 +59,14 @@ def test_budget_within_limit(tmp_path: pathlib.Path, capsys):
     assert "100.0 s" in content
 
 
-def test_budget_exceeded(tmp_path: pathlib.Path, capsys):
+def test_budget_exceeded(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     elapsed_over_budget_seconds = 400.0
     now_time = start_time + elapsed_over_budget_seconds
 
-    with mock.patch("time.time", return_value=now_time):
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: now_time)
         ret = check_ci_runtime_budget.main(
             [
                 "--start-epoch",
@@ -84,12 +88,13 @@ def test_budget_exceeded(tmp_path: pathlib.Path, capsys):
     assert "400.0 s" in content
 
 
-def test_zero_max_seconds(tmp_path: pathlib.Path, capsys):
+def test_zero_max_seconds(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     now_time = 1005.0
 
-    with mock.patch("time.time", return_value=now_time):
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: now_time)
         ret = check_ci_runtime_budget.main(
             [
                 "--start-epoch",

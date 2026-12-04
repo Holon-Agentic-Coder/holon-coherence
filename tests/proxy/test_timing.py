@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,12 +65,13 @@ def test_get_header_case_insensitive() -> None:
 
 
 def test_resolve_flow_timing_perf_counter() -> None:
-    flow = MagicMock()
-    flow.sse_chunks = [b"chunk1", b"chunk2"]
-    flow.request_start_time = 10.0
-    flow.response_headers_time = 10.2
-    flow.first_chunk_time = 10.3
-    flow.last_chunk_time = 11.0
+    flow = SimpleNamespace(
+        sse_chunks=[b"chunk1", b"chunk2"],
+        request_start_time=10.0,
+        response_headers_time=10.2,
+        first_chunk_time=10.3,
+        last_chunk_time=11.0,
+    )
 
     timing = resolve_flow_timing(flow, completed_at=11.1)
     assert timing.streaming is True
