@@ -110,7 +110,7 @@ first attempt:
 1. **Turn 1**: Runs `python3 test_dashboard.py` $\to$ Fails (`FileNotFoundError: index.html`).
 2. **Turn 2**: Agent runs `ls -la` to inspect current directory.
 3. **Turn 3**: Agent inspects `test_dashboard.py` source code to understand file resolution logic.
-4. **Turn 4**: Agent attempts `python3 -m unittest` from parent directory $\to$ Fails again.
+4. **Turn 4**: Agent attempts `python3 -m pytest` from parent directory $\to$ Fails again.
 5. **Turn 5**: Agent diagnoses environment variable requirements.
 6. **Turn 6**: Agent sets `DASHBOARD_DIR` and successfully executes.
 

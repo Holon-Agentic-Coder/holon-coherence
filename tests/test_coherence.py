@@ -1,9 +1,7 @@
-import io
 import os
 import stat
 import sys
 import tempfile
-from unittest.mock import patch
 
 import pytest
 
@@ -120,19 +118,23 @@ def test_ringer_orchestrator() -> None:
     assert subtask["assigned_model"] == "model-t2"
 
 
-def test_ringer_orchestrator_dynamic_env_resolution() -> None:
-    with patch.dict(os.environ, {}, clear=True):
+def _clear_env(mp: pytest.MonkeyPatch, **values: str) -> None:
+    for key in list(os.environ):
+        mp.delenv(key)
+    for key, value in values.items():
+        mp.setenv(key, value)
+
+
+def test_ringer_orchestrator_dynamic_env_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as mp:
+        _clear_env(mp)
         ringer_default = RingerOrchestrator()
         assert ringer_default.architect_model == "claude-3-5-sonnet"
         assert ringer_default.executor_model == "gemini-3.5-flash"
 
-    with patch.dict(
-        os.environ,
-        {
-            "HOLON_ARCHITECT_MODEL": "custom-arch-model",
-            "HOLON_EXECUTOR_MODEL": "custom-exec-model",
-        },
-    ):
+    with monkeypatch.context() as mp:
+        mp.setenv("HOLON_ARCHITECT_MODEL", "custom-arch-model")
+        mp.setenv("HOLON_EXECUTOR_MODEL", "custom-exec-model")
         ringer_env = RingerOrchestrator()
         assert ringer_env.architect_model == "custom-arch-model"
         assert ringer_env.executor_model == "custom-exec-model"
@@ -161,23 +163,22 @@ def test_cli_parser_and_run() -> None:
         sys.argv = orig_argv
 
 
-def test_cli_init_ca() -> None:
+def test_cli_init_ca(capsys: pytest.CaptureFixture[str]) -> None:
     from holon_coherence.cli import main
 
     orig_argv = sys.argv
     with tempfile.TemporaryDirectory() as tmpdir:
         try:
             sys.argv = ["holon-coherence", "init-ca", "--output-dir", tmpdir]
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                main()
-            output = mock_out.getvalue()
+            main()
+            output = capsys.readouterr().out
             assert "Certificate:" in output
             assert "Key:" in output
         finally:
             sys.argv = orig_argv
 
 
-def test_cli_run_missing_ca_warning() -> None:
+def test_cli_run_missing_ca_warning(capsys: pytest.CaptureFixture[str]) -> None:
     from holon_coherence.cli import main
 
     orig_argv = sys.argv
@@ -192,11 +193,10 @@ def test_cli_run_missing_ca_warning() -> None:
             "-c",
             "exit(0)",
         ]
-        with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-            with pytest.raises(SystemExit) as cm:
-                main()
-            assert cm.value.code == 0
-            assert "Warning: CA certificate not found" in mock_err.getvalue()
+        with pytest.raises(SystemExit) as cm:
+            main()
+        assert cm.value.code == 0
+        assert "Warning: CA certificate not found" in capsys.readouterr().err
     finally:
         sys.argv = orig_argv
 
@@ -298,19 +298,23 @@ def test_secret_redaction() -> None:
     assert scrubbed_headers["content-type"] == "application/json"
 
 
-def test_active_optimization_default() -> None:
+def test_active_optimization_default(monkeypatch: pytest.MonkeyPatch) -> None:
     from holon_coherence.mitm_addon import is_passive_monitoring
 
-    with patch.dict(os.environ, {}, clear=True):
+    with monkeypatch.context() as mp:
+        _clear_env(mp)
         assert not is_passive_monitoring()
 
-    with patch.dict(os.environ, {"HOLON_PASSIVE_MONITORING": "1"}, clear=True):
+    with monkeypatch.context() as mp:
+        _clear_env(mp, HOLON_PASSIVE_MONITORING="1")
         assert is_passive_monitoring()
 
-    with patch.dict(os.environ, {"COHERENCE_TOKEN_REDUCTION": "0"}, clear=True):
+    with monkeypatch.context() as mp:
+        _clear_env(mp, COHERENCE_TOKEN_REDUCTION="0")
         assert is_passive_monitoring()
 
-    with patch.dict(os.environ, {"COHERENCE_TOKEN_REDUCTION": "1", "HOLON_PASSIVE_MONITORING": "0"}, clear=True):
+    with monkeypatch.context() as mp:
+        _clear_env(mp, COHERENCE_TOKEN_REDUCTION="1", HOLON_PASSIVE_MONITORING="0")
         assert not is_passive_monitoring()
 
 

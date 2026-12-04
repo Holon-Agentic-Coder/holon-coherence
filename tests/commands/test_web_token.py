@@ -5,7 +5,7 @@ import stat
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,7 +47,9 @@ class TestWebTokenHelpers:
         retrieved = get_active_web_token(token_path=str(target_path))
         assert retrieved == "super-secret-token"
 
-    def test_write_private_file_hardens_preexisting_permissive_file_before_write(self, tmp_path: Path) -> None:
+    def test_write_private_file_hardens_preexisting_permissive_file_before_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         target = tmp_path / "existing-secret"
         target.write_text("stale", encoding="utf-8")
         target.chmod(0o644)
@@ -82,17 +84,16 @@ class TestWebTokenHelpers:
         def tracking_open(file: object, *args: object, **kwargs: object) -> object:
             return _TrackingWriter(real_open(file, *args, **kwargs))  # type: ignore[call-overload]
 
-        with (
-            patch("holon_coherence.commands.web_token.os.fchmod", side_effect=tracking_fchmod),
-            patch("builtins.open", side_effect=tracking_open),
-        ):
+        with monkeypatch.context() as m:
+            m.setattr("holon_coherence.commands.web_token.os.fchmod", tracking_fchmod)
+            m.setattr("builtins.open", tracking_open)
             write_private_file(str(target), "fresh-secret")
 
         assert events == [("fchmod", 0o600), ("write", 0o600)]
         assert (target.stat().st_mode & 0o777) == 0o600
         assert target.read_text(encoding="utf-8") == "fresh-secret"
 
-    def test_get_active_web_token_edge_cases(self, tmp_path: Path) -> None:
+    def test_get_active_web_token_edge_cases(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert get_active_web_token(token_path=str(tmp_path / "nonexistent")) is None
 
         empty_token = tmp_path / "empty"
@@ -101,7 +102,12 @@ class TestWebTokenHelpers:
 
         unreadable = tmp_path / "unreadable"
         unreadable.write_text("valid-token")
-        with patch("builtins.open", side_effect=OSError("Disk error")):
+
+        def broken_open(*args: object, **kwargs: object) -> object:
+            raise OSError("Disk error")
+
+        with monkeypatch.context() as m:
+            m.setattr("builtins.open", broken_open)
             assert get_active_web_token(token_path=str(unreadable)) is None
 
     def test_web_password_env_file_permissions_sanitization_and_cleanup(self) -> None:
@@ -172,42 +178,44 @@ class TestWebTokenRegistrationAndDispatch:
         assert args_key.handler == handle
         assert args_key.propagates_exit is True
 
-    def test_handle_web_token_saved_token(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_web_token_saved_token(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         args = argparse.Namespace(name=None)
-        with (
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="saved-tok-456"),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=False),
-        ):
-            res = handle(args)
-            assert res == 0
-            out = capsys.readouterr().out
-            assert "Last saved mitmweb inspector token" in out
-            assert "saved-tok-456" in out
+        monkeypatch.setattr("holon_coherence.commands.web_token.get_active_web_token", lambda *a, **k: "saved-tok-456")
+        monkeypatch.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: False)
+        res = handle(args)
+        assert res == 0
+        out = capsys.readouterr().out
+        assert "Last saved mitmweb inspector token" in out
+        assert "saved-tok-456" in out
 
-    def test_handle_web_token_container_token(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_web_token_container_token(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         args = argparse.Namespace(name="box")
-        with (
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch("holon_coherence.commands.web_token.get_container_mapped_port", return_value=8081),
-            patch("holon_coherence.commands.web_token.get_container_web_token", return_value="live-tok-789"),
-        ):
-            res = handle(args)
-            assert res == 0
-            out = capsys.readouterr().out
-            assert "Active mitmweb inspector token: live-tok-789" in out
-            assert "http://127.0.0.1:8081/" in out
-            assert "?token=" not in out
+        monkeypatch.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: True)
+        monkeypatch.setattr("holon_coherence.commands.web_token.get_container_mapped_port", lambda *a, **k: 8081)
+        monkeypatch.setattr(
+            "holon_coherence.commands.web_token.get_container_web_token", lambda *a, **k: "live-tok-789"
+        )
+        res = handle(args)
+        assert res == 0
+        out = capsys.readouterr().out
+        assert "Active mitmweb inspector token: live-tok-789" in out
+        assert "http://127.0.0.1:8081/" in out
+        assert "?token=" not in out
 
-    def test_handle_web_token_missing(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_web_token_missing(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         args = argparse.Namespace(name=None)
-        with (
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=False),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value=None),
-        ):
-            res = handle(args)
-            assert res == 1
-            out = capsys.readouterr().out
-            assert "No active mitmweb inspector token found." in out
+        monkeypatch.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: False)
+        monkeypatch.setattr("holon_coherence.commands.web_token.get_active_web_token", lambda *a, **k: None)
+        res = handle(args)
+        assert res == 1
+        out = capsys.readouterr().out
+        assert "No active mitmweb inspector token found." in out
 
 
 class TestWebTokenAndDashboardAuth:
@@ -235,7 +243,7 @@ class TestWebTokenAndDashboardAuth:
         retrieved = get_active_web_token(token_path=str(target_path))
         assert retrieved == "super-secret-token"
 
-    def test_get_active_web_token_edge_cases(self, tmp_path: Path) -> None:
+    def test_get_active_web_token_edge_cases(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert get_active_web_token(token_path=str(tmp_path / "nonexistent")) is None
 
         empty_token = tmp_path / "empty"
@@ -244,7 +252,12 @@ class TestWebTokenAndDashboardAuth:
 
         unreadable = tmp_path / "unreadable"
         unreadable.write_text("valid-token")
-        with patch("builtins.open", side_effect=OSError("Disk error")):
+
+        def broken_open(*args: object, **kwargs: object) -> object:
+            raise OSError("Disk error")
+
+        with monkeypatch.context() as m:
+            m.setattr("builtins.open", broken_open)
             assert get_active_web_token(token_path=str(unreadable)) is None
 
     def test_start_web_command_forwards_web_password_in_container(
@@ -260,13 +273,11 @@ class TestWebTokenAndDashboardAuth:
             launched.append(list(cmd))
             observed["mode"] = config_path.stat().st_mode & 0o777
             observed["content"] = config_path.read_text(encoding="utf-8")
-            return MagicMock(returncode=0)
+            return SimpleNamespace(returncode=0)
 
-        with (
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("subprocess.run", side_effect=fake_run),
-        ):
-            main(["start", "--port", "8080", "--web", "--web-password", "container-pwd"])
+        monkeypatch.setattr("holon_coherence.commands.start.save_web_token", lambda *a, **k: "")
+        monkeypatch.setattr("subprocess.run", fake_run)
+        main(["start", "--port", "8080", "--web", "--web-password", "container-pwd"])
 
         assert len(launched) == 1
         cmd = launched[0]
@@ -279,26 +290,27 @@ class TestWebTokenAndDashboardAuth:
     def test_start_web_command_forwards_web_password_on_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("holon_coherence.commands.start.is_in_container", lambda: False)
         observed: dict[str, object] = {}
+        run_calls: list[list[str]] = []
 
         def fake_run(cmd, *args, **kwargs):
+            run_calls.append(list(cmd))
             if cmd[:2] == ["docker", "run"]:
                 observed["cmd"] = list(cmd)
                 env_path = Path(cmd[cmd.index("--env-file") + 1])
                 observed["env_path"] = env_path
                 observed["mode"] = env_path.stat().st_mode & 0o777
                 observed["content"] = env_path.read_text(encoding="utf-8")
-            return MagicMock(returncode=0)
+            return SimpleNamespace(returncode=0)
 
-        with (
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run", side_effect=fake_run) as mock_run,
-        ):
+        with monkeypatch.context() as m:
+            m.setattr("holon_coherence.commands.start.save_web_token", lambda *a, **k: "")
+            m.setattr("holon_coherence.container.lifecycle.check_docker_daemon", lambda *a, **k: (True, ""))
+            m.setattr("holon_coherence.container.lifecycle.ensure_docker_image", lambda *a, **k: None)
+            m.setattr("os.makedirs", lambda *a, **k: None)
+            m.setattr("os.path.exists", lambda *a, **k: True)
+            m.setattr("subprocess.run", fake_run)
             main(["start", "-d", "--web", "--web-password", "host-custom-pwd"])
-            assert mock_run.call_count == 2
+            assert len(run_calls) == 2
             docker_cmd = observed["cmd"]
             assert isinstance(docker_cmd, list)
             assert "--env-file" in docker_cmd
@@ -312,49 +324,56 @@ class TestWebTokenAndDashboardAuth:
             tail_args = docker_cmd[docker_cmd.index("holon-coherence:latest") :]
             assert "--web-password" not in tail_args
 
-    def test_status_command_displays_web_token(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.get_container_mapped_port", side_effect=lambda _name, port: port),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", return_value="active-session-tok"),
-            patch("subprocess.run", return_value=MagicMock(returncode=0)),
-            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")),
-        ):
-            main(["status"])
-            captured = capsys.readouterr()
-            assert (
-                "mitmweb Req/Resp Inspector   : http://127.0.0.1:8081/ "
-                "(recover token with: docker exec holon-coherence-proxy sh -c 'cat \"$HOME/.holon/web-token\"')"
-            ) in captured.out
-            assert "?token=" not in captured.out
-            assert "active-session-tok" not in captured.out
+    def test_status_command_displays_web_token(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refused(*args: object, **kwargs: object) -> object:
+            raise urllib.error.URLError("refused")
 
-    def test_status_command_when_down_displays_explicit_indicator(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=False),
-            patch("subprocess.run") as mock_run,
-        ):
-            mock_run.return_value.returncode = 1
-            main(["status"])
-            captured = capsys.readouterr()
-            assert "🔴 holon-coherence is down (not running)" in captured.out
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", lambda *a, **k: True)
+        monkeypatch.setattr("holon_coherence.commands.endpoints.is_container_running", lambda *a, **k: True)
+        monkeypatch.setattr("holon_coherence.commands.endpoints.get_container_mapped_port", lambda _name, port: port)
+        monkeypatch.setattr(
+            "holon_coherence.commands.endpoints.get_container_web_token", lambda *a, **k: "active-session-tok"
+        )
+        monkeypatch.setattr("subprocess.run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""))
+        monkeypatch.setattr("urllib.request.urlopen", refused)
+        main(["status"])
+        captured = capsys.readouterr()
+        assert (
+            "mitmweb Req/Resp Inspector   : http://127.0.0.1:8081/ "
+            "(recover token with: docker exec holon-coherence-proxy sh -c 'cat \"$HOME/.holon/web-token\"')"
+        ) in captured.out
+        assert "?token=" not in captured.out
+        assert "active-session-tok" not in captured.out
 
-    def test_status_command_when_docker_missing_does_not_crash(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=False),
-            patch("subprocess.run", side_effect=FileNotFoundError("docker")),
-        ):
-            main(["status"])
-            captured = capsys.readouterr()
-            assert "🔴 holon-coherence is down (not running)" in captured.out
+    def test_status_command_when_down_displays_explicit_indicator(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", lambda *a, **k: False)
+        monkeypatch.setattr("subprocess.run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr=""))
+        main(["status"])
+        captured = capsys.readouterr()
+        assert "🔴 holon-coherence is down (not running)" in captured.out
 
-    def test_web_token_and_web_key_commands(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="existing-key-999"),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=False),
-            pytest.raises(SystemExit) as exc,
-        ):
+    def test_status_command_when_docker_missing_does_not_crash(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def missing_docker(*args: object, **kwargs: object) -> object:
+            raise FileNotFoundError("docker")
+
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", lambda *a, **k: False)
+        monkeypatch.setattr("subprocess.run", missing_docker)
+        main(["status"])
+        captured = capsys.readouterr()
+        assert "🔴 holon-coherence is down (not running)" in captured.out
+
+    def test_web_token_and_web_key_commands(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with monkeypatch.context() as m, pytest.raises(SystemExit) as exc:
+            m.setattr("holon_coherence.commands.web_token.get_active_web_token", lambda *a, **k: "existing-key-999")
+            m.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: False)
             main(["web-token"])
         assert exc.value.code == 0
         captured = capsys.readouterr()
@@ -364,11 +383,9 @@ class TestWebTokenAndDashboardAuth:
         assert "mitmweb inspector: not running" in captured.out
         assert "?token=" not in captured.out
 
-        with (
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="existing-key-999"),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=False),
-            pytest.raises(SystemExit) as exc,
-        ):
+        with monkeypatch.context() as m, pytest.raises(SystemExit) as exc:
+            m.setattr("holon_coherence.commands.web_token.get_active_web_token", lambda *a, **k: "existing-key-999")
+            m.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: False)
             main(["web-key"])
         assert exc.value.code == 0
         captured = capsys.readouterr()
@@ -378,11 +395,9 @@ class TestWebTokenAndDashboardAuth:
         assert "mitmweb inspector: not running" in captured.out
         assert "?token=" not in captured.out
 
-        with (
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value=None),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=False),
-            pytest.raises(SystemExit) as exc,
-        ):
+        with monkeypatch.context() as m, pytest.raises(SystemExit) as exc:
+            m.setattr("holon_coherence.commands.web_token.get_active_web_token", lambda *a, **k: None)
+            m.setattr("holon_coherence.commands.web_token.is_container_running", lambda *a, **k: False)
             main(["web-token"])
         assert exc.value.code == 1
         captured = capsys.readouterr()

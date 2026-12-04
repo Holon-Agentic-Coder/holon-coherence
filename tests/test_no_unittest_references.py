@@ -11,21 +11,10 @@ TOKEN = "unittest"
 PROVENANCE_PREFIXES = ("holon-knowledge/ledger/", "plans/", "executions/", "intents/")
 ALLOWLIST = frozenset(
     {
-        "docs/methods/openbrain_memory.md",
-        "tests/commands/conftest.py",
-        "tests/commands/test_ab_test.py",
-        "tests/commands/test_agents.py",
-        "tests/commands/test_ca.py",
         "tests/commands/test_docker_ops.py",
-        "tests/commands/test_endpoints.py",
-        "tests/commands/test_metrics.py",
         "tests/commands/test_runner.py",
         "tests/commands/test_start.py",
-        "tests/commands/test_start_web.py",
-        "tests/commands/test_web_token.py",
         "tests/test_cli.py",
-        "tests/test_coherence.py",
-        "tests/test_mitm_addon.py",
         "tests/test_proxy_lifecycle.py",
     }
 )

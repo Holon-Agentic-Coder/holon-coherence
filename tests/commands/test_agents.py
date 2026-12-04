@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +17,7 @@ from holon_coherence.commands.agents import (
 )
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
+from tests.recorder import Recorder
 
 
 class TestRunnerFlagsExtractionSuite:
@@ -39,11 +40,11 @@ class TestRunnerFlagsExtractionSuite:
 
 
 class TestAgentBinaryResolutionSuite:
-    def test_resolve_existing_binary(self) -> None:
-        with patch("shutil.which", side_effect=lambda x: f"/usr/local/bin/{x}"):
-            assert resolve_agent_binary("agy") == "/usr/local/bin/agy"
-            assert resolve_agent_binary("claude") == "/usr/local/bin/claude"
-            assert resolve_agent_binary("pi") == "/usr/local/bin/pi"
+    def test_resolve_existing_binary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("shutil.which", lambda x: f"/usr/local/bin/{x}")
+        assert resolve_agent_binary("agy") == "/usr/local/bin/agy"
+        assert resolve_agent_binary("claude") == "/usr/local/bin/claude"
+        assert resolve_agent_binary("pi") == "/usr/local/bin/pi"
 
 
 class TestBuildAgentEnvSuite:
@@ -60,23 +61,24 @@ class TestBuildAgentEnvSuite:
 
 
 class TestRunAgentSuite:
-    def test_run_agent_missing_binary(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("holon_coherence.commands.agents.resolve_agent_binary", return_value=None):
-            code = run_agent("claude", [])
-            assert code == 1
-            assert "not found on PATH" in capsys.readouterr().err
+    def test_run_agent_missing_binary(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: None)
+        code = run_agent("claude", [])
+        assert code == 1
+        assert "not found on PATH" in capsys.readouterr().err
 
-    def test_run_agent_success(self) -> None:
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/claude"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=True),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}),
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-            patch("holon_coherence.commands.agents.stop_proxy_container") as mock_stop,
-        ):
-            code = run_agent("claude", ["arg1"], ephemeral=True)
-            assert code == 0
-            mock_stop.assert_called_once()
+    def test_run_agent_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stop = Recorder(None)
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/claude")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", lambda *a, **k: True)
+        monkeypatch.setattr("holon_coherence.commands.agents.build_agent_env", lambda *a, **k: {})
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        monkeypatch.setattr("holon_coherence.commands.agents.stop_proxy_container", stop)
+        code = run_agent("claude", ["arg1"], ephemeral=True)
+        assert code == 0
+        assert len(stop.calls) == 1
 
 
 class TestAgentsRegistrationAndDispatch:
@@ -99,7 +101,7 @@ class TestAgentsRegistrationAndDispatch:
         assert args_alias.port == 9090
         assert args_alias.handler == handle
 
-    def test_handle_dispatch(self) -> None:
+    def test_handle_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         args = argparse.Namespace(
             command="run-agent",
             agent="claude",
@@ -109,12 +111,13 @@ class TestAgentsRegistrationAndDispatch:
             local_llm_base=None,
             model=None,
         )
-        with patch("holon_coherence.commands.agents.run_agent", return_value=0) as mock_run:
-            res = handle(args)
-            assert res == 0
-            mock_run.assert_called_once_with(
-                "claude", ["arg1"], ephemeral=False, port=None, local_llm_base=None, model=None
-            )
+        run = Recorder(0)
+        monkeypatch.setattr("holon_coherence.commands.agents.run_agent", run)
+        res = handle(args)
+        assert res == 0
+        assert run.calls == [
+            (("claude", ["arg1"]), {"ephemeral": False, "port": None, "local_llm_base": None, "model": None})
+        ]
 
 
 class TestExtractRunnerFlags:
@@ -190,26 +193,26 @@ class TestExtractRunnerFlags:
 
 
 class TestResolveAgentBinary:
-    def test_resolve_existing_binary(self) -> None:
-        with patch("shutil.which", side_effect=lambda x: f"/usr/local/bin/{x}"):
-            assert resolve_agent_binary("agy") == "/usr/local/bin/agy"
-            assert resolve_agent_binary("claude") == "/usr/local/bin/claude"
-            assert resolve_agent_binary("codex") == "/usr/local/bin/codex"
-            assert resolve_agent_binary("opencode") == "/usr/local/bin/opencode"
-            assert resolve_agent_binary("pi") == "/usr/local/bin/pi"
+    def test_resolve_existing_binary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("shutil.which", lambda x: f"/usr/local/bin/{x}")
+        assert resolve_agent_binary("agy") == "/usr/local/bin/agy"
+        assert resolve_agent_binary("claude") == "/usr/local/bin/claude"
+        assert resolve_agent_binary("codex") == "/usr/local/bin/codex"
+        assert resolve_agent_binary("opencode") == "/usr/local/bin/opencode"
+        assert resolve_agent_binary("pi") == "/usr/local/bin/pi"
 
-    def test_resolve_antigravity_fallback_for_agy(self) -> None:
+    def test_resolve_antigravity_fallback_for_agy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_which(x: str) -> str | None:
             if x == "antigravity":
                 return "/opt/bin/antigravity"
             return None
 
-        with patch("shutil.which", side_effect=fake_which):
-            assert resolve_agent_binary("agy") == "/opt/bin/antigravity"
+        monkeypatch.setattr("shutil.which", fake_which)
+        assert resolve_agent_binary("agy") == "/opt/bin/antigravity"
 
-    def test_resolve_missing_binary(self) -> None:
-        with patch("shutil.which", return_value=None):
-            assert resolve_agent_binary("nonexistent-agent") is None
+    def test_resolve_missing_binary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("shutil.which", lambda *a, **k: None)
+        assert resolve_agent_binary("nonexistent-agent") is None
 
 
 class TestCredentialMappingAndNativeAuth:
@@ -260,48 +263,50 @@ class TestCredentialMappingAndNativeAuth:
 
 
 class TestProxyLifecycleAndStopCommand:
-    def test_daemon_mode_leaves_proxy_running(self) -> None:
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running") as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-            patch("holon_coherence.commands.agents.stop_proxy_container") as mock_stop,
-        ):
-            code = run_agent("agy", ["-p", "test"], ephemeral=False)
-            assert code == 0
-            mock_ensure.assert_called_once()
-            mock_stop.assert_not_called()
+    def test_daemon_mode_leaves_proxy_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ensure = Recorder(True)
+        stop = Recorder()
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/dummy-agent")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        monkeypatch.setattr("holon_coherence.commands.agents.stop_proxy_container", stop)
+        code = run_agent("agy", ["-p", "test"], ephemeral=False)
+        assert code == 0
+        assert len(ensure.calls) == 1
+        assert stop.calls == []
 
-    def test_ephemeral_mode_tears_down_proxy(self) -> None:
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=True) as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-            patch("holon_coherence.commands.agents.stop_proxy_container") as mock_stop,
-        ):
-            code = run_agent("agy", ["-p", "test"], ephemeral=True)
-            assert code == 0
-            mock_ensure.assert_called_once()
-            mock_stop.assert_called_once()
+    def test_ephemeral_mode_tears_down_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ensure = Recorder(True)
+        stop = Recorder(None)
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/dummy-agent")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        monkeypatch.setattr("holon_coherence.commands.agents.stop_proxy_container", stop)
+        code = run_agent("agy", ["-p", "test"], ephemeral=True)
+        assert code == 0
+        assert len(ensure.calls) == 1
+        assert len(stop.calls) == 1
 
-    def test_ephemeral_mode_does_not_tear_down_reused_proxy(self) -> None:
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False) as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-            patch("holon_coherence.commands.agents.stop_proxy_container") as mock_stop,
-        ):
-            code = run_agent("agy", ["-p", "test"], ephemeral=True)
-            assert code == 0
-            mock_ensure.assert_called_once()
-            mock_stop.assert_not_called()
+    def test_ephemeral_mode_does_not_tear_down_reused_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ensure = Recorder(False)
+        stop = Recorder()
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/dummy-agent")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        monkeypatch.setattr("holon_coherence.commands.agents.stop_proxy_container", stop)
+        code = run_agent("agy", ["-p", "test"], ephemeral=True)
+        assert code == 0
+        assert len(ensure.calls) == 1
+        assert stop.calls == []
 
-    def test_run_agent_missing_binary_returns_exit_code_1(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("holon_coherence.commands.agents.resolve_agent_binary", return_value=None):
-            code = run_agent("agy", [])
-            assert code == 1
-            captured = capsys.readouterr()
-            assert "Agent CLI binary 'agy' not found on PATH" in captured.err
+    def test_run_agent_missing_binary_returns_exit_code_1(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: None)
+        code = run_agent("agy", [])
+        assert code == 1
+        captured = capsys.readouterr()
+        assert "Agent CLI binary 'agy' not found on PATH" in captured.err
 
     def test_run_agent_rejects_unknown_option(self) -> None:
         with pytest.raises(TypeError, match="resolve_bin_fn"):
@@ -320,36 +325,42 @@ class TestProxyLifecycleAndStopCommand:
         captured = capsys.readouterr()
         assert "Error: Port must be between 1 and 65535, got -1." in captured.err
 
-    def test_stop_proxy_container_invokes_docker_rm(self, capsys: pytest.CaptureFixture[str]) -> None:
-        mock_res = MagicMock(returncode=0, stderr="")
-        with patch("subprocess.run", return_value=mock_res) as mock_run:
-            stop_proxy_container()
-            mock_run.assert_called_once_with(
-                ["docker", "rm", "-f", CONTAINER_NAME],
-                capture_output=True,
-                text=True,
-            )
+    def test_stop_proxy_container_invokes_docker_rm(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder(SimpleNamespace(returncode=0, stderr=""))
+        monkeypatch.setattr("subprocess.run", run)
+        stop_proxy_container()
+        assert run.calls == [((["docker", "rm", "-f", CONTAINER_NAME],), {"capture_output": True, "text": True})]
         captured = capsys.readouterr()
         assert "✅ holon-coherence container stopped and removed." in captured.out
 
-    def test_stop_proxy_container_failure(self, capsys: pytest.CaptureFixture[str]) -> None:
-        mock_res = MagicMock(returncode=1, stderr="daemon is not running")
-        with patch("subprocess.run", return_value=mock_res):
-            stop_proxy_container()
+    def test_stop_proxy_container_failure(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = SimpleNamespace(returncode=1, stderr="daemon is not running")
+        monkeypatch.setattr("subprocess.run", lambda *a, **k: result)
+        stop_proxy_container()
         captured = capsys.readouterr()
         assert "⚠️  Failed to remove container: daemon is not running" in captured.out
 
-    def test_stop_proxy_container_no_such_container(self, capsys: pytest.CaptureFixture[str]) -> None:
-        mock_res = MagicMock(returncode=1, stderr="Error response from daemon: No such container: holon-coherence\n")
-        with patch("subprocess.run", return_value=mock_res):
-            stop_proxy_container()
+    def test_stop_proxy_container_no_such_container(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = SimpleNamespace(
+            returncode=1, stderr="Error response from daemon: No such container: holon-coherence\n"
+        )
+        monkeypatch.setattr("subprocess.run", lambda *a, **k: result)
+        stop_proxy_container()
         captured = capsys.readouterr()
         assert "✅ No active holon-coherence container found." in captured.out
         assert "Failed to remove container" not in captured.out
 
-    def test_stop_proxy_container_suppresses_os_error(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("subprocess.run", side_effect=FileNotFoundError("docker not found")):
-            stop_proxy_container()
+    def test_stop_proxy_container_suppresses_os_error(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("subprocess.run", Recorder(FileNotFoundError("docker not found")))
+        stop_proxy_container()
         captured = capsys.readouterr()
         assert "⚠️  Failed to remove container: docker not found" in captured.out
 
@@ -415,20 +426,22 @@ class TestAgentsCoherenceSettingsResolution:
     def test_run_agent_resolves_proxy_port_via_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-        with (
-            patch(
-                "holon_coherence.commands.agents.CoherenceSettings.from_env",
-                return_value=CoherenceSettings(proxy_port=9191),
-            ) as mock_from_env,
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/claude"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False) as mock_ensure,
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}),
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            code = run_agent("claude", [])
-            assert code == 0
-            mock_ensure.assert_called_once_with(port=9191, host_local_spec="")
-            assert mock_from_env.call_count >= 1
+        from_env_calls: list[tuple[tuple, dict]] = []
+
+        def fake_from_env(*args: object, **kwargs: object) -> CoherenceSettings:
+            from_env_calls.append((args, kwargs))
+            return CoherenceSettings(proxy_port=9191)
+
+        ensure = Recorder(False)
+        monkeypatch.setattr("holon_coherence.commands.agents.CoherenceSettings.from_env", staticmethod(fake_from_env))
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/claude")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.build_agent_env", lambda *a, **k: {})
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        code = run_agent("claude", [])
+        assert code == 0
+        assert ensure.calls == [((), {"port": 9191, "host_local_spec": ""})]
+        assert len(from_env_calls) >= 1
 
     @pytest.mark.parametrize("raw_port", ["0", "70000", "abc"])
     def test_run_agent_invalid_env_port_fallback_warns(
@@ -436,15 +449,14 @@ class TestAgentsCoherenceSettingsResolution:
     ) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", raw_port)
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/claude"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False) as mock_ensure,
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}),
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            code = run_agent("claude", [])
-            assert code == 0
-            mock_ensure.assert_called_once_with(port=DEFAULT_PROXY_PORT, host_local_spec="")
+        ensure = Recorder(False)
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/claude")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.build_agent_env", lambda *a, **k: {})
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        code = run_agent("claude", [])
+        assert code == 0
+        assert ensure.calls == [((), {"port": DEFAULT_PROXY_PORT, "host_local_spec": ""})]
         err = capsys.readouterr().err
         assert f"Invalid HOLON_PROXY_PORT '{raw_port}', falling back to {DEFAULT_PROXY_PORT}." in err
 
@@ -487,14 +499,13 @@ class TestAgentsCoherenceSettingsResolution:
     def test_run_agent_resolves_local_llm_base_via_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-        with (
-            patch(
-                "holon_coherence.commands.agents.CoherenceSettings.from_env",
-                return_value=CoherenceSettings(proxy_port=8080, local_llm_base="localhost:8081"),
-            ),
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/claude"),
-            patch("holon_coherence.commands.agents.plan_local_llm_route", return_value=None) as mock_plan,
-        ):
-            code = run_agent("claude", [])
-            assert code == 1
-            mock_plan.assert_called_once_with("localhost:8081")
+        settings = CoherenceSettings(proxy_port=8080, local_llm_base="localhost:8081")
+        plan = Recorder(None)
+        monkeypatch.setattr(
+            "holon_coherence.commands.agents.CoherenceSettings.from_env", staticmethod(lambda *a, **k: settings)
+        )
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/claude")
+        monkeypatch.setattr("holon_coherence.commands.agents.plan_local_llm_route", plan)
+        code = run_agent("claude", [])
+        assert code == 1
+        assert plan.calls == [(("localhost:8081",), {})]

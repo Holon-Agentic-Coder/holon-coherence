@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -16,10 +15,32 @@ from holon_coherence.commands.endpoints import ExposedEndpoints
 from holon_coherence.commands.metrics import _read_offline_metrics, handle, handle_metrics, register
 from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
 from holon_coherence.mitm_addon import CumulativeMetrics
+from tests.recorder import Recorder
+
+
+class _LiveResponse:
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        self.status = status
+        self._body = body
+
+    def __enter__(self) -> _LiveResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _refuse_connection(*args: object, **kwargs: object) -> None:
+    raise OSError("connection refused")
 
 
 class TestMetricsCLICommandSuite:
-    def test_handle_metrics_live_formatted(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_metrics_live_formatted(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         mock_payload = json.dumps(
             {
                 "total_turns": 5,
@@ -38,17 +59,12 @@ class TestMetricsCLICommandSuite:
             }
         ).encode("utf-8")
 
-        mock_resp = MagicMock(status=200)
-        mock_resp.read.return_value = mock_payload
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(mock_payload)
 
-        with (
-            patch("urllib.request.urlopen", return_value=mock_resp),
-            patch(
-                "holon_coherence.commands.metrics.resolve_container_endpoints",
-                return_value=ExposedEndpoints(proxy_port=8080, web_port=None, web_token=None),
-            ),
-        ):
+        endpoints = ExposedEndpoints(proxy_port=8080, web_port=None, web_token=None)
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
+            mp.setattr("holon_coherence.commands.metrics.resolve_container_endpoints", lambda *a, **k: endpoints)
             ret = handle_metrics(port=8080)
         assert ret == 0
         out = capsys.readouterr().out
@@ -57,13 +73,14 @@ class TestMetricsCLICommandSuite:
         assert "Tokens Reduced               : 350" in out
         assert "Cache Hit Rate               : 40.0%" in out
 
-    def test_handle_metrics_live_json(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_metrics_live_json(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         payload = {"tool_calls_pruned": 8, "tokens_reduced": 200, "cache_hit_rate": 0.25}
-        mock_resp = MagicMock(status=200)
-        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(json.dumps(payload).encode("utf-8"))
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
             ret = handle_metrics(port=8080, json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -91,7 +108,8 @@ class TestMetricsCLICommandSuite:
                 f.write(json.dumps(r) + "\n")
 
         monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path))
-        with patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", _refuse_connection)
             ret = handle_metrics(json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -112,25 +130,27 @@ class TestMetricsRegistrationAndDispatch:
         assert args.handler == handle
         assert args.propagates_exit is True
 
-    def test_handle_metrics_dispatch(self) -> None:
+    def test_handle_metrics_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         args = argparse.Namespace(command="metrics", port=8080, json=True, offline=False, name=None)
         payload = {"tool_calls_pruned": 0}
-        mock_resp = MagicMock(status=200)
-        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(json.dumps(payload).encode("utf-8"))
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
             res = handle(args)
             assert res == 0
 
 
 class TestCLIMetricsCommand:
     @pytest.fixture(autouse=True)
-    def _no_docker_queries(self) -> Iterator[None]:
-        with patch("holon_coherence.commands.endpoints.is_container_running", return_value=False):
+    def _no_docker_queries(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.endpoints.is_container_running", lambda *a, **k: False)
             yield
 
-    def test_handle_metrics_live_formatted(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_metrics_live_formatted(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         mock_payload = json.dumps(
             {
                 "total_turns": 5,
@@ -149,12 +169,10 @@ class TestCLIMetricsCommand:
             }
         ).encode("utf-8")
 
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = mock_payload
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(mock_payload)
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
             ret = handle_metrics(port=8080)
         assert ret == 0
         out = capsys.readouterr().out
@@ -165,14 +183,14 @@ class TestCLIMetricsCommand:
         assert "Average TTFT                 : 120.50 ms" in out
         assert "http://127.0.0.1:8080/holon/" in out
 
-    def test_handle_metrics_live_json(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_handle_metrics_live_json(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         payload = {"tool_calls_pruned": 8, "tokens_reduced": 200, "cache_hit_rate": 0.25}
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(json.dumps(payload).encode("utf-8"))
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
             ret = handle_metrics(port=8080, json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -214,7 +232,8 @@ class TestCLIMetricsCommand:
                 f.write(json.dumps(r) + "\n")
 
         monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path))
-        with patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", _refuse_connection)
             ret = handle_metrics(json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -256,10 +275,9 @@ class TestCLIMetricsCommand:
         with open(jsonl, "w", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
 
-        with (
-            patch("os.path.expanduser", side_effect=lambda p: str(holon_logs) if "~/.holon/logs" in p else p),
-            patch("urllib.request.urlopen", side_effect=OSError("connection refused")),
-        ):
+        with monkeypatch.context() as mp:
+            mp.setattr("os.path.expanduser", lambda p: str(holon_logs) if "~/.holon/logs" in p else p)
+            mp.setattr("urllib.request.urlopen", _refuse_connection)
             ret = handle_metrics(json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -289,10 +307,9 @@ class TestCLIMetricsCommand:
         }
         (wire_logs / "transactions.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
 
-        with (
-            patch("os.path.expanduser", side_effect=lambda p: str(tmp_path / "absent") if "~/.holon/logs" in p else p),
-            patch("urllib.request.urlopen", side_effect=OSError("connection refused")),
-        ):
+        with monkeypatch.context() as mp:
+            mp.setattr("os.path.expanduser", lambda p: str(tmp_path / "absent") if "~/.holon/logs" in p else p)
+            mp.setattr("urllib.request.urlopen", _refuse_connection)
             ret = handle_metrics(json_output=True)
         assert ret == 0
         data = json.loads(capsys.readouterr().out)
@@ -310,18 +327,16 @@ class TestCLIMetricsCommand:
         empty_logs.mkdir()
         monkeypatch.setenv("WIRE_LOG_DIR", str(empty_logs))
 
-        with (
-            patch("os.path.expanduser", side_effect=lambda p: str(tmp_path / "absent") if "~/.holon/logs" in p else p),
-            patch("urllib.request.urlopen", side_effect=OSError("connection refused")),
-        ):
+        with monkeypatch.context() as mp:
+            mp.setattr("os.path.expanduser", lambda p: str(tmp_path / "absent") if "~/.holon/logs" in p else p)
+            mp.setattr("urllib.request.urlopen", _refuse_connection)
             ret = handle_metrics(port=8080)
         assert ret == 1
         err = capsys.readouterr().err
         assert "No offline transaction logs found in WIRE_LOG_DIR, .holon/mitm_wire_logs or ~/.holon/logs." in err
 
     def test_handle_metrics_prefill_and_kv_cache_terminal_output(
-        self,
-        capsys: pytest.CaptureFixture[str],
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mock_payload = json.dumps(
             {
@@ -347,12 +362,10 @@ class TestCLIMetricsCommand:
             }
         ).encode("utf-8")
 
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = mock_payload
-        mock_resp.__enter__.return_value = mock_resp
+        mock_resp = _LiveResponse(mock_payload)
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with monkeypatch.context() as mp:
+            mp.setattr("urllib.request.urlopen", lambda *a, **k: mock_resp)
             ret = handle_metrics(port=8080)
         assert ret == 0
         out = capsys.readouterr().out
@@ -365,15 +378,14 @@ class TestCLIMetricsCommand:
         assert "Cache Write Tokens           : 250" in out
         assert "Reasoning Tokens             : 40" in out
 
-    def test_metrics_cli_dispatch(self) -> None:
-        with (
-            patch("holon_coherence.commands.metrics.handle_metrics", return_value=0) as mock_handle,
-            pytest.raises(SystemExit) as exc,
-        ):
+    def test_metrics_cli_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        mock_handle = Recorder(0)
+        with monkeypatch.context() as mp, pytest.raises(SystemExit) as exc:
+            mp.setattr("holon_coherence.commands.metrics.handle_metrics", mock_handle)
             main(["metrics", "--json", "--port", "9999", "--offline", "--name", "custom-proxy"])
         assert exc.value.code == 0
-        assert mock_handle.call_count == 1
-        args = mock_handle.call_args[0][0]
+        assert len(mock_handle.calls) == 1
+        args = mock_handle.calls[-1][0][0]
         assert args.json is True
         assert args.port == 9999
         assert args.offline is True
@@ -692,20 +704,25 @@ class TestMetricsEnvSettings:
             monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         else:
             monkeypatch.setenv("HOLON_PROXY_PORT", raw)
-        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=9333) as mock_lookup:
+        mock_lookup = Recorder(9333) if lookup_called else Recorder()
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics.get_container_mapped_port", mock_lookup)
             assert metrics_mod._resolve_target_port(None, None, "box") == expected_port
-        assert mock_lookup.called is lookup_called
+        assert (len(mock_lookup.calls) > 0) is lookup_called
 
     def test_resolve_target_port_explicit_arguments_win_over_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
-        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=9333) as mock_lookup:
+        mock_lookup = Recorder()
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics.get_container_mapped_port", mock_lookup)
             assert metrics_mod._resolve_target_port(argparse.Namespace(port=7001), 7002, "box") == 7001
             assert metrics_mod._resolve_target_port(None, 7002, "box") == 7002
-        mock_lookup.assert_not_called()
+        assert mock_lookup.calls == []
 
     def test_resolve_target_port_defaults_when_mapped_port_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with patch("holon_coherence.commands.metrics.get_container_mapped_port", return_value=None):
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics.get_container_mapped_port", lambda *a, **k: None)
             assert metrics_mod._resolve_target_port(None, None, "box") == 8080
 
     def test_offline_candidates_start_with_trimmed_wire_log_dir(
@@ -717,13 +734,15 @@ class TestMetricsEnvSettings:
             tried.append(wire_log_dir)
 
         monkeypatch.setenv("WIRE_LOG_DIR", f"  {tmp_path}  ")
-        with patch("holon_coherence.commands.metrics.read_offline_metrics", side_effect=record):
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics.read_offline_metrics", record)
             assert metrics_mod._find_and_read_offline_metrics() is None
         assert tried[:2] == [str(tmp_path), DEFAULT_WIRE_LOG_DIR]
 
         tried.clear()
         monkeypatch.setenv("WIRE_LOG_DIR", "   ")
-        with patch("holon_coherence.commands.metrics.read_offline_metrics", side_effect=record):
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics.read_offline_metrics", record)
             assert metrics_mod._find_and_read_offline_metrics() is None
         assert tried[0] == DEFAULT_WIRE_LOG_DIR
         assert all(entry.strip() for entry in tried)
@@ -732,10 +751,10 @@ class TestMetricsEnvSettings:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("WIRE_LOG_DIR", "   ")
-        with (
-            patch("holon_coherence.commands.metrics._query_live_proxy_metrics", return_value=None),
-            patch("holon_coherence.commands.metrics.read_offline_metrics") as mock_offline,
-        ):
+        mock_offline = Recorder()
+        with monkeypatch.context() as mp:
+            mp.setattr("holon_coherence.commands.metrics._query_live_proxy_metrics", lambda *a, **k: None)
+            mp.setattr("holon_coherence.commands.metrics.read_offline_metrics", mock_offline)
             assert handle_metrics(port=8080) == 1
-        mock_offline.assert_not_called()
+        assert mock_offline.calls == []
         assert "PROXY STATUS: DOWN / UNREACHABLE (Port: 8080)" in capsys.readouterr().out

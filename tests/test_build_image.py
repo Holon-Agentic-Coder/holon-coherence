@@ -6,23 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from holon_coherence.container.image import ensure_docker_image, resolve_build_context
+from tests.recorder import Recorder
 
 SCRIPT_PATH = pathlib.Path(__file__).parent.parent / "build_image.sh"
-
-
-class _Recorder:
-    def __init__(self, *results: object) -> None:
-        self._results = list(results)
-        self.calls: list[tuple[tuple, dict]] = []
-
-    def __call__(self, *args: object, **kwargs: object) -> object:
-        self.calls.append((args, kwargs))
-        if not self._results:
-            raise AssertionError(f"unexpected extra call: {args!r} {kwargs!r}")
-        result = self._results.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
 
 
 def bash_supports_epochrealtime() -> bool:
@@ -98,10 +84,10 @@ def test_resolve_build_context_raises_when_dockerfile_or_pyproject_missing(tmp_p
 def test_ensure_docker_image_falls_back_to_pull_when_build_context_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     failed_inspect = SimpleNamespace(returncode=1)
     succeeded_pull = SimpleNamespace(returncode=0)
-    run = _Recorder(failed_inspect, succeeded_pull)
+    run = Recorder(failed_inspect, succeeded_pull)
 
     with monkeypatch.context() as m:
-        m.setattr("holon_coherence.container.image.resolve_build_context", _Recorder(FileNotFoundError("missing")))
+        m.setattr("holon_coherence.container.image.resolve_build_context", Recorder(FileNotFoundError("missing")))
         m.setattr("subprocess.run", run)
         ensure_docker_image("holon-coherence:latest", rebuild=False)
 

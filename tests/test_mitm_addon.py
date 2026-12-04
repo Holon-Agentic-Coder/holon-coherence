@@ -7,7 +7,6 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -627,8 +626,8 @@ class TestGeminiOpenAIBridge:
             )
         )
         flow.provider = "gemini"
-        with patch("holon_coherence.mitm_addon.is_local_target", return_value=True):
-            addon.request(flow)
+        monkeypatch.setattr("holon_coherence.mitm_addon.is_local_target", lambda *a, **k: True)
+        addon.request(flow)
         assert flow.is_gemini_bridged is True
         assert flow.request.path == "/v1/chat/completions"
         parsed_req = json.loads(flow.request.get_text())

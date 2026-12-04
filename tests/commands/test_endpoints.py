@@ -5,8 +5,8 @@ import json
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -22,6 +22,31 @@ from holon_coherence.commands.endpoints import (
     resolve_container_endpoints,
 )
 from holon_coherence.commands.metrics import handle_metrics
+from tests.recorder import Recorder
+
+EP = "holon_coherence.commands.endpoints"
+WT = "holon_coherence.commands.web_token"
+
+
+def _returns(value: object) -> Any:
+    return lambda *_a, **_k: value
+
+
+def _refuse(*_a: object, **_k: object) -> Any:
+    raise urllib.error.URLError("refused")
+
+
+class _EmptyMetricsResponse:
+    status = 200
+
+    def read(self) -> bytes:
+        return json.dumps({}).encode("utf-8")
+
+    def __enter__(self) -> _EmptyMetricsResponse:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
 
 
 class TestEndpointsFormatting:
@@ -66,36 +91,29 @@ class TestEndpointsFormatting:
 
 
 class TestResolveContainerEndpoints:
-    def test_resolve_container_endpoints_when_running(self) -> None:
-        with (
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.get_container_mapped_port", side_effect=lambda _n, p: p),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", return_value="tok-val"),
-        ):
-            eps = resolve_container_endpoints("my-box")
-            assert eps.proxy_port == 8080
-            assert eps.web_port == 8081
-            assert eps.web_token == "tok-val"
+    def test_resolve_container_endpoints_when_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", lambda _n, p: p)
+        monkeypatch.setattr(f"{EP}.get_container_web_token", _returns("tok-val"))
+        eps = resolve_container_endpoints("my-box")
+        assert eps.proxy_port == 8080
+        assert eps.web_port == 8081
+        assert eps.web_token == "tok-val"
 
-    def test_resolve_container_endpoints_when_not_running(self) -> None:
-        with patch("holon_coherence.commands.endpoints.is_container_running", return_value=False):
-            eps = resolve_container_endpoints("my-box")
-            assert eps.proxy_port is None
-            assert eps.web_port is None
-            assert eps.web_token is None
+    def test_resolve_container_endpoints_when_not_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(False))
+        eps = resolve_container_endpoints("my-box")
+        assert eps.proxy_port is None
+        assert eps.web_port is None
+        assert eps.web_token is None
 
-    def test_resolve_container_endpoints_headless(self) -> None:
-        with (
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=lambda _n, p: 8080 if p == 8080 else None,
-            ),
-        ):
-            eps = resolve_container_endpoints("my-box")
-            assert eps.proxy_port == 8080
-            assert eps.web_port is None
-            assert eps.web_token is None
+    def test_resolve_container_endpoints_headless(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", lambda _n, p: 8080 if p == 8080 else None)
+        eps = resolve_container_endpoints("my-box")
+        assert eps.proxy_port == 8080
+        assert eps.web_port is None
+        assert eps.web_token is None
 
 
 class TestEndpointReporting:
@@ -129,19 +147,16 @@ class TestEndpointReporting:
         rows = format_endpoint_rows(ExposedEndpoints(proxy_port=None, web_port=None, web_token="stale"))
         assert all(row.endswith(": not running") for row in rows)
 
-    def test_status_prints_all_endpoints_when_running(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=self._mapped_ports({8080: 8080, 8081: 8082}),
-            ),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", return_value="secret-tok"),
-            patch("subprocess.run", return_value=MagicMock(returncode=0)),
-            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")),
-        ):
-            main(["status"])
+    def test_status_prints_all_endpoints_when_running(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", self._mapped_ports({8080: 8080, 8081: 8082}))
+        monkeypatch.setattr(f"{EP}.get_container_web_token", _returns("secret-tok"))
+        monkeypatch.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0)))
+        monkeypatch.setattr("urllib.request.urlopen", _refuse)
+        main(["status"])
         out = capsys.readouterr().out
         assert "Proxy Listen Address         : 127.0.0.1:8080" in out
         assert "Coherence Live Dashboard     : http://127.0.0.1:8080/holon/" in out
@@ -152,32 +167,29 @@ class TestEndpointReporting:
         assert "?token=" not in out
         assert "secret-tok" not in out
 
-    def test_status_reports_inspector_not_running_without_stale_url(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=False),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=False),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="stale-token"),
-            patch("subprocess.run", return_value=MagicMock(returncode=0)),
-        ):
-            main(["status"])
+    def test_status_reports_inspector_not_running_without_stale_url(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", _returns(False))
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(False))
+        monkeypatch.setattr(f"{WT}.get_active_web_token", _returns("stale-token"))
+        monkeypatch.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0)))
+        main(["status"])
         out = capsys.readouterr().out
         assert "mitmweb inspector: not running" in out
         assert "?token=" not in out
         assert "stale-token" not in out
 
-    def test_status_headless_container_reports_inspector_not_running(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=self._mapped_ports({8080: 8080}),
-            ),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="stale-token"),
-            patch("subprocess.run", return_value=MagicMock(returncode=0)),
-            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")),
-        ):
-            main(["status"])
+    def test_status_headless_container_reports_inspector_not_running(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", self._mapped_ports({8080: 8080}))
+        monkeypatch.setattr(f"{WT}.get_active_web_token", _returns("stale-token"))
+        monkeypatch.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0)))
+        monkeypatch.setattr("urllib.request.urlopen", _refuse)
+        main(["status"])
         out = capsys.readouterr().out
         assert "Proxy Listen Address         : 127.0.0.1:8080" in out
         assert "mitmweb Req/Resp Inspector   : not running (headless; enable with --web or HOLON_COHERENCE_WEB=1)" in (
@@ -185,25 +197,14 @@ class TestEndpointReporting:
         )
         assert "stale-token" not in out
 
-    @staticmethod
-    def _empty_metrics_response() -> MagicMock:
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = json.dumps({}).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
-        return mock_resp
-
-    def test_metrics_table_prints_all_endpoints(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("urllib.request.urlopen", return_value=self._empty_metrics_response()),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=self._mapped_ports({8080: 8080, 8081: 8083}),
-            ),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", return_value="secret-tok"),
-        ):
-            assert handle_metrics(port=9000) == 0
+    def test_metrics_table_prints_all_endpoints(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: _EmptyMetricsResponse())
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", self._mapped_ports({8080: 8080, 8081: 8083}))
+        monkeypatch.setattr(f"{EP}.get_container_web_token", _returns("secret-tok"))
+        assert handle_metrics(port=9000) == 0
         out = capsys.readouterr().out
         assert "Proxy Listen Address         : 127.0.0.1:9000" in out
         assert "Coherence Live Dashboard     : http://127.0.0.1:9000/holon/" in out
@@ -214,42 +215,36 @@ class TestEndpointReporting:
         assert "?token=" not in out
         assert "secret-tok" not in out
 
-    def test_metrics_json_does_not_include_token(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("urllib.request.urlopen", return_value=self._empty_metrics_response()),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=self._mapped_ports({8080: 8080, 8081: 8081}),
-            ),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", return_value="tok-secret"),
-        ):
-            assert handle_metrics(port=8080, json_output=True) == 0
+    def test_metrics_json_does_not_include_token(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: _EmptyMetricsResponse())
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", self._mapped_ports({8080: 8080, 8081: 8081}))
+        monkeypatch.setattr(f"{EP}.get_container_web_token", _returns("tok-secret"))
+        assert handle_metrics(port=8080, json_output=True) == 0
         out = capsys.readouterr().out
         assert "tok-secret" not in out
         assert json.loads(out) == {}
 
-    def test_metrics_down_reports_inspector_not_running(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="stale-token"),
-        ):
-            assert handle_metrics(port=8080) == 1
+    def test_metrics_down_reports_inspector_not_running(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("urllib.request.urlopen", _refuse)
+        monkeypatch.setattr(f"{WT}.get_active_web_token", _returns("stale-token"))
+        assert handle_metrics(port=8080) == 1
         out = capsys.readouterr().out
         assert "PROXY STATUS: DOWN" in out
         assert "mitmweb inspector: not running" in out
         assert "stale-token" not in out
 
-    def test_web_token_prints_resolved_inspector_url(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.web_token.get_container_web_token", return_value="tok"),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.web_token.get_container_mapped_port",
-                side_effect=self._mapped_ports({8081: 8084}),
-            ),
-            pytest.raises(SystemExit) as exc,
-        ):
+    def test_web_token_prints_resolved_inspector_url(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{WT}.get_container_web_token", _returns("tok"))
+        monkeypatch.setattr(f"{WT}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{WT}.get_container_mapped_port", self._mapped_ports({8081: 8084}))
+        with pytest.raises(SystemExit) as exc:
             main(["web-token"])
         assert exc.value.code == 0
         out = capsys.readouterr().out
@@ -258,18 +253,15 @@ class TestEndpointReporting:
         assert "?token=" not in out
 
     @pytest.mark.parametrize("command", ["web-token", "web-key"])
-    def test_web_token_name_selects_container(self, command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_web_token_name_selects_container(
+        self, command: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         ports = {"a": {8081: 8081}, "b": {8081: 8091}}
         tokens = {"a": "tok-a", "b": "tok-b"}
-        with (
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.web_token.get_container_mapped_port",
-                side_effect=lambda name, port: ports[name][port],
-            ),
-            patch("holon_coherence.commands.web_token.get_container_web_token", side_effect=lambda name: tokens[name]),
-            pytest.raises(SystemExit) as exc,
-        ):
+        monkeypatch.setattr(f"{WT}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{WT}.get_container_mapped_port", lambda name, port: ports[name][port])
+        monkeypatch.setattr(f"{WT}.get_container_web_token", lambda name: tokens[name])
+        with pytest.raises(SystemExit) as exc:
             main([command, "--name", "b"])
         assert exc.value.code == 0
         out = capsys.readouterr().out
@@ -278,16 +270,13 @@ class TestEndpointReporting:
         assert "?token=" not in out
         assert "tok-a" not in out
 
-    def test_web_token_unavailable_names_recovery_command(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.web_token.get_container_mapped_port",
-                side_effect=self._mapped_ports({8081: 8081}),
-            ),
-            patch("holon_coherence.commands.web_token.get_container_web_token", return_value=None),
-            pytest.raises(SystemExit) as exc,
-        ):
+    def test_web_token_unavailable_names_recovery_command(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{WT}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{WT}.get_container_mapped_port", self._mapped_ports({8081: 8081}))
+        monkeypatch.setattr(f"{WT}.get_container_web_token", _returns(None))
+        with pytest.raises(SystemExit) as exc:
             main(["web-token", "--name", "manual-proxy"])
         assert exc.value.code == 1
         out = capsys.readouterr().out
@@ -300,32 +289,24 @@ class TestEndpointReporting:
     ) -> None:
         ports = {"a": {8080: 8080, 8081: 8081}, "b": {8080: 8090, 8081: 8091}}
         tokens = {"a": "tok-a", "b": "tok-b"}
-        with (
-            patch("holon_coherence.commands.docker_ops.is_container_running", return_value=True),
-            patch("holon_coherence.commands.endpoints.is_container_running", return_value=True),
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.endpoints.get_container_mapped_port",
-                side_effect=lambda name, port: ports[name][port],
-            ),
-            patch(
-                "holon_coherence.commands.web_token.get_container_mapped_port",
-                side_effect=lambda name, port: ports[name][port],
-            ),
-            patch("holon_coherence.commands.endpoints.get_container_web_token", side_effect=lambda name: tokens[name]),
-            patch("holon_coherence.commands.web_token.get_container_web_token", side_effect=lambda name: tokens[name]),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="tok-b"),
-            patch("subprocess.run", return_value=MagicMock(returncode=0)),
-            patch("urllib.request.urlopen", side_effect=urllib.error.URLError("refused")),
-        ):
-            main(["status", "--name", "a"])
-            out_a = capsys.readouterr().out
-            main(["status", "--name", "b"])
-            out_b = capsys.readouterr().out
-            monkeypatch.setenv("HOLON_CONTAINER_NAME", "a")
-            with pytest.raises(SystemExit) as exc:
-                main(["web-token"])
-            out_web_a = capsys.readouterr().out
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{WT}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{EP}.get_container_mapped_port", lambda name, port: ports[name][port])
+        monkeypatch.setattr(f"{WT}.get_container_mapped_port", lambda name, port: ports[name][port])
+        monkeypatch.setattr(f"{EP}.get_container_web_token", lambda name: tokens[name])
+        monkeypatch.setattr(f"{WT}.get_container_web_token", lambda name: tokens[name])
+        monkeypatch.setattr(f"{WT}.get_active_web_token", _returns("tok-b"))
+        monkeypatch.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0)))
+        monkeypatch.setattr("urllib.request.urlopen", _refuse)
+        main(["status", "--name", "a"])
+        out_a = capsys.readouterr().out
+        main(["status", "--name", "b"])
+        out_b = capsys.readouterr().out
+        monkeypatch.setenv("HOLON_CONTAINER_NAME", "a")
+        with pytest.raises(SystemExit) as exc:
+            main(["web-token"])
+        out_web_a = capsys.readouterr().out
         assert (
             "mitmweb Req/Resp Inspector   : http://127.0.0.1:8081/ "
             "(recover token with: docker exec a sh -c 'cat \"$HOME/.holon/web-token\"')"
@@ -347,18 +328,13 @@ class TestEndpointReporting:
         assert "tok-b" not in out_web_a
 
     def test_web_token_running_inspector_without_container_token_gives_no_stale_url(
-        self, capsys: pytest.CaptureFixture[str]
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        with (
-            patch("holon_coherence.commands.web_token.is_container_running", return_value=True),
-            patch(
-                "holon_coherence.commands.web_token.get_container_mapped_port",
-                side_effect=self._mapped_ports({8081: 8081}),
-            ),
-            patch("holon_coherence.commands.web_token.get_container_web_token", return_value=None),
-            patch("holon_coherence.commands.web_token.get_active_web_token", return_value="stale-token"),
-            pytest.raises(SystemExit) as exc,
-        ):
+        monkeypatch.setattr(f"{WT}.is_container_running", _returns(True))
+        monkeypatch.setattr(f"{WT}.get_container_mapped_port", self._mapped_ports({8081: 8081}))
+        monkeypatch.setattr(f"{WT}.get_container_web_token", _returns(None))
+        monkeypatch.setattr(f"{WT}.get_active_web_token", _returns("stale-token"))
+        with pytest.raises(SystemExit) as exc:
             main(["web-token"])
         assert exc.value.code == 1
         out = capsys.readouterr().out
@@ -366,17 +342,21 @@ class TestEndpointReporting:
         assert "stale-token" not in out
         assert "?token=" not in out
 
-    def test_get_container_web_token_reads_container_env(self) -> None:
+    def test_get_container_web_token_reads_container_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         env = '["PATH=/usr/bin","HOLON_COHERENCE_WEB_PASSWORD=tok-from-env","OTHER=x"]\n'
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=env)) as mock_run:
-            assert get_container_web_token("a") == "tok-from-env"
-        assert mock_run.call_args[0][0] == ["docker", "inspect", "-f", "{{json .Config.Env}}", "a"]
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout='["PATH=/usr/bin"]')):
-            assert get_container_web_token("a") is None
-        with patch("subprocess.run", return_value=MagicMock(returncode=1, stdout="")):
-            assert get_container_web_token("a") is None
-        with patch("subprocess.run", side_effect=FileNotFoundError("docker")):
-            assert get_container_web_token("a") is None
+        run = Recorder(
+            SimpleNamespace(returncode=0, stdout=env),
+            SimpleNamespace(returncode=0, stdout='["PATH=/usr/bin"]'),
+            SimpleNamespace(returncode=1, stdout=""),
+            FileNotFoundError("docker"),
+        )
+        monkeypatch.setattr("subprocess.run", run)
+        assert get_container_web_token("a") == "tok-from-env"
+        assert run.calls[-1][0][0] == ["docker", "inspect", "-f", "{{json .Config.Env}}", "a"]
+        assert get_container_web_token("a") is None
+        assert get_container_web_token("a") is None
+        assert get_container_web_token("a") is None
+        assert len(run.calls) == 4
 
 
 class TestEndpointsAcyclicBoundary:
@@ -399,13 +379,16 @@ class TestEndpointsAcyclicBoundary:
         assert docker_ops.get_container_web_token is endpoints_mod.get_container_web_token
         assert docker_ops.WEB_PASSWORD_ENV_VAR == endpoints_mod.WEB_PASSWORD_ENV_VAR
 
-    def test_endpoints_container_helpers_work_directly(self) -> None:
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="true\n")):
+    def test_endpoints_container_helpers_work_directly(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        with monkeypatch.context() as m:
+            m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout="true\n")))
             assert endpoints_mod.is_container_running("direct-box") is True
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="127.0.0.1:8085\n")):
+        with monkeypatch.context() as m:
+            m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout="127.0.0.1:8085\n")))
             assert endpoints_mod.get_container_mapped_port("direct-box", 8080) == 8085
         env = '["HOLON_COHERENCE_WEB_PASSWORD=direct-tok"]\n'
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=env)):
+        with monkeypatch.context() as m:
+            m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout=env)))
             assert endpoints_mod.get_container_web_token("direct-box") == "direct-tok"
 
 
@@ -432,6 +415,7 @@ class TestEndpointsEnvSettings:
 
     def test_is_container_running_defaults_to_env_container_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_CONTAINER_NAME", "env-box")
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="true\n")) as mock_run:
-            assert endpoints_mod.is_container_running() is True
-        assert mock_run.call_args[0][0][-1] == "env-box"
+        run = Recorder(SimpleNamespace(returncode=0, stdout="true\n"))
+        monkeypatch.setattr("subprocess.run", run)
+        assert endpoints_mod.is_container_running() is True
+        assert run.calls[-1][0][0][-1] == "env-box"
