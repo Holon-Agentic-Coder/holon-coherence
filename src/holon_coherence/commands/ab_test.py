@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -59,12 +60,11 @@ __all__ = [
 
 def set_proxy_mode(mode: str, port: int = 8080, wire_log_dir: str | None = None) -> bool:
     try:
-        url = f"http://127.0.0.1:{port}/holon/api/mode"
         payload: dict[str, Any] = {"mode": mode}
         if wire_log_dir:
             payload["wire_log_dir"] = wire_log_dir
         req = urllib.request.Request(
-            url,
+            f"http://127.0.0.1:{port}/holon/api/mode",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
