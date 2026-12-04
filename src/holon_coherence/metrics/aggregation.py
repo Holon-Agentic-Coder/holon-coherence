@@ -126,7 +126,7 @@ def _accumulate_transaction_log(jsonl_path: str, state: OfflineMetricsAccumulato
                 continue
             try:
                 record = json.loads(line)
-            except Exception:
+            except ValueError:
                 continue
             if not isinstance(record, dict):
                 continue

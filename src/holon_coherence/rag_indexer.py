@@ -35,7 +35,7 @@ class RAGCodebaseIndexer:
 
                         if file.endswith(".py"):
                             self._extract_ast_symbols(rel_path, content)
-                    except Exception as e:
+                    except (OSError, ValueError) as e:
                         logger.debug("Failed to index file %s: %s", rel_path, e)
 
     def _extract_ast_symbols(self, rel_path: str, content: str) -> None:
@@ -52,7 +52,7 @@ class RAGCodebaseIndexer:
                     if symbol_name not in self.symbol_map:
                         self.symbol_map[symbol_name] = []
                     self.symbol_map[symbol_name].append(loc)
-        except Exception as e:
+        except (SyntaxError, ValueError, RecursionError) as e:
             logger.debug("AST parsing skipped for %s: %s", rel_path, e)
 
     def graph_find_symbol(self, symbol_name: str) -> list[dict[str, Any]]:

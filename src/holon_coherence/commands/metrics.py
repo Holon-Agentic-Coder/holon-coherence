@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -24,9 +25,7 @@ from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,
     read_offline_metrics,
 )
-from holon_coherence.metrics_math import (
-    DEFAULT_WIRE_LOG_DIR,
-)
+from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
 from holon_coherence.settings import CoherenceSettings
 
 METRICS_TABLE_WIDTH = 64
@@ -71,7 +70,7 @@ def _query_live_proxy_metrics(port: int) -> dict[str, Any] | None:
                 data = json.loads(body)
                 if isinstance(data, dict):
                     return data
-    except Exception:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return None
     return None
 

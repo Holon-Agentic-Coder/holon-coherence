@@ -218,7 +218,7 @@ def _parse_func_args(raw_args: Any) -> dict[str, Any]:
     if isinstance(raw_args, str):
         try:
             return json.loads(raw_args)
-        except Exception:
+        except (TypeError, ValueError):
             return {"raw": raw_args}
     return {}
 
@@ -388,7 +388,7 @@ def _process_single_sse_payload(
 ) -> None:
     try:
         chunk_json = json.loads(payload_str)
-    except Exception:
+    except (TypeError, ValueError):
         return
     if not isinstance(chunk_json, dict):
         return

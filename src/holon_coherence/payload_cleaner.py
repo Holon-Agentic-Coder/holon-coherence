@@ -43,7 +43,7 @@ def in_place_cleaning() -> Iterator[None]:
 def _serialized_length(payload: Any) -> int | None:
     try:
         return len(json.dumps(payload))
-    except Exception:
+    except (TypeError, ValueError, RecursionError):
         return None
 
 

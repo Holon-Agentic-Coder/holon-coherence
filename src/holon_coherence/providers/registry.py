@@ -17,26 +17,13 @@ def register_provider(name: str, provider: ProviderFormat) -> None:
 
 
 def _load_default_providers() -> None:
-    try:
-        from holon_coherence.providers.anthropic import AnthropicProvider
+    from holon_coherence.providers.anthropic import AnthropicProvider
+    from holon_coherence.providers.gemini import GeminiProvider
+    from holon_coherence.providers.openai import OpenAIProvider
 
-        _REGISTRY.setdefault("anthropic", AnthropicProvider())
-    except ImportError:
-        pass
-
-    try:
-        from holon_coherence.providers.gemini import GeminiProvider
-
-        _REGISTRY.setdefault("gemini", GeminiProvider())
-    except ImportError:
-        pass
-
-    try:
-        from holon_coherence.providers.openai import OpenAIProvider
-
-        _REGISTRY.setdefault(DEFAULT_FALLBACK_PROVIDER_NAME, OpenAIProvider())
-    except ImportError:
-        pass
+    _REGISTRY.setdefault("anthropic", AnthropicProvider())
+    _REGISTRY.setdefault("gemini", GeminiProvider())
+    _REGISTRY.setdefault(DEFAULT_FALLBACK_PROVIDER_NAME, OpenAIProvider())
 
 
 def _ordered_providers() -> list[tuple[str, ProviderFormat]]:

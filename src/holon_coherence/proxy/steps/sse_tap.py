@@ -42,7 +42,7 @@ def _translate_bridged_text(flow: Any, text: str, *, flush: bool = False) -> byt
             flush=flush,
         )
         return translated.encode("utf-8")
-    except Exception as exc:
+    except Exception as exc:  # why: a failed SSE chunk translation passes the raw chunk through
         logger.debug("Failed translating bridged Gemini SSE chunk: %s", exc)
         return text.encode("utf-8")
 

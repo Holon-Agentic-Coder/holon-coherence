@@ -71,7 +71,7 @@ def set_proxy_mode(mode: str, port: int = 8080, wire_log_dir: str | None = None)
         )
         with urllib.request.urlopen(req, timeout=PROXY_MODE_TIMEOUT_SECONDS) as resp:
             return resp.status == 200
-    except Exception:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return False
 
 
@@ -335,7 +335,7 @@ def handle_ab_test(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error loading trace transactions: {exc}", file=sys.stderr)
         return 1
-    except Exception as exc:
+    except Exception as exc:  # why: CLI top level reports any benchmark failure as exit 1
         print(f"Error during A/B benchmark execution: {exc}", file=sys.stderr)
         return 1
 

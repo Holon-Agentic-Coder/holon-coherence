@@ -95,7 +95,7 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:  # 
     def _real_fd(stream: Any, default: int) -> Any:
         try:
             return stream if (stream and stream.fileno() >= 0) else default
-        except Exception:
+        except (AttributeError, OSError, ValueError):
             return default
 
     stdin_fd = _real_fd(sys.stdin, subprocess.PIPE)

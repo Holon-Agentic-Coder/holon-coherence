@@ -169,7 +169,7 @@ def log_failure(ctx: ResponseContext) -> None:
 def _best_effort_json(text: str) -> Any:
     try:
         return json.loads(text)
-    except Exception:
+    except (TypeError, ValueError):
         return text
 
 

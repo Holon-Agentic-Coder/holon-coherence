@@ -108,7 +108,7 @@ class MITMProxyInterceptor:
                 if cached_response is not None:
                     logger.info("Serving response from local cache for endpoint %s", endpoint)
                     return cleaned_request, cached_response, clean_res
-            except Exception:
+            except Exception:  # why: a cache failure must bypass the cache, not the request
                 logger.exception("Cache lookup failed for endpoint %s; bypassing cache.", endpoint)
 
         return cleaned_request, None, clean_res
@@ -144,7 +144,7 @@ class MITMProxyInterceptor:
         if provider != UNKNOWN_PROVIDER_NAME:
             try:
                 self.cache_store.put(request_json, response_json, provider=provider)
-            except Exception:
+            except Exception:  # why: a cache store failure must not fail the response
                 logger.exception("Cache store put failed for endpoint %s.", endpoint)
 
 
@@ -233,7 +233,7 @@ class MitmproxyAddon:
         try:
             record = build_wire_record(self, flow, resp_data, status_code, WireTransaction(**fields))
             dump_wire_transaction(record, self.wire_log_dir)
-        except Exception as exc:
+        except Exception as exc:  # why: wire recording must never break the proxied flow
             logger.debug("Failed to record flow wire transaction: %s", exc)
 
     def request(self, flow: Any) -> None:

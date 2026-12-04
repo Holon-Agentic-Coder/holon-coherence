@@ -1,33 +1,34 @@
 from __future__ import annotations
 
 import ast
+import io
+import tokenize
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SRC_ROOT = REPO_ROOT / "src" / "holon_coherence"
+SRC_ROOT = REPO_ROOT / "src"
+SCAN_ROOTS = (SRC_ROOT, REPO_ROOT / "scripts")
+WHY_COMMENT_PREFIX = "# why: "
+WHY_REASON_EXEMPT_MODULES = frozenset({"src/holon_coherence/metrics/aggregation.py"})
+
+SILENT_PASS_ALLOWANCE: dict[str, int] = {
+    "src/holon_coherence/host_local.py": 1,
+}
 
 BROAD_EXCEPT_CAPS: dict[str, int] = {
-    "src/holon_coherence/commands/ab_test.py": 2,
-    "src/holon_coherence/commands/metrics.py": 1,
-    "src/holon_coherence/commands/runner.py": 1,
-    "src/holon_coherence/hybrid_cache.py": 3,
-    "src/holon_coherence/metrics/aggregation.py": 2,
-    "src/holon_coherence/payload_cleaner.py": 1,
-    "src/holon_coherence/providers/anthropic.py": 1,
-    "src/holon_coherence/providers/gemini.py": 1,
-    "src/holon_coherence/providers/openai.py": 1,
-    "src/holon_coherence/providers/translation.py": 3,
+    "scripts/pre_commit_check.py": 2,
+    "src/holon_coherence/commands/ab_test.py": 1,
+    "src/holon_coherence/metrics/aggregation.py": 1,
     "src/holon_coherence/proxy/addon.py": 3,
     "src/holon_coherence/proxy/steps/base.py": 1,
     "src/holon_coherence/proxy/steps/identify_provider.py": 1,
     "src/holon_coherence/proxy/steps/load_exchange.py": 1,
-    "src/holon_coherence/proxy/steps/record_metrics.py": 1,
     "src/holon_coherence/proxy/steps/sse_tap.py": 1,
-    "src/holon_coherence/proxy/steps/wire_record.py": 1,
     "src/holon_coherence/proxy/wire_log.py": 1,
     "src/holon_coherence/proxy/wire_log_store.py": 2,
-    "src/holon_coherence/rag_indexer.py": 2,
 }
+BROAD_EXCEPT_TOTAL_CAP = 14
 
 
 def _is_broad_except_handler(node: ast.ExceptHandler) -> bool:
@@ -49,16 +50,23 @@ def _is_silent_pass_handler(node: ast.ExceptHandler) -> bool:
     return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
 
 
-def _scan_source_broad_excepts(source: str) -> tuple[list[int], list[int]]:
-    tree = ast.parse(source)
-    broad_lines: list[int] = []
-    silent_pass_lines: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ExceptHandler) and _is_broad_except_handler(node):
-            broad_lines.append(node.lineno)
-            if _is_silent_pass_handler(node):
-                silent_pass_lines.append(node.lineno)
-    return sorted(broad_lines), sorted(silent_pass_lines)
+def _except_handlers(source: str) -> Iterator[ast.ExceptHandler]:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ExceptHandler):
+            yield node
+
+
+def _scan_broad_excepts(source: str) -> list[int]:
+    return sorted(node.lineno for node in _except_handlers(source) if _is_broad_except_handler(node))
+
+
+def _scan_silent_passes(source: str) -> list[int]:
+    return sorted(node.lineno for node in _except_handlers(source) if _is_silent_pass_handler(node))
+
+
+def _iter_scanned_sources(roots: tuple[Path, ...] = SCAN_ROOTS) -> Iterator[tuple[str, str]]:
+    for py_file in sorted(path for root in roots for path in root.rglob("*.py")):
+        yield py_file.relative_to(REPO_ROOT).as_posix(), py_file.read_text(encoding="utf-8")
 
 
 def _find_ratchet_violations(module_counts: dict[str, list[int]], caps: dict[str, int]) -> list[str]:
@@ -70,35 +78,76 @@ def _find_ratchet_violations(module_counts: dict[str, list[int]], caps: dict[str
     return violations
 
 
-def test_no_silent_broad_except_pass_in_src() -> None:
+def _find_total_cap_violation(module_counts: dict[str, list[int]], total_cap: int) -> list[str]:
+    total = sum(len(lines) for lines in module_counts.values())
+    if total > total_cap:
+        return [f"found {total} broad except handler(s) in total, cap is {total_cap}"]
+    return []
+
+
+def _find_silent_pass_violations(module_counts: dict[str, list[int]], allowance: dict[str, int]) -> list[str]:
     violations: list[str] = []
-    for py_file in sorted(SRC_ROOT.rglob("*.py")):
-        rel_path = py_file.relative_to(REPO_ROOT).as_posix()
-        _, silent_lines = _scan_source_broad_excepts(py_file.read_text(encoding="utf-8"))
-        if silent_lines:
-            violations.append(f"{rel_path}: silent broad except pass at lines {silent_lines}")
-    assert violations == []
+    for rel_path, lines in sorted(module_counts.items()):
+        allowed = allowance.get(rel_path, 0)
+        if len(lines) > allowed:
+            violations.append(f"{rel_path}: silent except pass at lines {lines}, allowance is {allowed}")
+    return violations
+
+
+def _find_missing_why_lines(source: str) -> list[int]:
+    comment_rows: dict[int, list[str]] = {}
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            comment_rows.setdefault(token.start[0], []).append(token.string)
+    return [
+        line
+        for line in _scan_broad_excepts(source)
+        if not any(comment.startswith(WHY_COMMENT_PREFIX) for comment in comment_rows.get(line, []))
+    ]
+
+
+def test_no_silent_except_pass_outside_allowance() -> None:
+    module_counts = {rel_path: _scan_silent_passes(source) for rel_path, source in _iter_scanned_sources()}
+    assert _find_silent_pass_violations(module_counts, SILENT_PASS_ALLOWANCE) == []
+
+
+def test_broad_except_caps_list_existing_modules_and_sum_to_total() -> None:
+    missing = [rel_path for rel_path in sorted(BROAD_EXCEPT_CAPS) if not (REPO_ROOT / rel_path).is_file()]
+    assert missing == []
+    assert sum(BROAD_EXCEPT_CAPS.values()) == BROAD_EXCEPT_TOTAL_CAP
 
 
 def test_broad_except_counts_within_module_caps() -> None:
-    missing = [rel_path for rel_path in sorted(BROAD_EXCEPT_CAPS) if not (REPO_ROOT / rel_path).is_file()]
-    assert missing == []
-
-    module_counts: dict[str, list[int]] = {}
-    for py_file in sorted(SRC_ROOT.rglob("*.py")):
-        rel_path = py_file.relative_to(REPO_ROOT).as_posix()
-        broad_lines, _ = _scan_source_broad_excepts(py_file.read_text(encoding="utf-8"))
-        module_counts[rel_path] = broad_lines
-
+    module_counts = {rel_path: _scan_broad_excepts(source) for rel_path, source in _iter_scanned_sources()}
     assert _find_ratchet_violations(module_counts, BROAD_EXCEPT_CAPS) == []
+
+
+def test_broad_except_total_within_cap() -> None:
+    module_counts = {rel_path: _scan_broad_excepts(source) for rel_path, source in _iter_scanned_sources()}
+    assert _find_total_cap_violation(module_counts, BROAD_EXCEPT_TOTAL_CAP) == []
+
+
+def test_broad_excepts_under_src_carry_why_reason() -> None:
+    violations = [
+        f"{rel_path}: broad except without '{WHY_COMMENT_PREFIX}' reason at lines {lines}"
+        for rel_path, source in _iter_scanned_sources((SRC_ROOT,))
+        if rel_path not in WHY_REASON_EXEMPT_MODULES and (lines := _find_missing_why_lines(source))
+    ]
+    assert violations == []
+
+
+def test_why_reason_exemptions_are_exact() -> None:
+    for rel_path in sorted(WHY_REASON_EXEMPT_MODULES):
+        source = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert _find_missing_why_lines(source) == _scan_broad_excepts(source) != []
 
 
 def test_ratchet_rejects_unratcheted_broad_except_and_bare_except() -> None:
     broad_src = "try:\n    x = 1\nexcept Exception as exc:\n    print(exc)\n"
     bare_src = "try:\n    x = 1\nexcept:\n    print('err')\n"
 
-    broad_lines, _ = _scan_source_broad_excepts(broad_src)
-    bare_lines, _ = _scan_source_broad_excepts(bare_src)
+    broad_lines = _scan_broad_excepts(broad_src)
+    bare_lines = _scan_broad_excepts(bare_src)
     assert broad_lines == [3]
     assert bare_lines == [3]
 
@@ -132,11 +181,40 @@ def test_ratchet_allows_equal_or_lower_broad_except_counts() -> None:
     assert violations == []
 
 
-def test_ratchet_detects_silent_pass_and_ignores_narrowed_except() -> None:
+def test_ratchet_detects_silent_pass_of_any_type() -> None:
     silent_src = "try:\n    x = 1\nexcept Exception:\n    pass\n"
     ellipsis_src = "try:\n    x = 1\nexcept:\n    ...\n"
     narrowed_src = "try:\n    x = 1\nexcept (OSError, ValueError):\n    pass\n"
+    import_src = "try:\n    import x\nexcept ImportError:\n    pass\n"
 
-    assert _scan_source_broad_excepts(silent_src) == ([3], [3])
-    assert _scan_source_broad_excepts(ellipsis_src) == ([3], [3])
-    assert _scan_source_broad_excepts(narrowed_src) == ([], [])
+    assert (_scan_broad_excepts(silent_src), _scan_silent_passes(silent_src)) == ([3], [3])
+    assert (_scan_broad_excepts(ellipsis_src), _scan_silent_passes(ellipsis_src)) == ([3], [3])
+    assert (_scan_broad_excepts(narrowed_src), _scan_silent_passes(narrowed_src)) == ([], [3])
+    assert (_scan_broad_excepts(import_src), _scan_silent_passes(import_src)) == ([], [3])
+
+    violations = _find_silent_pass_violations(
+        {"src/holon_coherence/new_mod.py": [3], "src/holon_coherence/allowed_mod.py": [7]},
+        {"src/holon_coherence/allowed_mod.py": 1},
+    )
+    assert violations == ["src/holon_coherence/new_mod.py: silent except pass at lines [3], allowance is 0"]
+
+
+def test_total_cap_flags_excess() -> None:
+    module_counts = {"src/holon_coherence/a_mod.py": [1, 2], "src/holon_coherence/b_mod.py": [3, 4]}
+    caps = {"src/holon_coherence/a_mod.py": 2, "src/holon_coherence/b_mod.py": 2}
+
+    assert _find_ratchet_violations(module_counts, caps) == []
+    assert len(_find_total_cap_violation(module_counts, 3)) == 1
+    assert _find_total_cap_violation(module_counts, 4) == []
+
+
+def test_missing_why_reason_detected() -> None:
+    bare_src = "try:\n    x = 1\nexcept Exception:\n    x = 2\n"
+    why_src = "try:\n    x = 1\nexcept Exception:  # why: x\n    x = 2\n"
+    string_src = 'try:\n    x = 1\nexcept Exception: x = "# why: x"\n'
+    neighbour_src = "try:\n    x = 1  # why: x\nexcept Exception:\n    x = 2\n"
+
+    assert _find_missing_why_lines(bare_src) == [3]
+    assert _find_missing_why_lines(why_src) == []
+    assert _find_missing_why_lines(string_src) == [3]
+    assert _find_missing_why_lines(neighbour_src) == [3]
