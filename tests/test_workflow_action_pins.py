@@ -1,0 +1,122 @@
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+VERIFIED_PINS: dict[str, tuple[str, str]] = {
+    "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7"),
+    "actions/cache": ("0057852bfaa89a56745cba8c7296529d2fc39830", "v4"),
+    "actions/upload-artifact": ("ea165f8d65b6e75b540449e92b4886f43607fa02", "v4"),
+    "conda-incubator/setup-miniconda": ("fc2d68f6413eb2d87b895e92f8584b5b94a10167", "v3"),
+    "docker/setup-qemu-action": ("c7c53464625b32c7a7e944ae62b3e17d2b600130", "v3"),
+    "docker/setup-buildx-action": ("f87e5991a6d7451dcb8d9637bfbc97413f497069", "v4"),
+    "crazy-max/ghaction-github-runtime": ("04d248b84655b509d8c44dc1d6f990c879747487", "v4"),
+    "docker/login-action": ("c94ce9fb468520275223c153574b00df6fe4bcc9", "v3"),
+}
+
+USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<quote>['\"]?)(?P<ref>[^\s'\"#]+)(?P=quote)\s*(?P<comment>#.*)?$")
+PINNED_REF = re.compile(r"^(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?)@(?P<sha>[0-9a-f]{40})$")
+TAG_COMMENT = re.compile(r"^#\s*(?:why:\s*)?(?P<tag>v\d+(?:\.\d+)*)\s*$")
+LOCAL_REF_PREFIXES = ("./", "docker://")
+
+CHECKOUT_SHA = VERIFIED_PINS["actions/checkout"][0]
+OTHER_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _workflow_files() -> list[Path]:
+    github = REPO_ROOT / ".github"
+    paths = {
+        *github.glob("workflows/*.yml"),
+        *github.glob("workflows/*.yaml"),
+        *github.glob("actions/*/action.yml"),
+    }
+    return sorted(path for path in paths if path.is_file())
+
+
+def _third_party_refs(text: str) -> Iterator[tuple[int, str, str | None]]:
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        match = USES_LINE.match(line)
+        if match is None or match["ref"].startswith(LOCAL_REF_PREFIXES):
+            continue
+        yield line_no, match["ref"], match["comment"]
+
+
+def _ref_violation(ref: str, comment: str | None) -> str | None:
+    if "@" not in ref:
+        return "missing @ref"
+    pinned = PINNED_REF.match(ref)
+    if pinned is None:
+        return "not pinned to a 40-hex sha"
+    tag_match = TAG_COMMENT.match(comment.strip()) if comment else None
+    if tag_match is None:
+        return "missing version tag comment"
+    verified = VERIFIED_PINS.get(pinned["action"])
+    if verified is not None and verified != (pinned["sha"], tag_match["tag"]):
+        return "sha/tag differs from verified pin"
+    return None
+
+
+def _pin_violations(text: str, rel_path: str) -> list[str]:
+    violations: list[str] = []
+    for line_no, ref, comment in _third_party_refs(text):
+        reason = _ref_violation(ref, comment)
+        if reason is not None:
+            violations.append(f"{rel_path}:{line_no}: {ref}: {reason}")
+    return violations
+
+
+def test_every_third_party_action_is_sha_pinned() -> None:
+    scanned = 0
+    violations: list[str] = []
+    for path in _workflow_files():
+        text = path.read_text(encoding="utf-8")
+        rel_path = path.relative_to(REPO_ROOT).as_posix()
+        scanned += sum(1 for _ in _third_party_refs(text))
+        violations.extend(_pin_violations(text, rel_path))
+    assert scanned > 0
+    assert violations == [], "\n".join(violations)
+
+
+def test_every_verified_pin_is_used() -> None:
+    used = {
+        pinned["action"]
+        for path in _workflow_files()
+        for _, ref, _ in _third_party_refs(path.read_text(encoding="utf-8"))
+        if (pinned := PINNED_REF.match(ref)) is not None
+    }
+    assert sorted(set(VERIFIED_PINS) - used) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "      - uses: actions/checkout@v7 # why: v7",
+        "      - uses: actions/checkout@main",
+        "      - uses: actions/checkout@3d3c42e # why: v7",
+        f"      - uses: actions/checkout@{CHECKOUT_SHA}",
+        f"      - uses: actions/checkout@{OTHER_SHA} # why: v7",
+        f"      - uses: actions/checkout@{CHECKOUT_SHA} # why: v6",
+        "      - uses: actions/checkout",
+    ],
+)
+def test_pin_violations_flag_unpinned_or_mismatched_refs(line: str) -> None:
+    assert len(_pin_violations(f"steps:\n{line}\n", "wf.yml")) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"      - uses: actions/checkout@{CHECKOUT_SHA} # why: v7",
+        f"        uses: 'actions/checkout@{CHECKOUT_SHA}' # why: v7",
+        f'        uses: "actions/checkout@{CHECKOUT_SHA}" # why: v7',
+        f"      - uses: actions/checkout@{CHECKOUT_SHA} # v7",
+        f"      - uses: example/unverified-action@{OTHER_SHA} # why: v1.2.3",
+        "      - uses: ./.github/actions/docker-pull",
+        "      - uses: docker://alpine:3",
+    ],
+)
+def test_pin_violations_accept_pinned_and_local_refs(line: str) -> None:
+    assert _pin_violations(f"steps:\n{line}\n", "wf.yml") == []

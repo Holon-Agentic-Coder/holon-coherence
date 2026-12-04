@@ -163,7 +163,7 @@ use-only-tar-bz2: false
 
   ```yaml
   - name: Checkout repository
-    uses: actions/checkout@v7
+    uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # why: v7
 
   - name: CI Timing Gate (Start)
     uses: ./.github/actions/ci-timing-gate
