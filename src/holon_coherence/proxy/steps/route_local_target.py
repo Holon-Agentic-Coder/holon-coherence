@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from holon_coherence.host_local import GATEWAY_HOSTNAME, targets_from_env
@@ -11,7 +12,7 @@ from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.translation.gemini_openai import translate_gemini_to_openai_request
 from holon_coherence.settings import CoherenceSettings
 
-__all__ = ["adapt_local_protocol", "route_local_target"]
+__all__ = ["LocalProtocolAdapter", "adapt_local_protocol", "register_local_protocol_adapter", "route_local_target"]
 
 _SELF_HOSTS = ("127.0.0.1", "localhost", "127.0.0.1.nip.io", "localhost.nip.io")
 
@@ -60,11 +61,31 @@ def _bridge_gemini(ctx: RequestContext) -> None:
     ctx.data = data
 
 
-def adapt_local_protocol(ctx: RequestContext) -> Outcome:
-    if ctx.provider == "gemini" and ctx.is_local and ctx.data is not None:
-        _bridge_gemini(ctx)
+LocalProtocolAdapter = Callable[[RequestContext], None]
 
-    if ctx.provider == "anthropic" and ctx.is_local and ctx.data is not None:
-        ctx.data, _ = normalize_anthropic_request(ctx.flow, ctx.data, is_local=True)
-        ctx.flow.request.set_text(json.dumps(ctx.data))
+
+def _normalise_anthropic_local(ctx: RequestContext) -> None:
+    ctx.data, _ = normalize_anthropic_request(ctx.flow, ctx.data, is_local=True)
+    ctx.flow.request.set_text(json.dumps(ctx.data))
+
+
+_LOCAL_PROTOCOL_ADAPTERS: dict[str, LocalProtocolAdapter] = {
+    "gemini": _bridge_gemini,
+    "anthropic": _normalise_anthropic_local,
+}
+
+
+def _local_protocol_key(provider_name: str) -> str:
+    return provider_name.strip().lower()
+
+
+def register_local_protocol_adapter(provider_name: str, adapter: LocalProtocolAdapter) -> None:
+    _LOCAL_PROTOCOL_ADAPTERS[_local_protocol_key(provider_name)] = adapter
+
+
+def adapt_local_protocol(ctx: RequestContext) -> Outcome:
+    if ctx.is_local and ctx.data is not None:
+        adapter = _LOCAL_PROTOCOL_ADAPTERS.get(_local_protocol_key(ctx.provider))
+        if adapter is not None:
+            adapter(ctx)
     return Outcome.CONTINUE

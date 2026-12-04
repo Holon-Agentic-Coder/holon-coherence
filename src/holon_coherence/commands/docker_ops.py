@@ -12,7 +12,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.commands import endpoints as _endpoints
+import holon_coherence.commands.endpoints as _endpoints
 from holon_coherence.commands.endpoints import (
     WEB_PASSWORD_ENV_VAR,
     ExposedEndpoints,
