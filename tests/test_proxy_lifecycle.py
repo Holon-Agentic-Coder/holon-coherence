@@ -14,6 +14,7 @@ from typing import NoReturn
 import pytest
 
 from holon_coherence.cli import main
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.start import ensure_proxy_running, wait_for_proxy_ready
 from holon_coherence.container.lifecycle import (
     CA_CERT_FILENAME,
@@ -187,16 +188,14 @@ class TestProxyLifecycleWaitUntilReady:
 
 
 class TestProxyLifecycleStart:
-    def test_docker_unavailable_exits(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_docker_unavailable_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             f"{LIFECYCLE}.check_docker_daemon", Recorder.returning((False, "Error: Docker daemon is not running."))
         )
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle().start()
-        assert exc_info.value.code == 1
-        assert "Docker daemon is not running" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "Docker daemon is not running" in (exc_info.value.message or "")
 
     def test_launches_fresh_container(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         lifecycle = ProxyLifecycle(_config(tmp_path, port=9292, container_name="box", host_local_spec="localhost:8081"))
@@ -244,23 +243,20 @@ class TestProxyLifecycleStart:
         assert ProxyLifecycle().start() is False
         assert run.calls == []
 
-    def test_port_held_by_foreign_process_exits(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_port_held_by_foreign_process_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_docker_ready(monkeypatch, Recorder.returning(True), Recorder.returning(False))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle(ProxyLifecycleConfig(port=9393)).start()
-        assert exc_info.value.code == 1
-        assert "Port 9393 is already in use by another process" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "Port 9393 is already in use by another process" in (exc_info.value.message or "")
 
-    def test_named_container_on_other_port_names_it(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_named_container_on_other_port_names_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_docker_ready(monkeypatch, Recorder.returning(False), Recorder.returning(True))
         monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(False))
-        with pytest.raises(SystemExit):
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle(ProxyLifecycleConfig(port=9494, container_name="box")).start()
-        assert "proxy container 'box' is already running on a different port" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "proxy container 'box' is already running on a different port" in (exc_info.value.message or "")
 
     def test_recreates_container_missing_host_local_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -289,14 +285,12 @@ class TestProxyLifecycleStart:
         assert lifecycle.start(recreate_if_mismatch=False) is False
         assert stop.calls == []
 
-    def test_docker_run_failure_exits_with_its_code(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_docker_run_failure_exits_with_its_code(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_fresh_start(monkeypatch, Recorder(_completed(), _completed(returncode=125, stderr="boom\n")))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle(_config(tmp_path)).start()
-        assert exc_info.value.code == 125
-        assert "Error starting proxy container: boom" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 125
+        assert "Error starting proxy container: boom" in (exc_info.value.message or "")
 
     def test_unready_container_dumps_logs_and_is_removed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -306,9 +300,10 @@ class TestProxyLifecycleStart:
         _stub_fresh_start(monkeypatch, Recorder(_completed(), _completed(), logs))
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(False))
         monkeypatch.setattr(ProxyLifecycle, "stop", stop)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle(_config(tmp_path, container_name="box")).start()
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
+        assert exc_info.value.message is None
         assert stop.calls == [(("box",), {})]
         err = capsys.readouterr().err
         assert "did not become ready" in err
@@ -379,15 +374,13 @@ class TestProxyLifecycleLaunchAndServe:
         assert "HOLON_PASSIVE_MONITORING=1" in docker_cmd
         assert docker_cmd[-3:] == ["--web", "--web-port", "8081"]
 
-    def test_launch_detached_failure_reports_ports(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_launch_detached_failure_reports_ports(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         error = subprocess.CalledProcessError(125, ["docker", "run"])
         monkeypatch.setattr(subprocess, "run", _AlwaysRaises(error))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ProxyLifecycle(_config(tmp_path, port=8085)).launch()
-        assert exc_info.value.code == 1
-        assert "(proxy=8085, web=N/A)" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "(proxy=8085, web=N/A)" in (exc_info.value.message or "")
 
     def test_launch_attached_interrupt_stops_container(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         run = Recorder(KeyboardInterrupt(), _completed())

@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class OpenBrainMemory:
-    def __init__(self, db_dir: str | None = None):
+    def __init__(self, db_dir: str | None = None) -> None:
         if db_dir is None:
             db_dir = os.path.expanduser("~/.holon/openbrain")
         os.makedirs(db_dir, exist_ok=True)

@@ -15,6 +15,7 @@ from dataclasses import replace
 from typing import Any, NoReturn
 
 from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.container.docker_probe import (
     CONTAINER_PROXY_PORT,
     DOCKER_CMD_TIMEOUT_SECONDS,
@@ -122,8 +123,7 @@ def find_available_port(start_port: int = 8080, max_attempts: int = 100, host: s
 
 
 def _fail(message: str) -> NoReturn:
-    print(message, file=sys.stderr)
-    sys.exit(1)
+    raise CommandExit(1, message)
 
 
 class _Probe(enum.Enum):
@@ -247,8 +247,7 @@ class ProxyLifecycle:
                 text=True,
             )
         if run_res.returncode != 0:
-            print(f"Error starting proxy container: {run_res.stderr.strip()}", file=sys.stderr)
-            sys.exit(run_res.returncode)
+            raise CommandExit(run_res.returncode, f"Error starting proxy container: {run_res.stderr.strip()}")
 
         self._verify_container_health()
         return existing is _Existing.NONE
@@ -389,7 +388,8 @@ class ProxyLifecycle:
         if combined_logs:
             print(f"Container logs:\n{combined_logs}", file=sys.stderr)
         self.stop(name)
-        sys.exit(1)
+        # why: diagnostics print before stop() above, so the exception carries no message to keep that order
+        raise CommandExit(1)
 
     def _launch_failed(self, error: subprocess.CalledProcessError) -> NoReturn:
         web = self.config.web_port if self.config.web_port is not None else "N/A"
