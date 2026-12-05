@@ -18,7 +18,7 @@ from holon_coherence.commands import ab_test, ca
 from holon_coherence.commands import metrics as metrics_command
 from holon_coherence.hybrid_cache import HybridCacheStore, scrub_sensitive_data
 from holon_coherence.metrics import aggregation
-from holon_coherence.providers import registry, translation
+from holon_coherence.providers import registry, translation_response, translation_sse
 from holon_coherence.providers.anthropic import AnthropicProvider
 from holon_coherence.providers.gemini import GeminiProvider
 from holon_coherence.providers.openai import OpenAIProvider
@@ -76,7 +76,7 @@ JSON_LOADS_SITES: list[tuple[str, Callable[[], Any], Any]] = [
         lambda: HybridCacheStore._parse_normalized("not json", {"api_key": "secret", "q": "hi"}),
         scrub_sensitive_data({"api_key": "secret", "q": "hi"}),
     ),
-    ("translation._parse_func_args", lambda: translation._parse_func_args("not json"), {"raw": "not json"}),
+    ("translation._parse_func_args", lambda: translation_response._parse_func_args("not json"), {"raw": "not json"}),
     ("record_metrics._best_effort_json", lambda: record_metrics._best_effort_json("not json"), "not json"),
 ]
 JSON_LOADS_IDS = [site_id for site_id, _, _ in JSON_LOADS_SITES]
@@ -100,11 +100,11 @@ def test_sse_payload_parse_skips_invalid_json_and_propagates_unexpected_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     output_lines: list[str] = []
-    translation._process_single_sse_payload("not json", None, output_lines)
+    translation_sse._process_single_sse_payload("not json", None, output_lines)
     assert output_lines == []
 
     _assert_propagates(
-        monkeypatch, json, "loads", lambda: translation._process_single_sse_payload("{}", None, output_lines)
+        monkeypatch, json, "loads", lambda: translation_sse._process_single_sse_payload("{}", None, output_lines)
     )
 
 
