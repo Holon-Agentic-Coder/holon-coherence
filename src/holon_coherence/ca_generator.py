@@ -9,7 +9,7 @@ import subprocess
 logger = logging.getLogger(__name__)
 
 _OPENSSL_TIMEOUT_SECONDS = 60
-_CA_VALIDITY_DAYS = 397
+_CA_VALIDITY_DAYS = 397  # why: bounded so that, with the renewal window, a cached CA is rotated, not reused forever
 _CA_RENEWAL_WINDOW_SECONDS = 30 * 24 * 60 * 60
 _CA_CERT_FILENAME = "holon-root-ca.crt"
 _CA_KEY_FILENAME = "holon-root-ca.key"
@@ -20,7 +20,7 @@ _CA_EXTENSIONS = (
     "-addext",
     "basicConstraints=critical,CA:TRUE",
     "-addext",
-    "keyUsage=critical,keyCertSign,cRLSign",
+    "keyUsage=critical,keyCertSign,cRLSign",  # why: several TLS stacks refuse a CA without it as a trust anchor
     "-addext",
     "subjectKeyIdentifier=hash",
 )
@@ -83,7 +83,7 @@ def _harden_key_permissions(ca_key_path: str) -> None:
     os.chmod(ca_key_path, _OWNER_ONLY_KEY_FILE_MODE)
 
 
-def _precreate_owner_only_key_file(ca_key_path: str) -> None:
+def _precreate_owner_only_key_file(ca_key_path: str) -> None:  # why: key never world-readable, even briefly, any umask
     key_fd = os.open(ca_key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _OWNER_ONLY_KEY_FILE_MODE)
     os.close(key_fd)
 

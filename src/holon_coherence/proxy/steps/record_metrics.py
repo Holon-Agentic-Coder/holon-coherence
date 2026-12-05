@@ -53,7 +53,7 @@ def compute_telemetry(ctx: ResponseContext) -> Outcome:
     output_tokens = token_counts[1]
     cache_read_tokens = token_counts[2]
 
-    now = time.perf_counter()
+    now = time.perf_counter()  # why: a missing stamp is unmeasured, never now; that gave ttft 0.0 and 0.00 t/s prefill
     timing = resolve_flow_timing(ctx.flow, completed_at=now)
     ttft = timing.ttft_sec
     generation_time = timing.generation_sec
