@@ -7,6 +7,7 @@ import re
 import socket
 from typing import NamedTuple
 
+from holon_coherence.host_addresses import hostname_addresses, is_usable_host_address, probe_routing_addresses
 from holon_coherence.settings import CoherenceSettings
 from holon_coherence.settings import in_container as in_container
 
@@ -21,16 +22,6 @@ _HOST_CHARS_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]]+$")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*$")
 _SPLIT_SPEC_RE = re.compile(r"[,;\s]+")
 _SPLIT_AUTHORITY_RE = re.compile(r"[/?#]")
-_ROUTING_PROBE_ENDPOINTS = (
-    (socket.AF_INET, ("8.8.8.8", 1)),
-    (socket.AF_INET6, ("2001:4860:4860::8888", 1)),
-)
-_DOCKER_DEFAULT_BRIDGE_NETWORK = ipaddress.ip_network("172.17.0.0/16")
-_CGNAT_RFC6598_NETWORK = ipaddress.ip_network("100.64.0.0/10")
-_EXCLUDED_HOST_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
-    _DOCKER_DEFAULT_BRIDGE_NETWORK,
-    _CGNAT_RFC6598_NETWORK,
-)
 
 
 class LocalTarget(NamedTuple):
@@ -157,42 +148,28 @@ def parse_local_target(raw: str | None) -> LocalTarget | None:
 _parse_url = parse_local_target
 
 
-def detect_host_addresses() -> tuple[str, ...]:  # noqa: C901
-    probe_addresses: set[str] = set()
+def _parse_ip_or_none(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if not host:
+        return None
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
 
-    for family, endpoint in _ROUTING_PROBE_ENDPOINTS:
-        try:
-            with socket.socket(family, socket.SOCK_DGRAM) as sock:
-                sock.connect(endpoint)
-                probe_addresses.add(sock.getsockname()[0])
-        except OSError:
-            continue
 
-    addresses: set[str] = set(probe_addresses)
+def detect_host_addresses() -> tuple[str, ...]:
+    addresses: set[str] = set(probe_routing_addresses())
     if not addresses:
-        try:
-            infos = socket.getaddrinfo(socket.gethostname(), None)
-            for info in infos:
-                addresses.add(str(info[4][0]))
-        except OSError:
-            pass
+        addresses = hostname_addresses()
 
     logging.debug("detect_host_addresses: raw candidates before filtering: %s", addresses)
 
     cleaned: set[str] = set()
     for raw in addresses:
         host = normalize_host(raw)
-        if not host:
-            continue
-        try:
-            parsed = ipaddress.ip_address(host)
-        except ValueError:
-            continue
-        if parsed.is_loopback or parsed.is_link_local or parsed.is_multicast or parsed.is_unspecified:
-            continue
-        if any(parsed.version == net.version and parsed in net for net in _EXCLUDED_HOST_NETWORKS):
-            continue
-        cleaned.add(host)
+        parsed = _parse_ip_or_none(host)
+        if parsed is not None and is_usable_host_address(parsed):
+            cleaned.add(host)
     return tuple(sorted(cleaned))
 
 
@@ -253,7 +230,30 @@ def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget
     return decode_targets(CoherenceSettings.from_env(environ).host_local_hosts)
 
 
-def decide_rewrite(  # noqa: C901, PLR0911
+def _rewrite_skip_reason(
+    normalized: str, port: int, targets: tuple[LocalTarget, ...], proxy_ports: tuple[int, ...]
+) -> str | None:
+    if not targets:
+        return "not-configured"
+    if normalized == GATEWAY_HOSTNAME:
+        return "already-gateway"
+    if port in proxy_ports:
+        return "proxy-own-port"
+    return None
+
+
+def _is_allow_listed(normalized: str, port: int, targets: tuple[LocalTarget, ...], loopback: bool) -> bool:
+    if loopback:
+        return any(is_loopback_host(t.host) for t in targets)
+    for target in targets:
+        if target.host != normalized:
+            continue
+        if target.port is None or target.port == port:
+            return True
+    return False
+
+
+def decide_rewrite(
     host: str | None,
     port: int | None,
     targets: tuple[LocalTarget, ...],
@@ -262,29 +262,15 @@ def decide_rewrite(  # noqa: C901, PLR0911
 ) -> RewriteDecision:
     if not host or port is None:
         return RewriteDecision(None, "no-authority")
-    if not targets:
-        return RewriteDecision(None, "not-configured")
 
     normalized = normalize_host(host)
-    if normalized == GATEWAY_HOSTNAME:
-        return RewriteDecision(None, "already-gateway")
-    if port in proxy_ports:
-        return RewriteDecision(None, "proxy-own-port")
+    skip_reason = _rewrite_skip_reason(normalized, port, targets, proxy_ports)
+    if skip_reason is not None:
+        return RewriteDecision(None, skip_reason)
 
     loopback = is_loopback_host(normalized)
-    if loopback:
-        if not any(is_loopback_host(t.host) for t in targets):
-            return RewriteDecision(None, "not-allow-listed")
-    else:
-        matched = False
-        for target in targets:
-            if target.host != normalized:
-                continue
-            if target.port is None or target.port == port:
-                matched = True
-                break
-        if not matched:
-            return RewriteDecision(None, "not-allow-listed")
+    if not _is_allow_listed(normalized, port, targets, loopback):
+        return RewriteDecision(None, "not-allow-listed")
 
     if not gateway_ip:
         return RewriteDecision(None, "gateway-unresolved")

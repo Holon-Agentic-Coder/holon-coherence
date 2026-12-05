@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -10,6 +11,7 @@ except ImportError:
 
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
+    LocalTarget,
     targets_from_env,
 )
 from holon_coherence.providers.registry import UNKNOWN_PROVIDER_NAME, is_non_cloud_provider_host
@@ -48,21 +50,16 @@ def _make_http_response(flow: Any, status_code: int, content: bytes, headers: di
     return _SimpleResponse(status_code, content, headers)
 
 
-def is_local_target(flow: Any) -> bool:
-    req = getattr(flow, "request", None)
-    if req is None:
-        return False
+def _request_host(req: Any) -> str:
     host = getattr(req, "pretty_host", "") or getattr(req, "host", "")
     url = getattr(req, "pretty_url", "")
     if not host and url:
         parsed = urlparse(url if "://" in url else f"https://{url}")
         host = parsed.hostname or ""
+    return host
 
-    host_lower = host.lower()
-    if host_lower in LOCAL_LOOPBACK_HOSTS:
-        return True
 
-    targets = targets_from_env()
+def _matches_configured_target(req: Any, host_lower: str, targets: Iterable[LocalTarget]) -> bool:
     for t in targets:
         if t.host == host_lower or t.canonical == host_lower:
             return True
@@ -73,6 +70,22 @@ def is_local_target(flow: Any) -> bool:
             and t.host in ("localhost", "127.0.0.1", "::1", host_lower)
         ):
             return True
+    return False
+
+
+def is_local_target(flow: Any) -> bool:
+    req = getattr(flow, "request", None)
+    if req is None:
+        return False
+    host = _request_host(req)
+
+    host_lower = host.lower()
+    if host_lower in LOCAL_LOOPBACK_HOSTS:
+        return True
+
+    targets = targets_from_env()
+    if _matches_configured_target(req, host_lower, targets):
+        return True
 
     provider = getattr(flow, "provider", UNKNOWN_PROVIDER_NAME)
     return is_non_cloud_provider_host(provider, host_lower)
