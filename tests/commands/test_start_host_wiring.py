@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
-from unittest.mock import MagicMock, patch
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +24,15 @@ from holon_coherence.commands.start import (
     probe_host_local_reachable,
     report_local_llm_route,
 )
+from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
+from tests.recorder import Recorder
+
+_LIFECYCLE = "holon_coherence.container.lifecycle"
+
+
+def _proc(returncode: int = 0, stdout: str = "", stderr: str = "") -> SimpleNamespace:
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
 class TestHostLocalContainerWiring:
@@ -33,29 +43,18 @@ class TestHostLocalContainerWiring:
         assert host_local_container_args("localhost:8081") == ["-e", f"{HOST_LOCAL_ENV_VAR}=localhost:8081"]
         assert host_local_container_args("") == []
 
-    def test_docker_run_includes_add_host_and_allow_list(self) -> None:
-        succeeded_inspect = MagicMock(returncode=0)
-        succeeded_rm = MagicMock(returncode=0)
-        succeeded_run = MagicMock(returncode=0)
-        with (
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", return_value=False),
-            patch("holon_coherence.container.lifecycle.is_container_running", return_value=False),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch(
-                "subprocess.run",
-                side_effect=[
-                    succeeded_inspect,
-                    succeeded_rm,
-                    succeeded_run,
-                ],
-            ) as mock_run,
-            patch("holon_coherence.container.lifecycle.ProxyLifecycle.wait_until_ready", return_value=True),
-        ):
-            assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is True
+    def test_docker_run_includes_add_host_and_allow_list(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder(_proc(0), _proc(0), _proc(0))
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_container_running", Recorder.returning(False))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is True
 
-        docker_cmd = mock_run.call_args_list[2][0][0]
+        docker_cmd = run.calls[2][0][0]
         assert "--add-host" in docker_cmd
         assert "host.docker.internal:host-gateway" in docker_cmd
         assert "-e" in docker_cmd
@@ -63,46 +62,44 @@ class TestHostLocalContainerWiring:
 
     def test_start_command_also_adds_host_alias(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("os.makedirs"),
-            patch("holon_coherence.container.lifecycle.generate_root_ca", return_value=("/tmp/ca.pem", "/tmp/ca.key")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d"])
+        run = Recorder.returning(_proc(0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(f"{_LIFECYCLE}.generate_root_ca", Recorder.returning(("/tmp/ca.pem", "/tmp/ca.key")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.ensure_docker_image", Recorder.returning(None))
+        monkeypatch.setattr(subprocess, "run", run)
+        main(["start", "-d"])
 
-        docker_cmd = mock_run.call_args_list[-1][0][0]
+        docker_cmd = run.calls[-1][0][0]
         assert docker_cmd[:2] == ["docker", "run"]
         assert "host.docker.internal:host-gateway" in docker_cmd
 
     def test_start_command_forwards_host_local_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, "localhost:11434")
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("os.makedirs"),
-            patch("holon_coherence.container.lifecycle.generate_root_ca", return_value=("/tmp/ca.pem", "/tmp/ca.key")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d"])
+        run = Recorder.returning(_proc(0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr("holon_coherence.commands.start.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(f"{_LIFECYCLE}.generate_root_ca", Recorder.returning(("/tmp/ca.pem", "/tmp/ca.key")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.ensure_docker_image", Recorder.returning(None))
+        monkeypatch.setattr(subprocess, "run", run)
+        main(["start", "-d"])
 
-        docker_cmd = mock_run.call_args_list[-1][0][0]
+        docker_cmd = run.calls[-1][0][0]
         assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434" in docker_cmd
         assert "HOLON_PROXY_PORT=8080" in docker_cmd
 
-    def test_running_container_env_is_read_back(self) -> None:
+    def test_running_container_env_is_read_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stdout = f"HOLON_IN_CONTAINER=1\n{HOST_LOCAL_ENV_VAR}=localhost:8081,127.0.0.1:8081\nPATH=/usr/bin\n"
-        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=stdout, stderr="")):
-            assert container_host_local_spec() == "localhost:8081,127.0.0.1:8081"
+        monkeypatch.setattr(subprocess, "run", Recorder.returning(_proc(0, stdout=stdout, stderr="")))
+        assert container_host_local_spec() == "localhost:8081,127.0.0.1:8081"
 
-    def test_running_container_env_missing_is_empty(self) -> None:
-        with patch("subprocess.run", side_effect=OSError("docker missing")):
-            assert container_host_local_spec() == ""
+    def test_running_container_env_missing_is_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(subprocess, "run", Recorder(OSError("docker missing")))
+        assert container_host_local_spec() == ""
 
     def test_coverage_checks(self) -> None:
         assert host_local_covered("", "anything:1") is True
@@ -111,33 +108,23 @@ class TestHostLocalContainerWiring:
         assert host_local_covered("localhost:8081", "") is False
         assert host_local_covered("localhost:8081", "localhost") is True
 
-    def test_unfit_running_container_is_recreated(self) -> None:
-        succeeded_inspect = MagicMock(returncode=0)
-        succeeded_rm = MagicMock(returncode=0)
-        succeeded_run = MagicMock(returncode=0)
-        with (
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", side_effect=[True, False, False]),
-            patch("holon_coherence.container.lifecycle.is_container_running", return_value=True),
-            patch("holon_coherence.container.lifecycle.is_container_bound_to_port", return_value=True),
-            patch("holon_coherence.container.lifecycle.container_host_local_spec", return_value="localhost:11434"),
-            patch("holon_coherence.container.lifecycle.ProxyLifecycle.stop") as mock_stop,
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=()),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch(
-                "subprocess.run",
-                side_effect=[
-                    succeeded_inspect,
-                    succeeded_rm,
-                    succeeded_run,
-                ],
-            ) as mock_subproc,
-            patch("holon_coherence.container.lifecycle.ProxyLifecycle.wait_until_ready", return_value=True),
-        ):
-            assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is False
-        mock_stop.assert_called_once()
-        docker_run_cmd = mock_subproc.call_args_list[2][0][0]
+    def test_unfit_running_container_is_recreated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stop = Recorder.returning(None)
+        run = Recorder(_proc(0), _proc(0), _proc(0))
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder(True, False, False))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+        monkeypatch.setattr(f"{_LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is False
+        assert len(stop.calls) == 1
+        docker_run_cmd = run.calls[2][0][0]
         assert "HOLON_HOST_LOCAL_HOSTS=localhost:11434,localhost:8081" in docker_run_cmd
         assert "HOLON_PROXY_PORT=8080" in docker_run_cmd
 
@@ -156,21 +143,22 @@ class TestHostLocalContainerWiring:
         assert {"github.com", "169.254.169.254"} <= entries
         assert env["NO_PROXY"] == env["no_proxy"]
 
-    def test_unfit_running_container_fails_if_port_cannot_be_freed(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", return_value=True),
-            patch("holon_coherence.container.lifecycle.is_container_running", return_value=True),
-            patch("holon_coherence.container.lifecycle.is_container_bound_to_port", return_value=True),
-            patch("holon_coherence.container.lifecycle.container_host_local_spec", return_value="localhost:11434"),
-            patch("holon_coherence.container.lifecycle.ProxyLifecycle.stop") as mock_stop,
-            patch("time.sleep"),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_unfit_running_container_fails_if_port_cannot_be_freed(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stop = Recorder.returning(None)
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder.returning(True))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+        monkeypatch.setattr(f"{_LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+        with pytest.raises(SystemExit) as exc_info:
             ensure_proxy_running(port=8080, host_local_spec="localhost:8081")
 
         assert exc_info.value.code == 1
-        mock_stop.assert_called_once()
+        assert len(stop.calls) == 1
         captured = capsys.readouterr()
         assert "could not be freed after stopping container" in captured.err
 
@@ -182,70 +170,75 @@ class TestHostLocalContainerWiring:
 
 
 class TestProbeHostLocalReachable:
-    def test_probe_python3_success(self) -> None:
-        with patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is True
-            assert detail == ""
-            cmd = mock_run.call_args[0][0]
-            assert cmd[:4] == ["docker", "exec", CONTAINER_NAME, "python3"]
+    def test_probe_python3_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder.returning(_proc(0))
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is True
+        assert detail == ""
+        cmd = run.calls[-1][0][0]
+        assert cmd[:4] == ["docker", "exec", CONTAINER_NAME, "python3"]
 
-    def test_probe_python3_missing_falls_back_to_python(self) -> None:
-        missing_proc = MagicMock(
-            returncode=127,
+    def test_probe_python3_missing_falls_back_to_python(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        missing_proc = _proc(
+            127,
             stderr='OCI runtime exec failed: exec: "python3": executable file not found in $PATH',
             stdout="",
         )
-        success_proc = MagicMock(returncode=0, stderr="", stdout="")
-        with patch("subprocess.run", side_effect=[missing_proc, success_proc]) as mock_run:
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is True
-            assert detail == ""
-            assert mock_run.call_count == 2
-            assert mock_run.call_args_list[0][0][0][3] == "python3"
-            assert mock_run.call_args_list[1][0][0][3] == "python"
+        success_proc = _proc(0, stderr="", stdout="")
+        run = Recorder(missing_proc, success_proc)
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is True
+        assert detail == ""
+        assert len(run.calls) == 2
+        assert run.calls[0][0][0][3] == "python3"
+        assert run.calls[1][0][0][3] == "python"
 
-    def test_probe_both_interpreters_missing(self) -> None:
-        missing_proc = MagicMock(
-            returncode=126,
+    def test_probe_both_interpreters_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        missing_proc = _proc(
+            126,
             stderr='OCI runtime exec failed: unable to start container process: exec: "python": not found',
             stdout="",
         )
-        with patch("subprocess.run", return_value=missing_proc) as mock_run:
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is False
-            assert detail == "unreachable"
-            assert mock_run.call_count == 2
+        run = Recorder.returning(missing_proc)
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is False
+        assert detail == "unreachable"
+        assert len(run.calls) == 2
 
-    def test_probe_target_refused(self) -> None:
-        fail_proc = MagicMock(
-            returncode=1,
+    def test_probe_target_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fail_proc = _proc(
+            1,
             stderr="Traceback (most recent call last):\nConnectionRefusedError: [Errno 111] Connection refused\n",
             stdout="",
         )
-        with patch("subprocess.run", return_value=fail_proc) as mock_run:
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is False
-            assert "ConnectionRefusedError" in detail
-            mock_run.assert_called_once()
+        run = Recorder.returning(fail_proc)
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is False
+        assert "ConnectionRefusedError" in detail
+        assert len(run.calls) == 1
 
-    def test_probe_timeout(self) -> None:
-        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=15.0)):
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is False
-            assert detail == "probe timed out"
+    def test_probe_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(subprocess, "run", Recorder(subprocess.TimeoutExpired(cmd="docker", timeout=15.0)))
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is False
+        assert detail == "probe timed out"
 
-    def test_probe_oserror(self) -> None:
-        with patch("subprocess.run", side_effect=OSError("docker daemon not found")):
-            ok, detail = probe_host_local_reachable(8081)
-            assert ok is False
-            assert "docker daemon not found" in detail
+    def test_probe_oserror(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(subprocess, "run", Recorder(OSError("docker daemon not found")))
+        ok, detail = probe_host_local_reachable(8081)
+        assert ok is False
+        assert "docker daemon not found" in detail
 
-    def test_probe_parameterized_container_name(self) -> None:
-        with patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
-            ok, _ = probe_host_local_reachable(8081, container_name="custom-container")
-            assert ok is True
-            assert mock_run.call_args[0][0][2] == "custom-container"
+    def test_probe_parameterized_container_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder.returning(_proc(0))
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, _ = probe_host_local_reachable(8081, container_name="custom-container")
+        assert ok is True
+        assert run.calls[-1][0][0][2] == "custom-container"
 
     def test_container_gateway_probe_filters_loopback_and_bracket_strips(self) -> None:
         from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
@@ -261,9 +254,11 @@ class TestProbeHostLocalReachable:
         from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
 
         wrapper = (
-            "import sys, unittest.mock as mock\n"
-            "with mock.patch('socket.getaddrinfo', side_effect=OSError('mock DNS fail')):\n"
-            f"    exec({_CONTAINER_GATEWAY_PROBE!r})\n"
+            "import sys, socket\n"
+            "def _fail(*args, **kwargs):\n"
+            "    raise OSError('mock DNS fail')\n"
+            "socket.getaddrinfo = _fail\n"
+            f"exec({_CONTAINER_GATEWAY_PROBE!r})\n"
         )
         res = subprocess.run([sys.executable, "-c", wrapper, "8081"], capture_output=True, text=True)
         assert res.returncode == 3
@@ -273,23 +268,24 @@ class TestProbeHostLocalReachable:
         from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
 
         wrapper = (
-            "import sys, unittest.mock as mock, socket\n"
+            "import sys, socket\n"
             "mock_infos = [\n"
             "    (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.168.65.1', 0)),\n"
             "    (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.168.65.2', 0)),\n"
             "]\n"
             "calls = []\n"
+            "class _Conn:\n"
+            "    def close(self):\n"
+            "        return None\n"
             "def mock_conn(addr, timeout=3):\n"
             "    assert timeout == 3\n"
             "    calls.append(addr)\n"
             "    if addr[0] == '192.168.65.1':\n"
             "        raise OSError('Connection refused')\n"
-            "    return mock.MagicMock()\n"
-            "with (\n"
-            "    mock.patch('socket.getaddrinfo', return_value=mock_infos),\n"
-            "    mock.patch('socket.create_connection', side_effect=mock_conn),\n"
-            "):\n"
-            f"    exec({_CONTAINER_GATEWAY_PROBE!r})\n"
+            "    return _Conn()\n"
+            "socket.getaddrinfo = lambda *args, **kwargs: mock_infos\n"
+            "socket.create_connection = mock_conn\n"
+            f"exec({_CONTAINER_GATEWAY_PROBE!r})\n"
         )
         res = subprocess.run([sys.executable, "-c", wrapper, "8081"], capture_output=True, text=True)
         assert res.returncode == 0
