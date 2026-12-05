@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-MIN_STREAMING_WINDOW_SEC = 0.05
+MIN_STREAMING_WINDOW_SEC = 0.05  # why: shorter windows are socket/parse latency or a buffered burst, not real tok/s
 UNMEASURED = "unmeasured"
 DEFAULT_WIRE_LOG_DIR = ".holon/mitm_wire_logs"
 CHARS_PER_ESTIMATED_TOKEN = 4
@@ -13,6 +13,7 @@ RATE_ROUND_DIGITS = 4
 METRIC_ROUND_DIGITS = 2
 
 
+# why: unmeasured is None, never 0.0; a missing timestamp read as 0 gave ttft == 0 and 0.00 tok/s, poisoning division
 def positive_seconds(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -41,11 +42,12 @@ def compute_prefill_tps(input_tokens: Any, ttft_sec: Any) -> float | None:
     return tokens / ttft
 
 
-compute_prefill_throughput = compute_prefill_tps
+compute_prefill_throughput = compute_prefill_tps  # why: legacy and standard-vocabulary aliases for existing callers
 compute_prompt_prefill_speed = compute_prefill_tps
 
 
 def compute_tail_prefill_tps(uncached_input_tokens: Any, ttft_sec: Any) -> float | None:
+    # why: a fully KV-cached prompt has 0 uncached tokens, which is not a rate as if the model re-read the prompt
     return compute_prefill_tps(uncached_input_tokens, ttft_sec)
 
 
@@ -54,6 +56,7 @@ compute_tail_prefill_speed = compute_tail_prefill_tps
 
 
 def compute_decode_tps(output_tokens: Any, generation_sec: Any, streaming: bool = False) -> float | None:
+    # why: non-streaming headers+body share one chunk; total-ttft is ~0.001s parse time (34k-38k tok/s), so SSE only
     if not streaming:
         return None
     tokens = to_int(output_tokens)
