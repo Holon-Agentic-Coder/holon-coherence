@@ -1,5 +1,6 @@
 import contextlib
 import http.server
+import json
 import os
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -77,6 +78,16 @@ def _is_container_running_exact(container_name: str) -> bool:
     return len(ps_res.stdout.strip()) > 0
 
 
+def _inspect_host_config(container_name: str) -> dict[str, Any]:
+    inspect_res = subprocess.run(
+        ["docker", "inspect", "--format", "{{json .HostConfig}}", container_name],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return cast(dict[str, Any], json.loads(inspect_res.stdout))
+
+
 @pytest.fixture(autouse=True)
 def _require_docker() -> None:
     if not docker_available():
@@ -141,6 +152,14 @@ def test_cli_docker_wrapper_start_and_stop() -> None:
         main()
 
         assert _is_container_running_exact(sandbox_container), "Sandbox container was not detected running."
+
+        host_config = _inspect_host_config(sandbox_container)
+        assert host_config["ReadonlyRootfs"] is True
+        assert "ALL" in (host_config["CapDrop"] or [])
+        # why: Docker may normalise the option with a ":true" suffix.
+        assert any(opt.startswith("no-new-privileges") for opt in host_config["SecurityOpt"] or [])
+        assert host_config["Memory"] > 0
+        assert (host_config["PidsLimit"] or 0) > 0
 
         sys.argv = ["holon-coherence", "stop", "--name", sandbox_container]
         main()

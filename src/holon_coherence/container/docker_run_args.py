@@ -17,6 +17,14 @@ CA_PEM_FILENAME = "mitmproxy-ca.pem"
 PRIVATE_CA_KEY_FILENAMES = (CA_PEM_FILENAME, "holon-root-ca.key")
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
+CAP_DROP_ALL_ARG = "--cap-drop=ALL"
+NO_NEW_PRIVILEGES_ARG = "--security-opt=no-new-privileges"
+MEMORY_LIMIT_ARG = "--memory=1g"
+PIDS_LIMIT_ARG = "--pids-limit=512"
+READ_ONLY_ROOT_ARG = "--read-only"
+TMPFS_FLAG = "--tmpfs"
+# why: /tmp must stay writable under the read-only root; the wire-log bind mount at /tmp/wire_logs layers over it.
+TMP_TMPFS_SPEC = "/tmp:rw,nosuid,size=64m"
 
 
 def is_start_passive(passive_flag: bool = False) -> bool:
@@ -85,6 +93,18 @@ def _docker_user_args() -> list[str]:
     return ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/home/mitmproxy"]
 
 
+def _container_hardening_args() -> list[str]:
+    return [
+        CAP_DROP_ALL_ARG,
+        NO_NEW_PRIVILEGES_ARG,
+        MEMORY_LIMIT_ARG,
+        PIDS_LIMIT_ARG,
+        READ_ONLY_ROOT_ARG,
+        TMPFS_FLAG,
+        TMP_TMPFS_SPEC,
+    ]
+
+
 def _web_inspector_args(actual_web_port: int | None, env_file: str | None = None) -> list[str]:
     if actual_web_port is None:
         return []
@@ -105,6 +125,7 @@ def _build_docker_run_args(
         "run",
         "-d" if config.detach else "--rm",
         "--init",
+        *_container_hardening_args(),
         "--name",
         name,
         *docker_host_alias_args(),
