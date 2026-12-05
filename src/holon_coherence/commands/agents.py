@@ -5,9 +5,14 @@ import os
 import shutil
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any, NamedTuple, NoReturn, TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
+from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
+from holon_coherence.commands.agent_flags import RunnerFlags as RunnerFlags
+from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
+from holon_coherence.commands.agent_help import SUPPORTED_AGENTS
+from holon_coherence.commands.agent_help import _print_agent_help as _print_agent_help
+from holon_coherence.commands.agent_help import _print_run_agent_help as _print_run_agent_help
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
@@ -19,10 +24,7 @@ from holon_coherence.commands.start import (
     probe_host_local_reachable,
     report_local_llm_route,
 )
-from holon_coherence.host_local import GATEWAY_HOSTNAME
 from holon_coherence.settings import CoherenceSettings, parse_port
-
-SUPPORTED_AGENTS = ("agy", "claude", "codex", "opencode", "pi")
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {
     "agy": ["agy", "antigravity"],
@@ -31,105 +33,6 @@ AGENT_BINARY_MAP: dict[str, list[str]] = {
     "opencode": ["opencode"],
     "pi": ["pi"],
 }
-
-MIN_TCP_PORT = 1
-MAX_TCP_PORT = 65535
-
-
-class RunnerFlags(NamedTuple):
-    ephemeral: bool
-    port: int | None
-    agent_args: list[str]
-    help_requested: bool = False
-    local_llm_base: str | None = None
-    model: str | None = None
-
-
-@dataclass
-class _RunnerFlagAccumulator:
-    ephemeral: bool = False
-    port: int | None = None
-    help_requested: bool = False
-    local_llm_base: str | None = None
-    model: str | None = None
-    agent_args: list[str] = field(default_factory=list)
-
-    def to_flags(self) -> RunnerFlags:
-        return RunnerFlags(
-            self.ephemeral,
-            self.port,
-            self.agent_args,
-            help_requested=self.help_requested,
-            local_llm_base=self.local_llm_base,
-            model=self.model,
-        )
-
-
-_LOCAL_LLM_FLAGS = ("--local-llm-base", "--local-llm-endpoint")
-
-
-def _usage_error(message: str) -> NoReturn:
-    print(message, file=sys.stderr)
-    sys.exit(1)
-
-
-def _parse_flag_value(argv: list[str], idx: int, flag_name: str, error: str) -> tuple[str, int]:
-    arg = argv[idx]
-    if arg.startswith(f"{flag_name}="):
-        value = arg.split("=", 1)[1]
-        if not value:
-            _usage_error(error)
-        return value, idx + 1
-    if idx + 1 >= len(argv) or argv[idx + 1] == "--":
-        _usage_error(error)
-    return argv[idx + 1], idx + 2
-
-
-def _parse_port_flag(argv: list[str], idx: int) -> tuple[int, int]:
-    raw, next_idx = _parse_flag_value(argv, idx, "--port", "Error: Option --port requires an argument.")
-    try:
-        port = int(raw)
-    except ValueError:
-        _usage_error(f"Error: Argument to --port must be an integer, got '{raw}'.")
-    if not (MIN_TCP_PORT <= port <= MAX_TCP_PORT):
-        _usage_error(f"Error: Port must be between {MIN_TCP_PORT} and {MAX_TCP_PORT}, got {port}.")
-    return port, next_idx
-
-
-def _consume_runner_arg(argv: list[str], idx: int, acc: _RunnerFlagAccumulator) -> int:
-    arg = argv[idx]
-    flag_name = arg.split("=", 1)[0]
-    if arg == "--ephemeral":
-        acc.ephemeral = True
-        return idx + 1
-    if arg in ("--help", "-h"):
-        acc.help_requested = True
-        return idx + 1
-    if flag_name in _LOCAL_LLM_FLAGS:
-        error = f"Error: Option {flag_name} requires an argument, e.g. localhost:8081."
-        acc.local_llm_base, next_idx = _parse_flag_value(argv, idx, flag_name, error)
-        return next_idx
-    if flag_name == "--model":
-        acc.model, next_idx = _parse_flag_value(argv, idx, flag_name, "Error: Option --model requires an argument.")
-        forwarded_model_args = argv[idx:next_idx]
-        acc.agent_args.extend(forwarded_model_args)
-        return next_idx
-    if flag_name == "--port":
-        acc.port, next_idx = _parse_port_flag(argv, idx)
-        return next_idx
-    acc.agent_args.append(arg)
-    return idx + 1
-
-
-def extract_runner_flags(argv: list[str]) -> RunnerFlags:
-    acc = _RunnerFlagAccumulator()
-    idx = 0
-    while idx < len(argv):
-        if argv[idx] == "--":
-            acc.agent_args.extend(argv[idx + 1 :])
-            break
-        idx = _consume_runner_arg(argv, idx, acc)
-    return acc.to_flags()
 
 
 def resolve_agent_binary(agent_name: str) -> str | None:
@@ -322,50 +225,6 @@ def run_agent(
     )
     teardown = bool(options.get("ephemeral", False) and container_started)
     return _execute_agent_with_cleanup([binary_path, *agent_args], child_env, teardown)
-
-
-def _print_agent_help(agent_name: str) -> None:
-    print(
-        f"usage: holon-coherence {agent_name} [--ephemeral] [--port PORT] "
-        "[--model MODEL] [--local-llm-base BASE] [--local-llm-endpoint ENDPOINT] [--] [agent_args ...]\n"
-    )
-    print(f"Run {agent_name} coding agent with automated background proxy and wire optimization.\n")
-    print("positional arguments:")
-    print("  agent_args            Arguments passed directly to the agent CLI\n")
-    print("options:")
-    print("  --ephemeral           Stop and remove the proxy container when the agent exits")
-    print(f"  --port PORT           Proxy listen port (default: {DEFAULT_PROXY_PORT} or HOLON_PROXY_PORT)")
-    print("  --model MODEL         Model identifier to configure for the agent")
-    print(
-        "  --local-llm-base BASE Host-local model server (e.g. localhost:8081) to intercept\n"
-        f"                       and reroute via {GATEWAY_HOSTNAME} instead of bypassing the proxy"
-    )
-    print("  --local-llm-endpoint ENDPOINT Alias for --local-llm-base\n")
-    print("note:")
-    print("  Use '--' to pass flags directly to the underlying agent (e.g. '-- --help').")
-
-
-def _print_run_agent_help() -> None:
-    agents_str = ", ".join(sorted(set(SUPPORTED_AGENTS)))
-    print(
-        "usage: holon-coherence run-agent <agent> [--ephemeral] [--port PORT] "
-        "[--model MODEL] [--local-llm-base BASE] [--local-llm-endpoint ENDPOINT] [--] [agent_args ...]\n"
-    )
-    print("Run a coding agent with automated background proxy and wire optimization.\n")
-    print("positional arguments:")
-    print(f"  agent                 Target agent ({agents_str})")
-    print("  agent_args            Arguments passed directly to the agent CLI\n")
-    print("options:")
-    print("  --ephemeral           Stop and remove the proxy container when the agent exits")
-    print(f"  --port PORT           Proxy listen port (default: {DEFAULT_PROXY_PORT} or HOLON_PROXY_PORT)")
-    print("  --model MODEL         Model identifier to configure for the agent")
-    print(
-        "  --local-llm-base BASE Host-local model server (e.g. localhost:8081) to intercept\n"
-        f"                       and reroute via {GATEWAY_HOSTNAME} instead of bypassing the proxy"
-    )
-    print("  --local-llm-endpoint ENDPOINT Alias for --local-llm-base\n")
-    print("note:")
-    print("  Use '--' to pass flags directly to the underlying agent (e.g. '-- --help').")
 
 
 def handle(args: Any) -> int:
