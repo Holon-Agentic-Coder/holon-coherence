@@ -126,7 +126,7 @@ class HybridCacheStore:
     def _parse_normalized(norm_prompt: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return json.loads(norm_prompt)
-        except Exception:
+        except (TypeError, ValueError):
             return scrub_sensitive_data(payload)
 
     @staticmethod
@@ -181,7 +181,7 @@ class HybridCacheStore:
         scrubbed = scrub_sensitive_data(payload)
         try:
             raw_json = json.dumps(scrubbed, sort_keys=True, default=str)
-        except Exception:
+        except (TypeError, ValueError, RecursionError):
             raw_json = str(scrubbed)
         norm = _ISO_TIMESTAMP_PATTERN.sub("<TIMESTAMP>", raw_json)
         norm = _UUID_OR_HEX_HASH_PATTERN.sub("<UUID>", norm)
@@ -243,7 +243,7 @@ class HybridCacheStore:
             return set(stored_tokens.split()), stored_system_hash
         try:
             stored_payload = json.loads(stored_norm)
-        except Exception:
+        except (TypeError, ValueError):
             return None
         stored_user, stored_sys = self._extract_cache_key_parts(stored_payload)
         stored_token_set = self._tokenize(stored_user)

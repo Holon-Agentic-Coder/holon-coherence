@@ -24,7 +24,7 @@ def _translate_bridged(flow: Any, resp_data: dict[str, Any]) -> Any:
         gemini_data = translate_openai_to_gemini_response(resp_data)
         flow.response.set_text(json.dumps(gemini_data))
         return gemini_data
-    except Exception as exc:
+    except Exception as exc:  # why: a failed Gemini translation falls back to the raw response
         logger.debug("Failed translating bridged Gemini response: %s", exc)
         return resp_data
 

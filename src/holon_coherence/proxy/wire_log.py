@@ -142,7 +142,7 @@ def shutdown_wire_logs(wait: bool = True, timeout: float = 5.0) -> None:
         if _wire_log_executor is not None and not getattr(_wire_log_executor, "_shutdown", False):
             try:
                 _wire_log_executor.shutdown(wait=wait)
-            except Exception as exc:
+            except Exception as exc:  # why: executor shutdown errors must not block teardown
                 logger.debug("Error shutting down wire log executor: %s", exc)
             _wire_log_executor = None
 

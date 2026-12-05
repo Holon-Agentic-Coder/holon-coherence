@@ -14,7 +14,7 @@ def parse_request_body(ctx: RequestContext) -> Outcome:
         content = ctx.flow.request.get_text()
         if content:
             ctx.data = json.loads(content)
-    except Exception as exc:
+    except Exception as exc:  # why: an unparseable request must still be proxied
         logger.debug("Non-JSON or unparseable request body for endpoint %s: %s", ctx.url, exc)
     return Outcome.CONTINUE
 

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -59,19 +60,18 @@ __all__ = [
 
 def set_proxy_mode(mode: str, port: int = 8080, wire_log_dir: str | None = None) -> bool:
     try:
-        url = f"http://127.0.0.1:{port}/holon/api/mode"
         payload: dict[str, Any] = {"mode": mode}
         if wire_log_dir:
             payload["wire_log_dir"] = wire_log_dir
         req = urllib.request.Request(
-            url,
+            f"http://127.0.0.1:{port}/holon/api/mode",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=PROXY_MODE_TIMEOUT_SECONDS) as resp:
             return resp.status == 200
-    except Exception:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return False
 
 
@@ -335,7 +335,7 @@ def handle_ab_test(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error loading trace transactions: {exc}", file=sys.stderr)
         return 1
-    except Exception as exc:
+    except Exception as exc:  # why: CLI top level reports any benchmark failure as exit 1
         print(f"Error during A/B benchmark execution: {exc}", file=sys.stderr)
         return 1
 

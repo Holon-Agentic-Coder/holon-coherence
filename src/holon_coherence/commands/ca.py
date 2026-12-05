@@ -51,7 +51,7 @@ def find_system_ca_bundle() -> str | None:
         if os.path.isfile(c_path):
             return c_path
     except ImportError:
-        pass
+        logger.debug("certifi is not installed; falling back to system CA bundle paths")
 
     for path in SYSTEM_CA_BUNDLE_CANDIDATE_PATHS:
         if os.path.isfile(path):

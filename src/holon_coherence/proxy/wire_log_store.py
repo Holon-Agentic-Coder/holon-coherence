@@ -47,7 +47,7 @@ def _write_turn_file(record: dict[str, Any], turn_path: str) -> None:
         os.replace(tmp_path, turn_path)
         with contextlib.suppress(OSError):
             os.chmod(turn_path, OWNER_ONLY_FILE_MODE)
-    except Exception:
+    except Exception:  # why: remove the temp file on any failure, then re-raise
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)
         raise
@@ -108,5 +108,5 @@ def persist_transaction(record: dict[str, Any], wire_log_dir: str) -> None:
         _append_transaction_line(record, os.path.join(wire_log_dir, TRANSACTIONS_FILENAME))
         _prune_oldest_turn_files(wire_log_dir, turn_filename)
         _rotate_transactions_jsonl(wire_log_dir)
-    except Exception as exc:
+    except Exception as exc:  # why: persisting telemetry must never fail the request
         logger.warning("Failed to persist wire log transaction: %s", exc)

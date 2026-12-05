@@ -45,6 +45,7 @@ ALLOWED_PYTHON_COMMENT_PREFIXES = (
     "# -*-",
     "# vim:",
     "# SPDX-License-Identifier:",
+    "# why: ",
 )
 
 ALLOWED_BUILD_DIRECTIVE_PREFIXES = (
@@ -236,15 +237,19 @@ def test_github_yaml_file_has_no_disallowed_comments(rel_path: str) -> None:
 
 
 def test_self_doc_classifiers_detect_violations_and_allow_pragmas() -> None:
-    py_bad = '"""module doc"""\ndef f():\n    """fn doc"""\n    x = 1  # explanatory\n    #! not line 1\n    return x\n'
+    py_bad = (
+        '"""module doc"""\ndef f():\n    """fn doc"""\n    x = 1  # explanatory\n    #! not line 1\n'
+        "    w = 3  # whyx\n    return x\n"
+    )
     assert len(_find_python_docstring_violations(py_bad, "sample.py")) == 2
-    assert len(_find_python_comment_violations(py_bad, "sample.py")) == 2
+    assert len(_find_python_comment_violations(py_bad, "sample.py")) == 3
 
     py_good = (
         "#!/usr/bin/env python3\n"
         "x = '# not a comment'  # noqa: E501\n"
         "y = 1  # type: ignore[assignment]\n"
         "z = 2  # pragma: no cover\n"
+        "w = 3  # why: reason\n"
     )
     assert _find_python_docstring_violations(py_good, "ok.py") == []
     assert _find_python_comment_violations(py_good, "ok.py") == []

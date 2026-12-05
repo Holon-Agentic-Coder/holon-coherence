@@ -39,7 +39,7 @@ def _delta(raw_req: Any, cleaned_req: Any, clean_res: Any) -> dict[str, int]:
     try:
         raw_chars = len(json.dumps(raw_req)) if raw_req else 0
         cleaned_chars = len(json.dumps(cleaned_req)) if cleaned_req else 0
-    except Exception:
+    except (TypeError, ValueError, RecursionError):
         raw_chars = 0
         cleaned_chars = 0
     if not clean_res:

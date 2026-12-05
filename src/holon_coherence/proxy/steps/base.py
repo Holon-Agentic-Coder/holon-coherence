@@ -133,5 +133,5 @@ def run_guarded(steps: Iterable[StepSpec], ctx: Any, policy: ErrorPolicy) -> Non
             _log_failure(policy, ctx, exc)
         else:
             logger.debug(policy.json_message, ctx.url, exc)
-    except Exception as exc:
+    except Exception as exc:  # why: one failing step must not crash the proxy
         _log_failure(policy, ctx, exc)
