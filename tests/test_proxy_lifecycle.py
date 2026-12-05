@@ -58,10 +58,6 @@ class _AlwaysRaises:
         raise self.error
 
 
-def _always_raises(error: BaseException) -> _AlwaysRaises:
-    return _AlwaysRaises(error)
-
-
 def _stub_docker_ready(monkeypatch: pytest.MonkeyPatch, port_in_use: object, container_running: object) -> None:
     monkeypatch.setattr(f"{LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
     monkeypatch.setattr(f"{LIFECYCLE}.is_port_in_use", port_in_use)
@@ -137,7 +133,7 @@ class TestProxyLifecycleCA:
         assert cert == str(other / CA_CERT_FILENAME)
 
     def test_generation_failure_is_not_fatal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", _always_raises(RuntimeError("no openssl")))
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", _AlwaysRaises(RuntimeError("no openssl")))
         cert, _pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
         assert cert.endswith(CA_CERT_FILENAME)
 
@@ -157,7 +153,7 @@ class TestProxyLifecycleWaitUntilReady:
         running = Recorder(True, False)
         monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", running)
         monkeypatch.setattr(
-            f"{LIFECYCLE}._urlopen_no_proxy", _always_raises(urllib.error.URLError(ConnectionRefusedError()))
+            f"{LIFECYCLE}._urlopen_no_proxy", _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
         )
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).wait_until_ready() is False
@@ -172,7 +168,7 @@ class TestProxyLifecycleWaitUntilReady:
             clock[0] += seconds
 
         fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=fake_sleep)
-        urlopen = _always_raises(urllib.error.URLError(ConnectionRefusedError()))
+        urlopen = _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
         monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
         monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(f"{LIFECYCLE}.time", fake_time)
@@ -387,7 +383,7 @@ class TestProxyLifecycleLaunchAndServe:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         error = subprocess.CalledProcessError(125, ["docker", "run"])
-        monkeypatch.setattr(subprocess, "run", _always_raises(error))
+        monkeypatch.setattr(subprocess, "run", _AlwaysRaises(error))
         with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle(_config(tmp_path, port=8085)).launch()
         assert exc_info.value.code == 1
@@ -469,7 +465,7 @@ class TestProxyLifecycleStop:
         assert "Failed to remove container: permission denied" in capsys.readouterr().out
 
     def test_missing_docker_binary(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _always_raises(OSError("docker not found")))
+        monkeypatch.setattr(subprocess, "run", _AlwaysRaises(OSError("docker not found")))
         assert ProxyLifecycle().stop() is False
 
 
