@@ -54,13 +54,11 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 module = [
-    "tests.commands.test_start",
     "tests.commands.test_stop",
     "tests.proxy.test_addon_pipeline_parity",
     "tests.test_ab_testing_domain",
     "tests.test_coherence",
     "tests.test_metrics_aggregation",
-    "tests.test_mitm_addon",
     "tests.test_mitm_addon_lifecycle",
     "tests.test_mitm_addon_sse",
 ]
