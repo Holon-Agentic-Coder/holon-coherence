@@ -58,6 +58,8 @@ ALLOWED_BUILD_DIRECTIVE_PREFIXES = (
     "# SPDX-License-Identifier:",
 )
 
+ALLOWED_OWN_LINE_COMMENT_PREFIXES = (*ALLOWED_BUILD_DIRECTIVE_PREFIXES, "# why: ")
+
 ALLOWED_YAML_INLINE_COMMENT_PREFIXES = (*ALLOWED_BUILD_DIRECTIVE_PREFIXES, "# why: ")
 
 YAML_BLOCK_SCALAR_MARKERS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
@@ -132,17 +134,17 @@ def _find_python_comment_violations(source: str, rel_path: str) -> list[str]:
     return violations
 
 
-def _is_allowed_build_directive(stripped: str, line_no: int) -> bool:
+def _is_allowed_own_line_comment(stripped: str, line_no: int) -> bool:
     if line_no == 1 and stripped.startswith("#!"):
         return True
-    return stripped.startswith(ALLOWED_BUILD_DIRECTIVE_PREFIXES)
+    return stripped.startswith(ALLOWED_OWN_LINE_COMMENT_PREFIXES)
 
 
 def _find_build_comment_violations(source: str, rel_path: str) -> list[str]:
     violations: list[str] = []
     for line_no, line in enumerate(source.splitlines(), start=1):
         stripped = line.lstrip()
-        if stripped.startswith(("#", "//", "/*")) and not _is_allowed_build_directive(stripped, line_no):
+        if stripped.startswith(("#", "//", "/*")) and not _is_allowed_own_line_comment(stripped, line_no):
             violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
     return violations
 
@@ -182,7 +184,7 @@ def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
         if block_indent is not None and stripped and indent <= block_indent:
             block_indent = None
         if stripped.startswith("#"):
-            if not _is_allowed_build_directive(stripped, line_no):
+            if not _is_allowed_own_line_comment(stripped, line_no):
                 violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
             continue
         if block_indent is not None or not stripped:
@@ -269,20 +271,69 @@ def test_self_doc_classifiers_detect_violations_and_allow_pragmas() -> None:
         "# header comment\n"
         "permissions:\n"
         "  actions: read # inline comment\n"
-        "# why: v7\n"
         "  contents: read # whyv7\n"
         "steps:\n"
         "  - run: |\n"
         "      # shell comment\n"
         "      echo ok\n"
     )
-    assert len(_find_yaml_comment_violations(yaml_bad, "wf.yml")) == 5
+    assert len(_find_yaml_comment_violations(yaml_bad, "wf.yml")) == 4
 
     yaml_good = 'name: "CI # literal"\nsteps:\n  - run: |\n      if [ "$#" -eq 0 ]; then echo "ok # literal"; fi\n'
     assert _find_yaml_comment_violations(yaml_good, "wf.yml") == []
 
     yaml_pinned = "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # why: v7\n"
     assert _find_yaml_comment_violations(yaml_pinned, "wf.yml") == []
+
+
+def test_own_line_why_in_makefile() -> None:
+    makefile_good = "# why: the image tag is pinned upstream\nall:\n\techo ok\n"
+    assert _find_build_comment_violations(makefile_good, "Makefile") == []
+    assert _find_build_comment_violations(makefile_good, "config/config.mk") == []
+    assert len(_find_build_comment_violations("# builds everything\nall:\n", "Makefile")) == 1
+
+
+def test_own_line_why_in_dockerfile() -> None:
+    dockerfile_good = "# syntax=docker/dockerfile:1\n# why: pip needs the build toolchain\nFROM python:3.12\n"
+    assert _find_build_comment_violations(dockerfile_good, "Dockerfile") == []
+    assert len(_find_build_comment_violations("FROM python:3.12\n# install dependencies\n", "Dockerfile")) == 1
+
+
+def test_own_line_why_in_shell_script() -> None:
+    shell_good = (
+        "#!/usr/bin/env bash\n# why: buildx is absent on older hosts\n  # why: indented reason\ndocker build .\n"
+    )
+    assert _find_build_comment_violations(shell_good, "build.sh") == []
+    assert len(_find_build_comment_violations("#!/usr/bin/env bash\n# build the image\n", "build.sh")) == 1
+
+    bake_good = '# why: target is fixed by the registry\ntarget "x" {}\n'
+    assert _find_build_comment_violations(bake_good, "docker-bake.hcl") == []
+    assert len(_find_build_comment_violations("// why: x\n", "docker-bake.hcl")) == 1
+
+
+def test_own_line_why_in_github_yaml() -> None:
+    yaml_good = (
+        "on: push # why: reason\n"
+        "jobs:\n"
+        "  # why: one job keeps the gate cheap\n"
+        "  test:\n"
+        "    steps:\n"
+        "      - run: |\n"
+        "          # why: the cache dir must exist first\n"
+        "          mkdir -p .cache\n"
+    )
+    assert _find_yaml_comment_violations(yaml_good, ".github/workflows/wf.yml") == []
+    assert _find_yaml_comment_violations(yaml_good, ".github/actions/x/action.yml") == []
+
+    assert len(_find_yaml_comment_violations("jobs:\n  # run the tests\n  test: {}\n", "wf.yml")) == 1
+    block_bad = "steps:\n  - run: |\n      # explain the step\n      echo ok\n"
+    assert len(_find_yaml_comment_violations(block_bad, "wf.yml")) == 1
+
+
+@pytest.mark.parametrize("bad", ["# whyx reason", "# why:x", "# why:", "#why: x"])
+def test_own_line_why_prefix_stays_strict(bad: str) -> None:
+    assert len(_find_build_comment_violations(f"{bad}\n", "Makefile")) == 1
+    assert len(_find_yaml_comment_violations(f"on: push\n{bad}\n", "wf.yml")) == 1
 
 
 def test_repo_self_doc_is_the_sole_self_doc_test_file() -> None:
