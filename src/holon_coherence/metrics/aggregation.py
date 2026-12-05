@@ -34,6 +34,8 @@ def _milliseconds_to_seconds(value: Any) -> float | None:
 
 
 def _stored_rate(stored: Any, derived: float | None) -> float | None:
+    # why: a stored 0.0 or unusable rate is unmeasured under the rate contract and must not be re-derived;
+    # why: only a missing or null rate falls back to derived, so legacy wire-log records still report prefill speed
     if stored is not None and not isinstance(stored, bool):
         return positive_rate(stored)
     return derived
