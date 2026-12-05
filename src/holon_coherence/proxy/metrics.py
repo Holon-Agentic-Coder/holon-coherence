@@ -13,6 +13,21 @@ from holon_coherence.metrics_math import (
 __all__ = ["CumulativeMetrics"]
 
 
+def _with_throughput_aliases(core: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for key, value in core.items():
+        summary[key] = value
+        if key == "latest_prefill_tps":
+            summary["latest_prefill_throughput_tps"] = value
+        elif key == "avg_tail_prefill_tps":
+            summary["avg_tail_prefill_throughput_tps"] = value
+        elif key == "latest_tail_prefill_tps":
+            summary["latest_tail_prefill_throughput_tps"] = value
+            summary["avg_prompt_prefill_speed_tps"] = core["avg_prefill_throughput_tps"]
+            summary["avg_tail_prefill_speed_tps"] = core["avg_tail_prefill_tps"]
+    return summary
+
+
 @dataclass
 class CumulativeMetrics(MetricsAccumulator):
     total_turns: int = 0
@@ -91,15 +106,4 @@ class CumulativeMetrics(MetricsAccumulator):
     def to_dict(self) -> dict[str, Any]:
         with self._lock:
             core = self.core_summary(total_turns=self.total_turns, tokens_reduced=self.tokens_reduced)
-            summary: dict[str, Any] = {}
-            for key, value in core.items():
-                summary[key] = value
-                if key == "latest_prefill_tps":
-                    summary["latest_prefill_throughput_tps"] = value
-                elif key == "avg_tail_prefill_tps":
-                    summary["avg_tail_prefill_throughput_tps"] = value
-                elif key == "latest_tail_prefill_tps":
-                    summary["latest_tail_prefill_throughput_tps"] = value
-                    summary["avg_prompt_prefill_speed_tps"] = core["avg_prefill_throughput_tps"]
-                    summary["avg_tail_prefill_speed_tps"] = core["avg_tail_prefill_tps"]
-            return summary
+            return _with_throughput_aliases(core)

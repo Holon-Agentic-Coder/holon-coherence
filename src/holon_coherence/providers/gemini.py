@@ -194,29 +194,32 @@ def _process_gemini_candidate_len(cand: Any) -> int:
     return sum(_process_gemini_part_len(p) for p in parts)
 
 
+def _process_gemini_parts(parts: list[Any], accumulated: list[str]) -> int:
+    added_len = 0
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get("text"), str):
+            accumulated.append(part["text"])
+            added_len += len(part["text"])
+        fc = part.get("functionCall")
+        if isinstance(fc, dict):
+            serialized = json.dumps(fc)
+            accumulated.append(serialized)
+            added_len += len(serialized)
+    return added_len
+
+
 def _process_gemini_candidates(
     candidates: list[Any],
     accumulated: list[str],
 ) -> int:
     added_len = 0
     for cand in candidates:
-        if not isinstance(cand, dict):
-            continue
-        content = cand.get("content")
-        if isinstance(content, dict):
-            parts = content.get("parts")
-            if isinstance(parts, list):
-                for part in parts:
-                    if not isinstance(part, dict):
-                        continue
-                    if "text" in part and isinstance(part["text"], str):
-                        accumulated.append(part["text"])
-                        added_len += len(part["text"])
-                    fc = part.get("functionCall")
-                    if isinstance(fc, dict):
-                        serialized = json.dumps(fc)
-                        accumulated.append(serialized)
-                        added_len += len(serialized)
+        content = cand.get("content") if isinstance(cand, dict) else None
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if isinstance(parts, list):
+            added_len += _process_gemini_parts(parts, accumulated)
     return added_len
 
 
@@ -252,17 +255,14 @@ def _extract_gemini_system_prompt(payload: dict[str, Any]) -> str:
         return ""
     if isinstance(system_val, str):
         return system_val.strip()
+    if not isinstance(system_val, dict):
+        return ""
+    parts = system_val.get("parts", [])
     texts: list[str] = []
-    if isinstance(system_val, dict):
-        parts = system_val.get("parts", [])
-        if isinstance(parts, list):
-            for part in parts:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    texts.append(part["text"])
-                elif isinstance(part, str):
-                    texts.append(part)
-        elif isinstance(system_val.get("text"), str):
-            texts.append(system_val["text"])
+    if isinstance(parts, list):
+        texts = _user_part_texts(parts)
+    elif isinstance(system_val.get("text"), str):
+        texts = [system_val["text"]]
     return " ".join(texts).strip()
 
 

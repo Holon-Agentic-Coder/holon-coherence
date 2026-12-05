@@ -76,12 +76,10 @@ def scan_unified_diff(diff_text: str) -> list[Finding]:
             current_file = None
         elif line.startswith("+++ "):
             current_file = _extract_diff_target(line)
-        elif line.startswith("@@ "):
-            match = _HUNK_HEADER_RE.match(line)
-            if match:
-                remaining_old = int(match.group(2)) if match.group(2) is not None else 1
-                line_number = int(match.group(3))
-                remaining_new = int(match.group(4)) if match.group(4) is not None else 1
+        elif line.startswith("@@ ") and (match := _HUNK_HEADER_RE.match(line)):
+            remaining_old = int(match.group(2)) if match.group(2) is not None else 1
+            line_number = int(match.group(3))
+            remaining_new = int(match.group(4)) if match.group(4) is not None else 1
     return findings
 
 

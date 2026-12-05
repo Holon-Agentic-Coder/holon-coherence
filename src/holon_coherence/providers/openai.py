@@ -224,33 +224,33 @@ def _parse_openai_usage(usage: dict[str, Any]) -> tuple[int, int, int, int]:
     return inp, out, cached, reasoning
 
 
+def _text_of(item: Any) -> str | None:
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict) and isinstance(item.get("text"), str):
+        return item["text"]
+    return None
+
+
+def _collect_texts(items: list[Any]) -> list[str]:
+    return [text for item in items if (text := _text_of(item)) is not None]
+
+
 def _extract_messages_system_texts(messages: list[Any]) -> list[str]:
     texts: list[str] = []
     for msg in messages:
-        if isinstance(msg, dict) and msg.get("role") == "system":
-            content = msg.get("content")
-            if isinstance(content, str):
-                texts.append(content)
-            elif isinstance(content, list):
-                for item in content:
-                    if isinstance(item, str):
-                        texts.append(item)
-                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                        texts.append(item["text"])
+        if not isinstance(msg, dict) or msg.get("role") != "system":
+            continue
+        texts.extend(_extract_top_system_texts(msg.get("content")))
     return texts
 
 
 def _extract_top_system_texts(system_val: Any) -> list[str]:
-    texts: list[str] = []
     if isinstance(system_val, str):
-        texts.append(system_val)
-    elif isinstance(system_val, list):
-        for item in system_val:
-            if isinstance(item, str):
-                texts.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                texts.append(item["text"])
-    return texts
+        return [system_val]
+    if isinstance(system_val, list):
+        return _collect_texts(system_val)
+    return []
 
 
 def _extract_openai_system_prompt(payload: dict[str, Any]) -> str:
