@@ -2,6 +2,7 @@ import os
 import stat
 import sys
 import tempfile
+from typing import Any, cast
 
 import pytest
 
@@ -15,7 +16,7 @@ from holon_coherence import (
 
 
 def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict]:
-    messages = [{"role": "user", "content": "Start session"}]
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "Start session"}]
     for turn_index in range(1, 23, 2):
         messages.append({"role": "assistant", "content": f"Running step {turn_index}"})
         messages.append(
@@ -93,7 +94,7 @@ def test_hybrid_cache_exact_and_normalize() -> None:
             "model": "gemini-3.8-flash-high",
             "messages": [{"role": "user", "content": "Explain architecture."}],
         }
-        cache.put(payload, "Architectural RFC details", provider="gemini")
+        cache.put(payload, cast(dict[str, Any], "Architectural RFC details"), provider="gemini")
         retrieved = cache.get(payload, provider="gemini")
         assert retrieved == "Architectural RFC details"
 
@@ -335,7 +336,7 @@ def test_session_wide_tool_deduplication_openai() -> None:
     cleaner = JSONContextCleaner(enable_deduplication=True, max_turns=60)
     build_line = "Compiling src/core.rs...\nFinished release [optimized] target(s) in 2.34s\n"
     build_log = build_line * 10
-    messages = [{"role": "user", "content": "Execute build"}]
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "Execute build"}]
 
     for i in range(1, 21, 2):
         messages.append(
@@ -398,7 +399,7 @@ def test_deduplication_disabled_openai_and_gemini() -> None:
 
     build_line = "Compiling src/core.rs...\nFinished release [optimized] target(s) in 2.34s\n"
     build_log = build_line * 10
-    openai_messages = [{"role": "user", "content": "Execute build"}]
+    openai_messages: list[dict[str, Any]] = [{"role": "user", "content": "Execute build"}]
     for i in range(1, 11, 2):
         openai_messages.append(
             {

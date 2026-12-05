@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import pytest
 
@@ -155,7 +156,7 @@ class TestTokenCountsAndHelpers:
         counts = TokenCounts(10, 20, 30, cache_creation_tokens=5, reasoning_tokens=7)
         assert counts == (10, 20, 30)
         assert tuple(counts) == (10, 20, 30)
-        assert counts.cache_creation_tokens == 5 and counts.reasoning_tokens == 7
+        assert cast(TokenCounts, counts).cache_creation_tokens == 5 and cast(TokenCounts, counts).reasoning_tokens == 7
 
     def test_token_counts_defaults_optional_fields(self) -> None:
         counts = TokenCounts(1, 2, 3)
@@ -244,7 +245,7 @@ class TestSSETokenCountsOpenAI:
         assert counts.reasoning_tokens == 9
 
     def test_usage_arriving_only_in_the_final_frame_is_still_counted(self) -> None:
-        frames = [{"choices": [{"delta": {"content": f"tok{i} "}}]} for i in range(5)]
+        frames: list[dict[str, Any]] = [{"choices": [{"delta": {"content": f"tok{i} "}}]} for i in range(5)]
         frames.append(
             {
                 "choices": [],
@@ -379,7 +380,7 @@ class TestScrubbing:
 
     @pytest.mark.parametrize("value", ["", None, 42])
     def test_non_string_and_empty_pass_through(self, value: object) -> None:
-        assert scrub_string(value) == value
+        assert scrub_string(cast(str, value)) == value
 
 
 class TestScrubHeaders:
@@ -495,12 +496,13 @@ class TestNonStreamingTokenCounts:
         assert counts.output_tokens == 80 // 4
 
     def test_unparseable_response_never_raises(self) -> None:
+        resp: Any
         for resp in ({"usage": "not-a-dict"}, {"usage": [1, 2]}, [], None):
             counts = extract_token_counts({}, resp, "anthropic")
             assert len(tuple(counts)) == 3
 
     def test_non_streaming_and_stream_paths_agree_on_the_same_numbers(self) -> None:
-        req = {}
+        req: dict[str, Any] = {}
         json_resp = {
             "usage": {"prompt_tokens": 55, "completion_tokens": 17, "prompt_tokens_details": {"cached_tokens": 5}}
         }
