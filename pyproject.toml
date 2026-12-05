@@ -52,19 +52,6 @@ mypy_path = "src"
 explicit_package_bases = true
 files = ["src", "tests"]
 
-[[tool.mypy.overrides]]
-module = [
-    "tests.commands.test_stop",
-    "tests.proxy.test_addon_pipeline_parity",
-    "tests.test_ab_testing_domain",
-    "tests.test_coherence",
-    "tests.test_metrics_aggregation",
-    "tests.test_mitm_addon_lifecycle",
-    "tests.test_mitm_addon_sse",
-]
-ignore_errors = true
-
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/holon_coherence"]
 
