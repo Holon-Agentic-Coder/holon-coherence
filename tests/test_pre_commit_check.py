@@ -17,21 +17,7 @@ from scripts.pre_commit_check import (
     mask_secret,
     scan_file,
 )
-
-
-class _Recorder:
-    def __init__(self, *results: object) -> None:
-        self._results = list(results)
-        self.calls: list[tuple[tuple, dict]] = []
-
-    def __call__(self, *args: object, **kwargs: object) -> object:
-        self.calls.append((args, kwargs))
-        if not self._results:
-            raise AssertionError(f"unexpected extra call: {args!r} {kwargs!r}")
-        result = self._results.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
+from tests.recorder import Recorder
 
 
 def test_is_disallowed_path():
@@ -136,7 +122,7 @@ def test_main_with_arguments(tmp_path: pathlib.Path):
 
 
 def test_main_empty_staged_files(monkeypatch: pytest.MonkeyPatch):
-    get_staged = _Recorder([])
+    get_staged = Recorder([])
     monkeypatch.setattr("scripts.pre_commit_check.get_staged_files", get_staged)
     assert main([]) == 0
 
@@ -163,7 +149,7 @@ def test_should_check_module_budgets(tmp_path: pathlib.Path):
 
 
 def test_run_module_budget_check_prints_notices_and_returns_errors(capsys, monkeypatch: pytest.MonkeyPatch):
-    check = _Recorder((["src/app/mod.py: 205 > 200 lines"], ["Ratchet notice: src/app/old.py"]))
+    check = Recorder((["src/app/mod.py: 205 > 200 lines"], ["Ratchet notice: src/app/old.py"]))
     monkeypatch.setattr("scripts.check_module_budgets.check_repo_budgets", check)
     errors = _run_module_budget_check()
     assert check.calls == [((REPO_ROOT,), {})]
@@ -177,22 +163,22 @@ def test_main_propagates_module_budget_failures_and_skips_unrelated(
     unrelated = tmp_path / "clean.py"
     unrelated.write_text('print("ok")\n', encoding="utf-8")
     with monkeypatch.context() as m:
-        budget = _Recorder(["budget failure"])
+        budget = Recorder(["budget failure"])
         m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main([str(unrelated)]) == 0
         assert budget.calls == []
 
     with monkeypatch.context() as m:
-        m.setattr("scripts.pre_commit_check.scan_file", _Recorder([]))
-        budget = _Recorder(["src/app/mod.py: 205 > 200 lines"])
+        m.setattr("scripts.pre_commit_check.scan_file", Recorder([]))
+        budget = Recorder(["src/app/mod.py: 205 > 200 lines"])
         m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main(["src/app/mod.py"]) == 1
         assert budget.calls == [((), {})]
     assert "src/app/mod.py: 205 > 200 lines" in capsys.readouterr().out
 
     with monkeypatch.context() as m:
-        m.setattr("scripts.pre_commit_check.scan_file", _Recorder([]))
-        budget = _Recorder([])
+        m.setattr("scripts.pre_commit_check.scan_file", Recorder([]))
+        budget = Recorder([])
         m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main([BUDGET_CONFIG_REL_PATH]) == 0
         assert budget.calls == [((), {})]

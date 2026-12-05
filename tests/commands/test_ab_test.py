@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +14,7 @@ from holon_coherence.commands.ab_test import (
     register,
     run_workload_ab_test,
 )
+from tests.recorder import Recorder
 
 
 def test_register_ab_test():
@@ -81,7 +82,7 @@ def test_handle_ab_test_invalid_fail_under(capsys):
     assert "must be a valid float" in err
 
 
-def test_handle_ab_test_success_workload(capsys):
+def test_handle_ab_test_success_workload(capsys, monkeypatch: pytest.MonkeyPatch):
     args = argparse.Namespace(
         command="ab-test",
         workload_cmd="echo run",
@@ -99,14 +100,14 @@ def test_handle_ab_test_success_workload(capsys):
         passed_threshold=True,
         semantic_parity_verified=True,
     )
-    with patch("holon_coherence.commands.ab_test.run_workload_ab_test", return_value=mock_scorecard):
-        res = handle(args)
-        assert res == 0
-        out = capsys.readouterr().out
-        assert '"token_reduction_pct": 25.0' in out
+    monkeypatch.setattr("holon_coherence.commands.ab_test.run_workload_ab_test", lambda *a, **k: mock_scorecard)
+    res = handle(args)
+    assert res == 0
+    out = capsys.readouterr().out
+    assert '"token_reduction_pct": 25.0' in out
 
 
-def test_run_workload_ab_test_cleans_up_temp_dirs_on_success():
+def test_run_workload_ab_test_cleans_up_temp_dirs_on_success(monkeypatch: pytest.MonkeyPatch):
     captured_dirs: list[Path] = []
     mock_scorecard = ABComparisonScorecard(
         total_turns=1,
@@ -120,16 +121,14 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_success():
         wire_dir = Path(env["WIRE_LOG_DIR"])
         assert wire_dir.is_dir()
         captured_dirs.append(wire_dir)
-        return MagicMock(returncode=0)
+        return SimpleNamespace(returncode=0)
 
-    with (
-        patch("holon_coherence.commands.runner.build_proxy_env", return_value={}),
-        patch("holon_coherence.commands.ab_test.set_proxy_mode", return_value=True),
-        patch("holon_coherence.commands.ab_test.subprocess.run", side_effect=fake_run),
-        patch("holon_coherence.commands.ab_test.load_transactions_from_path", return_value=[]),
-        patch("holon_coherence.commands.ab_test.evaluate_runs", return_value=mock_scorecard),
-    ):
-        result = run_workload_ab_test(ABRunConfig(command="echo ok"))
+    monkeypatch.setattr("holon_coherence.commands.runner.build_proxy_env", lambda *a, **k: {})
+    monkeypatch.setattr("holon_coherence.commands.ab_test.set_proxy_mode", lambda *a, **k: True)
+    monkeypatch.setattr("holon_coherence.commands.ab_test.subprocess.run", fake_run)
+    monkeypatch.setattr("holon_coherence.commands.ab_test.load_transactions_from_path", lambda *a, **k: [])
+    monkeypatch.setattr("holon_coherence.commands.ab_test.evaluate_runs", lambda *a, **k: mock_scorecard)
+    result = run_workload_ab_test(ABRunConfig(command="echo ok"))
 
     assert result is mock_scorecard
     assert len(captured_dirs) == 2
@@ -143,7 +142,7 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_success():
     assert not session_dir.exists()
 
 
-def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception():
+def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception(monkeypatch: pytest.MonkeyPatch):
     captured_dirs: list[Path] = []
 
     def fake_run(_cmd, *, shell, env):
@@ -153,15 +152,16 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception():
         captured_dirs.append(wire_dir)
         raise RuntimeError("workload crashed")
 
-    with (
-        patch("holon_coherence.commands.runner.build_proxy_env", return_value={}),
-        patch("holon_coherence.commands.ab_test.set_proxy_mode", return_value=True),
-        patch("holon_coherence.commands.ab_test.subprocess.run", side_effect=fake_run),
-        patch("holon_coherence.commands.ab_test.load_transactions_from_path", return_value=[]),
-        patch("holon_coherence.commands.ab_test.evaluate_runs"),
-        pytest.raises(RuntimeError, match="workload crashed"),
-    ):
+    evaluate = Recorder()
+    monkeypatch.setattr("holon_coherence.commands.runner.build_proxy_env", lambda *a, **k: {})
+    monkeypatch.setattr("holon_coherence.commands.ab_test.set_proxy_mode", lambda *a, **k: True)
+    monkeypatch.setattr("holon_coherence.commands.ab_test.subprocess.run", fake_run)
+    monkeypatch.setattr("holon_coherence.commands.ab_test.load_transactions_from_path", lambda *a, **k: [])
+    monkeypatch.setattr("holon_coherence.commands.ab_test.evaluate_runs", evaluate)
+    with pytest.raises(RuntimeError, match="workload crashed"):
         run_workload_ab_test(ABRunConfig(command="echo fail"))
+
+    assert evaluate.calls == []
 
     assert len(captured_dirs) == 1
     wire_dir = captured_dirs[0]

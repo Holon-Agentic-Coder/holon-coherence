@@ -3,8 +3,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from holon_coherence.commands.ca import (
     register,
 )
 from holon_coherence.settings import CoherenceSettings
+from tests.recorder import Recorder
 
 
 class TestFindSystemCABundle:
@@ -54,17 +56,20 @@ class TestFindSystemCABundle:
         ssl_ca = tmp_path / "ssl-ca.pem"
         ssl_ca.write_text("ssl")
 
-        mock_paths = MagicMock(cafile=str(ssl_ca))
-        with patch("ssl.get_default_verify_paths", return_value=mock_paths):
-            assert find_system_ca_bundle() == str(ssl_ca)
+        mock_paths = SimpleNamespace(cafile=str(ssl_ca))
+        monkeypatch.setattr("ssl.get_default_verify_paths", lambda: mock_paths)
+        assert find_system_ca_bundle() == str(ssl_ca)
 
-    def test_find_system_ca_bundle_uses_explicit_settings(self, tmp_path: Path) -> None:
+    def test_find_system_ca_bundle_uses_explicit_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         cert = tmp_path / "curl-cert.pem"
         cert.write_text("curl")
         explicit = CoherenceSettings(curl_ca_bundle=str(cert))
-        with patch("holon_coherence.commands.ca.CoherenceSettings.from_env", return_value=explicit) as mock_from_env:
-            assert find_system_ca_bundle() == str(cert)
-        mock_from_env.assert_called_once_with()
+        from_env = Recorder(explicit)
+        monkeypatch.setattr("holon_coherence.commands.ca.CoherenceSettings.from_env", from_env)
+        assert find_system_ca_bundle() == str(cert)
+        assert from_env.calls == [((), {})]
 
     def test_find_system_ca_bundle_env_var_precedence(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         certs = {}
@@ -93,8 +98,8 @@ class TestFindSystemCABundle:
             monkeypatch.setenv(env_var, blank)
         ssl_ca = tmp_path / "ssl-ca.pem"
         ssl_ca.write_text("ssl")
-        with patch("ssl.get_default_verify_paths", return_value=MagicMock(cafile=str(ssl_ca))):
-            assert find_system_ca_bundle() == str(ssl_ca)
+        monkeypatch.setattr("ssl.get_default_verify_paths", lambda: SimpleNamespace(cafile=str(ssl_ca)))
+        assert find_system_ca_bundle() == str(ssl_ca)
 
     def test_find_system_ca_bundle_ignores_merged_bundle(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         merged_file = tmp_path / "holon-merged-ca-bundle.crt"
@@ -117,12 +122,13 @@ class TestFindSystemCABundle:
         fallback_ca = tmp_path / "fallback-ca.crt"
         fallback_ca.write_text("fallback")
 
-        with (
-            patch("ssl.get_default_verify_paths", side_effect=OSError("ssl paths unavailable")),
-            patch.dict("sys.modules", {"certifi": None}),
-            patch("holon_coherence.commands.ca.SYSTEM_CA_BUNDLE_CANDIDATE_PATHS", (str(fallback_ca),)),
-            caplog.at_level(logging.DEBUG, logger="holon_coherence.commands.ca"),
-        ):
+        def broken_verify_paths() -> object:
+            raise OSError("ssl paths unavailable")
+
+        monkeypatch.setattr("ssl.get_default_verify_paths", broken_verify_paths)
+        monkeypatch.setitem(sys.modules, "certifi", None)
+        monkeypatch.setattr("holon_coherence.commands.ca.SYSTEM_CA_BUNDLE_CANDIDATE_PATHS", (str(fallback_ca),))
+        with caplog.at_level(logging.DEBUG, logger="holon_coherence.commands.ca"):
             result = find_system_ca_bundle()
 
         assert result == str(fallback_ca)
@@ -131,20 +137,20 @@ class TestFindSystemCABundle:
 
 
 class TestGetOrCreateMergedCABundle:
-    def test_merged_ca_bundle_generation(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_generation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
         sys_ca = tmp_path / "system-ca.pem"
         sys_ca.write_text("-----BEGIN CERTIFICATE-----\nSYSTEM_ROOT_CA\n-----END CERTIFICATE-----")
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert os.path.isfile(merged_path)
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "HOLON_ROOT_CA" in content
+        monkeypatch.setattr("holon_coherence.commands.ca.find_system_ca_bundle", lambda: str(sys_ca))
+        merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert os.path.isfile(merged_path)
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "HOLON_ROOT_CA" in content
 
     def test_merged_ca_bundle_relative_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
@@ -154,17 +160,17 @@ class TestGetOrCreateMergedCABundle:
         sys_ca.write_text("-----BEGIN CERTIFICATE-----\nSYSTEM_ROOT_CA\n-----END CERTIFICATE-----")
 
         monkeypatch.chdir(tmp_path)
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle("mitmproxy-ca-cert.pem")
-            assert os.path.isabs(merged_path)
-            assert os.path.isfile(merged_path)
-            assert os.path.basename(merged_path) == "holon-merged-ca-bundle.crt"
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "HOLON_ROOT_CA" in content
+        monkeypatch.setattr("holon_coherence.commands.ca.find_system_ca_bundle", lambda: str(sys_ca))
+        merged_path = get_or_create_merged_ca_bundle("mitmproxy-ca-cert.pem")
+        assert os.path.isabs(merged_path)
+        assert os.path.isfile(merged_path)
+        assert os.path.basename(merged_path) == "holon-merged-ca-bundle.crt"
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "HOLON_ROOT_CA" in content
 
-    def test_merged_ca_bundle_mtime_caching(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_mtime_caching(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
@@ -179,20 +185,20 @@ class TestGetOrCreateMergedCABundle:
         os.utime(sys_ca, (t0, t0))
         os.utime(merged_path, (t0 + 100, t0 + 100))
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            result = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert result == str(merged_path)
-            assert merged_path.read_text() == "CACHED_CONTENT"
+        monkeypatch.setattr("holon_coherence.commands.ca.find_system_ca_bundle", lambda: str(sys_ca))
+        result = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert result == str(merged_path)
+        assert merged_path.read_text() == "CACHED_CONTENT"
 
         os.utime(holon_ca, (t0 + 200, t0 + 200))
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            result = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert result == str(merged_path)
-            content = merged_path.read_text()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "CACHED_CONTENT" not in content
+        monkeypatch.setattr("holon_coherence.commands.ca.find_system_ca_bundle", lambda: str(sys_ca))
+        result = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert result == str(merged_path)
+        content = merged_path.read_text()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "CACHED_CONTENT" not in content
 
-    def test_merged_ca_bundle_deduplication(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_deduplication(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
@@ -202,11 +208,11 @@ class TestGetOrCreateMergedCABundle:
             "-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----"
         )
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert content.count("HOLON_ROOT_CA") == 1
+        monkeypatch.setattr("holon_coherence.commands.ca.find_system_ca_bundle", lambda: str(sys_ca))
+        merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert content.count("HOLON_ROOT_CA") == 1
 
 
 class TestCACommandRegistrationAndDispatch:
@@ -221,30 +227,31 @@ class TestCACommandRegistrationAndDispatch:
         assert args.handler == handle
         assert getattr(args, "propagates_exit", False) is False
 
-    def test_handle_init_ca_invoked(self, tmp_path: Path) -> None:
+    def test_handle_init_ca_invoked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         out_dir = tmp_path / "ca"
         args = argparse.Namespace(output_dir=str(out_dir))
-        with patch("holon_coherence.commands.ca.generate_root_ca", return_value=("/cert.pem", "/key.pem")):
-            res = handle(args)
-            assert res == 0
+        monkeypatch.setattr("holon_coherence.commands.ca.generate_root_ca", lambda *a, **k: ("/cert.pem", "/key.pem"))
+        res = handle(args)
+        assert res == 0
 
 
 class TestSyncMitmproxyCALogging:
     def test_sync_mitmproxy_ca_logs_warning_on_cert_copy_oserror(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ca_cert = tmp_path / "holon-root-ca.crt"
         ca_key = tmp_path / "holon-root-ca.key"
         ca_cert.write_text("-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----\n", encoding="utf-8")
         ca_key.write_text("-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----\n", encoding="utf-8")
 
+        def denied(*args: object, **kwargs: object) -> object:
+            raise PermissionError("read-only cert target")
+
         with (
-            patch(
-                "holon_coherence.ca_generator.shutil.copyfile",
-                side_effect=PermissionError("read-only cert target"),
-            ),
+            monkeypatch.context() as m,
             caplog.at_level(logging.WARNING, logger="holon_coherence.ca_generator"),
         ):
+            m.setattr("holon_coherence.ca_generator.shutil.copyfile", denied)
             _sync_mitmproxy_ca(str(ca_cert), str(ca_key), str(tmp_path))
 
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
@@ -252,20 +259,21 @@ class TestSyncMitmproxyCALogging:
         assert (tmp_path / "mitmproxy-ca.pem").is_file()
 
     def test_sync_mitmproxy_ca_logs_warning_on_bundle_write_oserror(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ca_cert = tmp_path / "holon-root-ca.crt"
         ca_key = tmp_path / "holon-root-ca.key"
         ca_cert.write_text("-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----\n", encoding="utf-8")
         ca_key.write_text("-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----\n", encoding="utf-8")
 
+        def denied(*args: object, **kwargs: object) -> object:
+            raise PermissionError("read-only bundle target")
+
         with (
-            patch(
-                "holon_coherence.ca_generator.os.open",
-                side_effect=PermissionError("read-only bundle target"),
-            ),
+            monkeypatch.context() as m,
             caplog.at_level(logging.WARNING, logger="holon_coherence.ca_generator"),
         ):
+            m.setattr("holon_coherence.ca_generator.os.open", denied)
             _sync_mitmproxy_ca(str(ca_cert), str(ca_key), str(tmp_path))
 
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
