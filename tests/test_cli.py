@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
-from unittest.mock import MagicMock, patch
+import shutil
+import subprocess
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -12,123 +13,181 @@ from holon_coherence.cli import (
     main,
     run_agent,
 )
+from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets
+from tests.recorder import Recorder
+
+_AGENTS = "holon_coherence.commands.agents"
+_START = "holon_coherence.commands.start"
+_LIFECYCLE = "holon_coherence.container.lifecycle"
 
 
 @pytest.fixture(autouse=True)
-def _isolate_web_token_and_headless_default() -> Iterator[MagicMock]:
-    with (
-        patch.dict(os.environ, {}, clear=False),
-        patch("holon_coherence.commands.start.save_web_token") as mock_save,
-    ):
-        os.environ.pop("HOLON_COHERENCE_WEB", None)
-        yield mock_save
+def _isolate_web_token_and_headless_default(monkeypatch: pytest.MonkeyPatch) -> Iterator[Recorder]:
+    snapshot = dict(os.environ)
+    save = Recorder.returning(None)
+    monkeypatch.delenv("HOLON_COHERENCE_WEB", raising=False)
+    monkeypatch.setattr(f"{_START}.save_web_token", save)
+    try:
+        yield save
+    finally:
+        # why: main() writes os.environ directly and monkeypatch only undoes its own edits
+        os.environ.clear()
+        os.environ.update(snapshot)
+
+
+def _completed(cmd: list[str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=cmd or [], returncode=0, stdout="", stderr="")
+
+
+def _stub_docker_start(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+    run = Recorder.returning(_completed())
+    monkeypatch.setattr(f"{_START}.is_in_container", Recorder.returning(False))
+    monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+    monkeypatch.setattr(f"{_LIFECYCLE}.ensure_docker_image", Recorder.returning(None))
+    monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+    monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+    monkeypatch.setattr(subprocess, "run", run)
+    return run
+
+
+def _stub_port_in_use(monkeypatch: pytest.MonkeyPatch, fake_in_use: Callable[..., bool]) -> None:
+    monkeypatch.setattr(f"{_START}.is_port_in_use", fake_in_use)
+    monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", fake_in_use)
+
+
+def _stub_codex_runner(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+    ensure = Recorder.returning(False)
+    monkeypatch.setattr(f"{_AGENTS}.resolve_agent_binary", Recorder.returning("/bin/dummy-agent"))
+    monkeypatch.setattr(f"{_AGENTS}.ensure_proxy_running", ensure)
+    monkeypatch.setattr(f"{_AGENTS}.execute_interactive_process", Recorder.returning(0))
+    return ensure
+
+
+def _capture_in_container_run(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    launched: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        launched.append(list(cmd))
+        return _completed(cmd)
+
+    monkeypatch.setattr(f"{_START}.is_in_container", lambda: True)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return launched
 
 
 class TestCLIDispatchAndMain:
-    def test_direct_alias_dispatch(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_direct_alias_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["agy", "--ephemeral", "--port", "9090", "-p", "fix issue"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with(
-            "agy", ["-p", "fix issue"], ephemeral=True, port=9090, local_llm_base=None
-        )
+        assert run_agent_stub.calls == [
+            (("agy", ["-p", "fix issue"]), {"ephemeral": True, "port": 9090, "local_llm_base": None})
+        ]
 
-    def test_run_agent_dispatch(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_run_agent_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["run-agent", "claude", "--port", "8085", "src/main.py"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with(
-            "claude", ["src/main.py"], ephemeral=False, port=8085, local_llm_base=None
-        )
+        assert run_agent_stub.calls == [
+            (("claude", ["src/main.py"]), {"ephemeral": False, "port": 8085, "local_llm_base": None})
+        ]
 
     def test_run_agent_unsupported_agent(self) -> None:
         with pytest.raises(SystemExit) as exc:
             main(["run-agent", "unknown-agent"])
         assert exc.value.code == 1
 
-    def test_stop_subcommand_dispatch(self) -> None:
-        with patch("holon_coherence.container.lifecycle.ProxyLifecycle.stop") as mock_stop:
-            main(["stop"])
-            mock_stop.assert_called_once_with("holon-coherence-proxy")
+    def test_stop_subcommand_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stop = Recorder.returning(True)
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        main(["stop"])
+        assert stop.calls == [(("holon-coherence-proxy",), {})]
 
-        with patch("holon_coherence.container.lifecycle.ProxyLifecycle.stop") as mock_stop:
-            main(["stop", "--name", "sandbox-custom"])
-            mock_stop.assert_called_once_with("sandbox-custom")
+        stop = Recorder.returning(True)
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        main(["stop", "--name", "sandbox-custom"])
+        assert stop.calls == [(("sandbox-custom",), {})]
 
-    def test_status_and_logs_subcommand_dispatch_with_name(self) -> None:
-        with patch("holon_coherence.commands.docker_ops.handle_status") as mock_status:
-            main(["status", "--name", "sandbox-custom"])
-            assert mock_status.call_count == 1
-            assert mock_status.call_args[0][0].name == "sandbox-custom"
+    def test_status_and_logs_subcommand_dispatch_with_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        status = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.handle_status", status)
+        main(["status", "--name", "sandbox-custom"])
+        assert len(status.calls) == 1
+        assert status.calls[-1][0][0].name == "sandbox-custom"
 
-        with patch("holon_coherence.commands.docker_ops.handle_logs") as mock_logs:
-            main(["logs", "--name", "sandbox-custom", "-f"])
-            assert mock_logs.call_count == 1
-            assert mock_logs.call_args[0][0].name == "sandbox-custom"
-            assert mock_logs.call_args[0][0].follow is True
+        logs = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.docker_ops.handle_logs", logs)
+        main(["logs", "--name", "sandbox-custom", "-f"])
+        assert len(logs.calls) == 1
+        assert logs.calls[-1][0][0].name == "sandbox-custom"
+        assert logs.calls[-1][0][0].follow is True
 
     def test_port_configuration_from_env_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9999")
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running") as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("codex", [])
-            mock_ensure.assert_called_once_with(port=9999, host_local_spec="")
+        ensure = _stub_codex_runner(monkeypatch)
+        run_agent("codex", [])
+        assert ensure.calls == [((), {"port": 9999, "host_local_spec": ""})]
 
     def test_port_flag_overrides_env_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9999")
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running") as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("codex", [], port=7777)
-            mock_ensure.assert_called_once_with(port=7777, host_local_spec="")
+        ensure = _stub_codex_runner(monkeypatch)
+        run_agent("codex", [], port=7777)
+        assert ensure.calls == [((), {"port": 7777, "host_local_spec": ""})]
 
     @pytest.mark.parametrize("invalid_port", ["0", "70000", "abc"])
     def test_run_agent_invalid_env_port_fallback(
         self, invalid_port: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", invalid_port)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/dummy-agent"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running") as mock_ensure,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("codex", [])
-            mock_ensure.assert_called_once_with(port=DEFAULT_PROXY_PORT, host_local_spec="")
-            captured = capsys.readouterr()
-            expected_warning = f"⚠️  Invalid HOLON_PROXY_PORT '{invalid_port}', falling back to {DEFAULT_PROXY_PORT}."
-            assert expected_warning in captured.err
+        ensure = _stub_codex_runner(monkeypatch)
+        run_agent("codex", [])
+        assert ensure.calls == [((), {"port": DEFAULT_PROXY_PORT, "host_local_spec": ""})]
+        captured = capsys.readouterr()
+        expected_warning = f"⚠️  Invalid HOLON_PROXY_PORT '{invalid_port}', falling back to {DEFAULT_PROXY_PORT}."
+        assert expected_warning in captured.err
 
-    def test_run_agent_flexible_argument_ordering(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_run_agent_flexible_argument_ordering(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["run-agent", "--ephemeral", "claude", "-p", "fix issue"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with(
-            "claude", ["-p", "fix issue"], ephemeral=True, port=None, local_llm_base=None
-        )
+        assert run_agent_stub.calls == [
+            (("claude", ["-p", "fix issue"]), {"ephemeral": True, "port": None, "local_llm_base": None})
+        ]
 
-    def test_run_agent_flexible_ordering_with_port(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_run_agent_flexible_ordering_with_port(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["run-agent", "--port", "9090", "--ephemeral", "claude"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with("claude", [], ephemeral=True, port=9090, local_llm_base=None)
+        assert run_agent_stub.calls == [(("claude", []), {"ephemeral": True, "port": 9090, "local_llm_base": None})]
 
-    def test_direct_alias_help_passthrough_after_delimiter(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_direct_alias_help_passthrough_after_delimiter(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["claude", "--", "--help"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with("claude", ["--help"], ephemeral=False, port=None, local_llm_base=None)
+        assert run_agent_stub.calls == [
+            (("claude", ["--help"]), {"ephemeral": False, "port": None, "local_llm_base": None})
+        ]
 
-    def test_run_agent_help_passthrough_after_delimiter(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit) as exc:
+    def test_run_agent_help_passthrough_after_delimiter(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit) as exc:
             main(["run-agent", "--ephemeral", "claude", "--", "--help"])
         assert exc.value.code == 0
-        mock_run_agent.assert_called_once_with("claude", ["--help"], ephemeral=True, port=None, local_llm_base=None)
+        assert run_agent_stub.calls == [
+            (("claude", ["--help"]), {"ephemeral": True, "port": None, "local_llm_base": None})
+        ]
 
     def test_direct_alias_runner_help_intercept(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc:
@@ -185,11 +244,9 @@ class TestCLIDispatchAndMain:
             captured_env.update(env)
             return 0
 
-        with (
-            patch("os.path.exists", return_value=False),
-            patch("holon_coherence.commands.runner.execute_interactive_process", side_effect=fake_execute),
-            pytest.raises(SystemExit) as exc,
-        ):
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", fake_execute)
+        with pytest.raises(SystemExit) as exc:
             main(["run", "--", "echo", "hello"])
         assert exc.value.code == 0
         entries = captured_env["NO_PROXY"].split(",")
@@ -198,85 +255,63 @@ class TestCLIDispatchAndMain:
         assert "127.0.0.1" in entries
         assert captured_env["no_proxy"] == captured_env["NO_PROXY"]
 
-    def test_run_command_sets_merged_ca_in_node_extra_ca_certs(self) -> None:
+    def test_run_command_sets_merged_ca_in_node_extra_ca_certs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         captured_env: dict[str, str] = {}
 
         def fake_execute(cmd: list[str], env: dict[str, str]) -> int:
             captured_env.update(env)
             return 0
 
-        with (
-            patch("os.path.exists", return_value=True),
-            patch("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/mock/merged.crt"),
-            patch("holon_coherence.commands.runner.execute_interactive_process", side_effect=fake_execute),
-            pytest.raises(SystemExit) as exc,
-        ):
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", Recorder.returning("/mock/merged.crt")
+        )
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", fake_execute)
+        with pytest.raises(SystemExit) as exc:
             main(["run", "--", "echo", "hello"])
         assert exc.value.code == 0
         assert captured_env["NODE_EXTRA_CA_CERTS"] == "/mock/merged.crt"
         assert captured_env["SSL_CERT_FILE"] == "/mock/merged.crt"
         assert captured_env["GIT_SSL_CAINFO"] == "/mock/merged.crt"
 
-    def test_run_command_uses_execute_interactive_process(self) -> None:
-        with (
-            patch("os.path.exists", return_value=False),
-            patch("holon_coherence.commands.runner.execute_interactive_process", return_value=42) as mock_exec,
-            pytest.raises(SystemExit) as exc,
-        ):
+    def test_run_command_uses_execute_interactive_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        execute = Recorder.returning(42)
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        with pytest.raises(SystemExit) as exc:
             main(["run", "--", "my-tool", "--flag"])
         assert exc.value.code == 42
-        mock_exec.assert_called_once()
-        cmd_arg = mock_exec.call_args[0][0]
+        assert len(execute.calls) == 1
+        cmd_arg = execute.calls[-1][0][0]
         assert cmd_arg == ["my-tool", "--flag"]
 
     def test_start_command_defaults_port_to_env_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d"])
-            assert mock_run.call_count == 2
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "--init" in docker_cmd
-            port_index = docker_cmd.index("-p") + 1
-            assert docker_cmd[port_index] == "127.0.0.1:9191:8080"
+        run = _stub_docker_start(monkeypatch)
+        main(["start", "-d"])
+        assert len(run.calls) == 2
+        docker_cmd = run.calls[1][0][0]
+        assert "--init" in docker_cmd
+        port_index = docker_cmd.index("-p") + 1
+        assert docker_cmd[port_index] == "127.0.0.1:9191:8080"
 
     def test_start_command_default_port_fallback_on_invalid_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "invalid_port")
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d"])
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "--init" in docker_cmd
-            port_index = docker_cmd.index("-p") + 1
-            assert docker_cmd[port_index] == f"127.0.0.1:{DEFAULT_PROXY_PORT}:8080"
+        run = _stub_docker_start(monkeypatch)
+        monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
+        main(["start", "-d"])
+        docker_cmd = run.calls[1][0][0]
+        assert "--init" in docker_cmd
+        port_index = docker_cmd.index("-p") + 1
+        assert docker_cmd[port_index] == f"127.0.0.1:{DEFAULT_PROXY_PORT}:8080"
 
-    def test_start_command_interactive_includes_init_flag(self) -> None:
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start"])
-            assert mock_run.call_count == 2
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "--init" in docker_cmd
-            assert "--rm" in docker_cmd
+    def test_start_command_interactive_includes_init_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = _stub_docker_start(monkeypatch)
+        main(["start"])
+        assert len(run.calls) == 2
+        docker_cmd = run.calls[1][0][0]
+        assert "--init" in docker_cmd
+        assert "--rm" in docker_cmd
 
     def test_start_command_rejects_removed_native_flag(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
@@ -285,15 +320,8 @@ class TestCLIDispatchAndMain:
         assert "--native" in capsys.readouterr().err
 
     def test_in_container_start_still_launches_mitmproxy_directly(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        launched: list[list[str]] = []
-
-        def fake_run(cmd, *args, **kwargs):
-            launched.append(list(cmd))
-            return MagicMock(returncode=0)
-
-        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", lambda: True)
-        with patch("subprocess.run", side_effect=fake_run):
-            main(["start", "--port", "8080"])
+        launched = _capture_in_container_run(monkeypatch)
+        main(["start", "--port", "8080"])
 
         assert len(launched) == 1, "no Docker command may run inside the container"
         cmd = launched[0]
@@ -302,137 +330,85 @@ class TestCLIDispatchAndMain:
         assert cmd[-2:] == ["--listen-port", "8080"]
         assert "mitm_addon.py" in cmd[cmd.index("-s") + 1]
 
-    def test_start_command_with_web_flag(self) -> None:
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d", "--web"])
-            assert mock_run.call_count == 2
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "-p" in docker_cmd
-            expected_web_port_mapping = "127.0.0.1:8081:8081"
-            assert expected_web_port_mapping in docker_cmd
-            assert "--web" in docker_cmd
-            web_port_idx = docker_cmd.index("--web-port") + 1
-            assert docker_cmd[web_port_idx] == "8081"
+    def test_start_command_with_web_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = _stub_docker_start(monkeypatch)
+        monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
+        main(["start", "-d", "--web"])
+        assert len(run.calls) == 2
+        docker_cmd = run.calls[1][0][0]
+        assert "-p" in docker_cmd
+        expected_web_port_mapping = "127.0.0.1:8081:8081"
+        assert expected_web_port_mapping in docker_cmd
+        assert "--web" in docker_cmd
+        web_port_idx = docker_cmd.index("--web-port") + 1
+        assert docker_cmd[web_port_idx] == "8081"
 
-    def test_start_command_proxy_port_conflict_fallback(self) -> None:
+    def test_start_command_proxy_port_conflict_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_in_use(port: int, host: str = "127.0.0.1") -> bool:
             return port == 8080
 
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d"])
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            port_index = docker_cmd.index("-p") + 1
-            assert docker_cmd[port_index] == "127.0.0.1:8081:8080"
-            assert "HOLON_PROXY_PORT=8081" in docker_cmd
+        run = _stub_docker_start(monkeypatch)
+        _stub_port_in_use(monkeypatch, fake_in_use)
+        main(["start", "-d"])
+        docker_cmd = run.calls[1][0][0]
+        port_index = docker_cmd.index("-p") + 1
+        assert docker_cmd[port_index] == "127.0.0.1:8081:8080"
+        assert "HOLON_PROXY_PORT=8081" in docker_cmd
 
-    def test_start_command_web_port_conflict_fallback(self) -> None:
+    def test_start_command_web_port_conflict_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_in_use(port: int, host: str = "127.0.0.1") -> bool:
             return port == 8081
 
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d", "--web"])
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "127.0.0.1:8082:8081" in docker_cmd
+        run = _stub_docker_start(monkeypatch)
+        _stub_port_in_use(monkeypatch, fake_in_use)
+        monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
+        main(["start", "-d", "--web"])
+        docker_cmd = run.calls[1][0][0]
+        assert "127.0.0.1:8082:8081" in docker_cmd
 
-    def test_start_command_proxy_and_web_port_conflict_prevents_collision(self) -> None:
+    def test_start_command_proxy_and_web_port_conflict_prevents_collision(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         def fake_in_use(port: int, host: str = "127.0.0.1") -> bool:
             return port in (8080, 8081)
 
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.container.lifecycle.is_port_in_use", side_effect=fake_in_use),
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d", "--web"])
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            expected_proxy_fallback_mapping = "127.0.0.1:8082:8080"
-            expected_web_fallback_mapping = "127.0.0.1:8083:8081"
-            assert expected_proxy_fallback_mapping in docker_cmd
-            assert expected_web_fallback_mapping in docker_cmd
+        run = _stub_docker_start(monkeypatch)
+        _stub_port_in_use(monkeypatch, fake_in_use)
+        monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
+        main(["start", "-d", "--web"])
+        docker_cmd = run.calls[1][0][0]
+        expected_proxy_fallback_mapping = "127.0.0.1:8082:8080"
+        expected_web_fallback_mapping = "127.0.0.1:8083:8081"
+        assert expected_proxy_fallback_mapping in docker_cmd
+        assert expected_web_fallback_mapping in docker_cmd
 
-    def test_start_command_with_custom_web_port(self) -> None:
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d", "--web", "--web-port", "9090"])
-            assert mock_run.call_count == 2
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "127.0.0.1:9090:8081" in docker_cmd
-            assert "--web" in docker_cmd
-            web_port_idx = docker_cmd.index("--web-port") + 1
-            assert docker_cmd[web_port_idx] == "8081"
+    def test_start_command_with_custom_web_port(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = _stub_docker_start(monkeypatch)
+        monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
+        main(["start", "-d", "--web", "--web-port", "9090"])
+        assert len(run.calls) == 2
+        docker_cmd = run.calls[1][0][0]
+        assert "127.0.0.1:9090:8081" in docker_cmd
+        assert "--web" in docker_cmd
+        web_port_idx = docker_cmd.index("--web-port") + 1
+        assert docker_cmd[web_port_idx] == "8081"
 
-    def test_start_command_with_no_web_flag_omits_web_port(self) -> None:
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            main(["start", "-d", "--no-web"])
-            assert mock_run.call_count == 2
-            docker_cmd = mock_run.call_args_list[1][0][0]
-            assert "--web" not in docker_cmd
-            assert "--web-port" not in docker_cmd
-            assert not any("8081" in arg for arg in docker_cmd)
+    def test_start_command_with_no_web_flag_omits_web_port(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = _stub_docker_start(monkeypatch)
+        monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
+        main(["start", "-d", "--no-web"])
+        assert len(run.calls) == 2
+        docker_cmd = run.calls[1][0][0]
+        assert "--web" not in docker_cmd
+        assert "--web-port" not in docker_cmd
+        assert not any("8081" in arg for arg in docker_cmd)
 
     def test_in_container_start_with_web_passes_web_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        launched: list[list[str]] = []
-
-        def fake_run(cmd, *args, **kwargs):
-            launched.append(list(cmd))
-            return MagicMock(returncode=0)
-
-        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", lambda: True)
-        with (
-            patch("holon_coherence.commands.start.save_web_token"),
-            patch("subprocess.run", side_effect=fake_run),
-        ):
-            main(["start", "--web", "--web-port", "8081"])
+        launched = _capture_in_container_run(monkeypatch)
+        monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
+        main(["start", "--web", "--web-port", "8081"])
 
         assert len(launched) == 1
         cmd = launched[0]
@@ -446,21 +422,21 @@ class TestCLIDispatchAndMain:
 
 
 class TestEndToEndDispatch:
-    def test_main_agent_missing_binary_exits_one(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("shutil.which", return_value=None),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_main_agent_missing_binary_exits_one(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(shutil, "which", Recorder.returning(None))
+        with pytest.raises(SystemExit) as exc_info:
             main(["agy"])
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "not found on PATH" in captured.err
 
-    def test_main_run_agent_missing_binary_exits_one(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("shutil.which", return_value=None),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_main_run_agent_missing_binary_exits_one(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(shutil, "which", Recorder.returning(None))
+        with pytest.raises(SystemExit) as exc_info:
             main(["run-agent", "claude"])
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -469,6 +445,17 @@ class TestEndToEndDispatch:
 
 class TestLocalLlmRunnerFlag:
     HOST_IPS = ("192.168.2.13",)
+
+    def _stub_pi_runner(self, monkeypatch: pytest.MonkeyPatch, probe: Recorder) -> tuple[Recorder, Recorder]:
+        ensure = Recorder.returning(False)
+        agent_env = Recorder.returning({})
+        monkeypatch.setattr(f"{_AGENTS}.resolve_agent_binary", Recorder.returning("/bin/pi"))
+        monkeypatch.setattr(f"{_START}.detect_host_addresses", Recorder.returning(self.HOST_IPS))
+        monkeypatch.setattr(f"{_AGENTS}.ensure_proxy_running", ensure)
+        monkeypatch.setattr(f"{_AGENTS}.probe_host_local_reachable", probe)
+        monkeypatch.setattr(f"{_AGENTS}.build_agent_env", agent_env)
+        monkeypatch.setattr(f"{_AGENTS}.execute_interactive_process", Recorder.returning(0))
+        return ensure, agent_env
 
     def test_flag_extraction_equals_form(self) -> None:
         flags = extract_runner_flags(["--local-llm-base=localhost:8081", "-p", "fix issue"])
@@ -506,19 +493,22 @@ class TestLocalLlmRunnerFlag:
         assert exc_info.value.code == 1
         assert "--local-llm-base requires an argument" in capsys.readouterr().err
 
-    def test_main_dispatch_passes_flag_through(self) -> None:
-        with patch("holon_coherence.cli.run_agent", return_value=0) as mock_run_agent, pytest.raises(SystemExit):
+    def test_main_dispatch_passes_flag_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run_agent_stub = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", run_agent_stub)
+        with pytest.raises(SystemExit):
             main(["pi", "--local-llm-base", "localhost:8081", "-p", "hi"])
-        assert mock_run_agent.call_args.kwargs["local_llm_base"] == "localhost:8081"
+        assert run_agent_stub.calls[-1][1]["local_llm_base"] == "localhost:8081"
 
-    def test_invalid_endpoint_fails_before_proxy_starts(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.agents.ensure_proxy_running") as mock_ensure,
-        ):
-            code = run_agent("pi", [], local_llm_base="localhost:notaport")
+    def test_invalid_endpoint_fails_before_proxy_starts(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        ensure = Recorder.returning(False)
+        monkeypatch.setattr(f"{_AGENTS}.resolve_agent_binary", Recorder.returning("/bin/pi"))
+        monkeypatch.setattr(f"{_AGENTS}.ensure_proxy_running", ensure)
+        code = run_agent("pi", [], local_llm_base="localhost:notaport")
         assert code == 1
-        mock_ensure.assert_not_called()
+        assert ensure.calls == []
         assert "--local-llm-base" in capsys.readouterr().err
 
     def test_route_is_passed_to_container_and_pruned_from_no_proxy(
@@ -527,21 +517,14 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False) as mock_ensure,
-            patch("holon_coherence.commands.agents.probe_host_local_reachable", return_value=(True, "")),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            assert run_agent("pi", [], local_llm_base="localhost:8081") == 0
+        ensure, agent_env = self._stub_pi_runner(monkeypatch, Recorder.returning((True, "")))
+        assert run_agent("pi", [], local_llm_base="localhost:8081") == 0
 
-        spec = decode_targets(mock_ensure.call_args.kwargs["host_local_spec"])
+        spec = decode_targets(ensure.calls[-1][1]["host_local_spec"])
         assert {target.host for target in spec} == {"localhost", "127.0.0.1", "::1", *self.HOST_IPS}
         assert {target.port for target in spec} == {8081}
 
-        dropped = set(mock_env.call_args.kwargs["drop_no_proxy"])
+        dropped = set(agent_env.calls[-1][1]["drop_no_proxy"])
         assert {"localhost", "127.0.0.1", "::1"} <= dropped
         assert "github.com" not in dropped
         assert "169.254.169.254" not in dropped
@@ -553,20 +536,10 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False),
-            patch(
-                "holon_coherence.commands.agents.probe_host_local_reachable",
-                return_value=(False, "Connection refused"),
-            ),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            assert run_agent("pi", [], local_llm_base="localhost:8081") == 0
+        _, agent_env = self._stub_pi_runner(monkeypatch, Recorder.returning((False, "Connection refused")))
+        assert run_agent("pi", [], local_llm_base="localhost:8081") == 0
 
-        assert mock_env.call_args.kwargs["drop_no_proxy"] == ()
+        assert agent_env.calls[-1][1]["drop_no_proxy"] == ()
         captured = capsys.readouterr()
         assert "Keeping NO_PROXY as-is" in captured.err
         assert "NOT intercepted" in captured.err
@@ -577,17 +550,10 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False),
-            patch("holon_coherence.commands.agents.probe_host_local_reachable", return_value=(True, "")),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("pi", [], local_llm_base="192.168.2.13:8081")
+        _, agent_env = self._stub_pi_runner(monkeypatch, Recorder.returning((True, "")))
+        run_agent("pi", [], local_llm_base="192.168.2.13:8081")
 
-        assert mock_env.call_args.kwargs["drop_no_proxy"] == ()
+        assert agent_env.calls[-1][1]["drop_no_proxy"] == ()
         assert "already intercepted" in capsys.readouterr().out
 
     def test_wildcard_no_proxy_is_refused_not_rewritten(
@@ -595,17 +561,10 @@ class TestLocalLlmRunnerFlag:
     ) -> None:
         monkeypatch.setenv("NO_PROXY", "*")
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False),
-            patch("holon_coherence.commands.agents.probe_host_local_reachable", return_value=(True, "")),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("pi", [], local_llm_base="localhost:8081")
+        _, agent_env = self._stub_pi_runner(monkeypatch, Recorder.returning((True, "")))
+        run_agent("pi", [], local_llm_base="localhost:8081")
 
-        assert mock_env.call_args.kwargs["drop_no_proxy"] == ()
+        assert agent_env.calls[-1][1]["drop_no_proxy"] == ()
         assert "refusing to rewrite" in capsys.readouterr().err
 
     def test_unreachable_lan_ip_reports_warning_not_success(
@@ -614,17 +573,10 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False),
-            patch("holon_coherence.commands.agents.probe_host_local_reachable", return_value=(False, "exit code 3")),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("pi", [], local_llm_base="192.168.2.13:8081")
+        _, agent_env = self._stub_pi_runner(monkeypatch, Recorder.returning((False, "exit code 3")))
+        run_agent("pi", [], local_llm_base="192.168.2.13:8081")
 
-        assert mock_env.call_args.kwargs["drop_no_proxy"] == ()
+        assert agent_env.calls[-1][1]["drop_no_proxy"] == ()
         captured = capsys.readouterr()
         assert "Container cannot reach 192.168.2.13:8081" in captured.err
         assert "traffic will still be sent to the proxy" in captured.err
@@ -634,11 +586,9 @@ class TestLocalLlmRunnerFlag:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "8080")
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-        ):
-            exit_code = run_agent("pi", [], local_llm_base="localhost:8080", port=8080)
+        monkeypatch.setattr(f"{_AGENTS}.resolve_agent_binary", Recorder.returning("/bin/pi"))
+        monkeypatch.setattr(f"{_START}.detect_host_addresses", Recorder.returning(self.HOST_IPS))
+        exit_code = run_agent("pi", [], local_llm_base="localhost:8080", port=8080)
         assert exit_code == 1
         captured = capsys.readouterr()
         assert "cannot be the same as proxy port" in captured.err
@@ -649,20 +599,14 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False),
-            patch("holon_coherence.commands.agents.probe_host_local_reachable") as mock_probe,
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}) as mock_env,
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("pi", [], local_llm_base="localhost")
+        probe = Recorder()
+        _, agent_env = self._stub_pi_runner(monkeypatch, probe)
+        run_agent("pi", [], local_llm_base="localhost")
 
-        mock_probe.assert_not_called()
+        assert probe.calls == []
         captured = capsys.readouterr()
         assert "without a port skips the container reachability preflight" in captured.err
-        assert "localhost" in mock_env.call_args.kwargs["drop_no_proxy"]
+        assert "localhost" in agent_env.calls[-1][1]["drop_no_proxy"]
 
     def test_local_llm_base_fallback_from_env_var(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -671,31 +615,17 @@ class TestLocalLlmRunnerFlag:
         monkeypatch.delenv("NO_PROXY", raising=False)
         monkeypatch.delenv("no_proxy", raising=False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
-        with (
-            patch("holon_coherence.commands.agents.resolve_agent_binary", return_value="/bin/pi"),
-            patch("holon_coherence.commands.start.detect_host_addresses", return_value=self.HOST_IPS),
-            patch("holon_coherence.commands.agents.ensure_proxy_running", return_value=False) as mock_ensure,
-            patch("holon_coherence.commands.agents.probe_host_local_reachable", return_value=(True, "")),
-            patch("holon_coherence.commands.agents.build_agent_env", return_value={}),
-            patch("holon_coherence.commands.agents.execute_interactive_process", return_value=0),
-        ):
-            run_agent("pi", [])
+        ensure, _ = self._stub_pi_runner(monkeypatch, Recorder.returning((True, "")))
+        run_agent("pi", [])
 
-        assert "localhost:8081" in mock_ensure.call_args.kwargs["host_local_spec"]
+        assert "localhost:8081" in ensure.calls[-1][1]["host_local_spec"]
 
     def test_start_command_supports_local_llm_base_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run") as mock_subproc,
-        ):
-            main(["start", "--local-llm-base", "localhost:11434", "-d"])
+        run = _stub_docker_start(monkeypatch)
+        monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
+        main(["start", "--local-llm-base", "localhost:11434", "-d"])
 
-        cmd = mock_subproc.call_args_list[-1][0][0]
+        cmd = run.calls[-1][0][0]
         assert any("HOLON_HOST_LOCAL_HOSTS=" in arg and "localhost:11434" in arg for arg in cmd)
         assert any("HOLON_PROXY_PORT=8080" in arg for arg in cmd)
 
@@ -708,13 +638,6 @@ class TestLocalLlmRunnerFlag:
 
     def test_start_command_does_not_mutate_host_os_environ(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("os.makedirs"),
-            patch("os.path.exists", return_value=True),
-            patch("subprocess.run"),
-        ):
-            main(["start", "--local-llm-base", "localhost:11434", "-d"])
+        _stub_docker_start(monkeypatch)
+        main(["start", "--local-llm-base", "localhost:11434", "-d"])
         assert HOST_LOCAL_ENV_VAR not in os.environ

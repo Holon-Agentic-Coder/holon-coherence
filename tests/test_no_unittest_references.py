@@ -9,13 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 GUARD_PATH = "tests/test_no_unittest_references.py"
 TOKEN = "unittest"
 PROVENANCE_PREFIXES = ("holon-knowledge/ledger/", "plans/", "executions/", "intents/")
-ALLOWLIST = frozenset(
-    {
-        "tests/commands/test_runner.py",
-        "tests/test_cli.py",
-        "tests/test_proxy_lifecycle.py",
-    }
-)
+ALLOWLIST: frozenset[str] = frozenset()
 
 
 def _tracked_files() -> list[str]:
