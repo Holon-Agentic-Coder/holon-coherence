@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+from dataclasses import dataclass
+
+from holon_coherence.container.docker_probe import CONTAINER_PROXY_PORT, get_container_name
+from holon_coherence.host_local import GATEWAY_HOSTNAME, HOST_LOCAL_ENV_VAR
+from holon_coherence.settings import CoherenceSettings
+
+DEFAULT_PROXY_PORT = 8080
+DEFAULT_WEB_PORT = 8081
+DEFAULT_IMAGE = "holon-coherence:latest"
+CA_CERT_FILENAME = "mitmproxy-ca-cert.pem"
+CA_PEM_FILENAME = "mitmproxy-ca.pem"
+PRIVATE_CA_KEY_FILENAMES = (CA_PEM_FILENAME, "holon-root-ca.key")
+PRIVATE_DIR_MODE = 0o700
+PRIVATE_FILE_MODE = 0o600
+
+
+def is_start_passive(passive_flag: bool = False) -> bool:
+    if passive_flag:
+        return True
+    settings = CoherenceSettings.from_env()
+    return settings.passive_monitoring or not settings.token_reduction
+
+
+def docker_host_alias_args() -> list[str]:
+    return ["--add-host", f"{GATEWAY_HOSTNAME}:host-gateway"]
+
+
+def host_local_container_args(host_local_spec: str) -> list[str]:
+    if not host_local_spec:
+        return []
+    return ["-e", f"{HOST_LOCAL_ENV_VAR}={host_local_spec}"]
+
+
+@dataclass(frozen=True)
+class ProxyLifecycleConfig:
+    port: int = DEFAULT_PROXY_PORT
+    web_port: int | None = None
+    container_name: str | None = None
+    image: str = DEFAULT_IMAGE
+    host_local_spec: str = ""
+    passive: bool = False
+    web_password: str | None = None
+    ca_dir: str = "~/.holon/proxy-ca"
+    cache_dir: str = "~/.holon/cache"
+    logs_dir: str = "~/.holon/logs"
+    detach: bool = True
+    rebuild: bool = False
+    world_accessible_mounts: bool = False
+
+
+def _mount_dirs(config: ProxyLifecycleConfig) -> tuple[str, str, str]:
+    return (
+        os.path.expanduser(config.ca_dir),
+        os.path.expanduser(config.cache_dir),
+        os.path.expanduser(config.logs_dir),
+    )
+
+
+def _prepare_proxy_directories(ca_dir: str, cache_dir: str, logs_dir: str) -> None:
+    for d in (ca_dir, cache_dir, logs_dir):
+        os.makedirs(d, mode=PRIVATE_DIR_MODE, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(d, PRIVATE_DIR_MODE)
+
+
+def _harden_ca_key_files(ca_dir: str) -> None:
+    with contextlib.suppress(OSError):
+        for fname in os.listdir(ca_dir):
+            if fname in PRIVATE_CA_KEY_FILENAMES or fname.endswith(".key"):
+                path = os.path.join(ca_dir, fname)
+                with contextlib.suppress(OSError):
+                    os.chmod(path, PRIVATE_FILE_MODE)
+
+
+def _docker_user_args() -> list[str]:
+    if not sys.platform.startswith("linux"):
+        return []
+    if not (hasattr(os, "getuid") and hasattr(os, "getgid")):
+        return []
+    return ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/home/mitmproxy"]
+
+
+def _web_inspector_args(actual_web_port: int | None, env_file: str | None = None) -> list[str]:
+    if actual_web_port is None:
+        return []
+    args = ["-p", f"127.0.0.1:{actual_web_port}:{DEFAULT_WEB_PORT}"]
+    if env_file:
+        args.extend(["--env-file", env_file])
+    return args
+
+
+def _build_docker_run_args(
+    config: ProxyLifecycleConfig, actual_port: int, actual_web_port: int | None, env_file: str | None = None
+) -> list[str]:
+    name = config.container_name or get_container_name()
+    ca_dir, cache_dir, logs_dir = _mount_dirs(config)
+    passive = is_start_passive(config.passive)
+    cmd = [
+        "docker",
+        "run",
+        "-d" if config.detach else "--rm",
+        "--init",
+        "--name",
+        name,
+        *docker_host_alias_args(),
+        *_docker_user_args(),
+        "-p",
+        f"127.0.0.1:{actual_port}:{CONTAINER_PROXY_PORT}",
+        "-v",
+        f"{ca_dir}:/home/mitmproxy/.mitmproxy",
+        "-v",
+        f"{cache_dir}:/home/mitmproxy/.holon/cache",
+        "-v",
+        f"{logs_dir}:/tmp/wire_logs",
+        "-e",
+        "HOLON_IN_CONTAINER=1",
+        "-e",
+        "WIRE_LOG_DIR=/tmp/wire_logs",
+        "-e",
+        f"HOLON_PROXY_PORT={actual_port}",
+        "-e",
+        f"COHERENCE_TOKEN_REDUCTION={'0' if passive else '1'}",
+        "-e",
+        f"HOLON_PASSIVE_MONITORING={'1' if passive else '0'}",
+        *host_local_container_args(config.host_local_spec),
+        *_web_inspector_args(actual_web_port, env_file),
+        config.image,
+        "start",
+        "--port",
+        str(CONTAINER_PROXY_PORT),
+    ]
+    if actual_web_port is not None:
+        cmd.extend(["--web", "--web-port", str(DEFAULT_WEB_PORT)])
+    return cmd

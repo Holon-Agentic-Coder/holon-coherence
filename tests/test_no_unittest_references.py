@@ -11,12 +11,7 @@ TOKEN = "unittest"
 PROVENANCE_PREFIXES = ("holon-knowledge/ledger/", "plans/", "executions/", "intents/")
 ALLOWLIST = frozenset(
     {
-        "tests/commands/test_docker_ops.py",
         "tests/commands/test_runner.py",
-        "tests/commands/test_start.py",
-        "tests/commands/test_start_docker_diagnostics.py",
-        "tests/commands/test_start_host_wiring.py",
-        "tests/commands/test_start_proxy_ready.py",
         "tests/test_cli.py",
         "tests/test_proxy_lifecycle.py",
     }

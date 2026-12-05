@@ -249,6 +249,8 @@ MIGRATED_MODULES = (
     "commands/agents.py",
     "host_local.py",
     "container/lifecycle.py",
+    "container/docker_probe.py",
+    "container/docker_run_args.py",
 )
 
 

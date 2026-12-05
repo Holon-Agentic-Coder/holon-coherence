@@ -6,6 +6,7 @@ import json
 import tokenize
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -254,7 +255,7 @@ def test_offline_accumulator_matches_live_cumulative_metrics(tmp_path: Path) -> 
         "total_cache_creation_tokens",
         "total_reasoning_tokens",
     )
-    records = [
+    records: list[dict[str, Any]] = [
         {
             "turn_id": "turn-a",
             "cache_action": "HIT",
@@ -429,7 +430,7 @@ def test_read_offline_metrics_feeds_backup_records_before_current_records(
     seen_turn_ids: list[str] = []
     real_process_usage = aggregation._process_record_usage
 
-    def recording_process_usage(record: dict[str, object], state: object) -> tuple[int, int, int]:
+    def recording_process_usage(record: dict[str, object], state: OfflineMetricsAccumulator) -> tuple[int, int, int]:
         seen_turn_ids.append(str(record["turn_id"]))
         return real_process_usage(record, state)
 

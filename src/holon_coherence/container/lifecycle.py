@@ -11,35 +11,85 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, NoReturn
 
 from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.container.docker_probe import (
+    CONTAINER_PROXY_PORT,
+    DOCKER_CMD_TIMEOUT_SECONDS,
+    check_docker_daemon,
+    container_host_local_spec,
+    get_container_name,
+    host_local_covered,
+    is_container_bound_to_port,
+    is_container_running,
+    is_port_in_use,
+)
+from holon_coherence.container.docker_run_args import (
+    CA_CERT_FILENAME,
+    CA_PEM_FILENAME,
+    DEFAULT_IMAGE,
+    DEFAULT_PROXY_PORT,
+    DEFAULT_WEB_PORT,
+    PRIVATE_CA_KEY_FILENAMES,
+    PRIVATE_DIR_MODE,
+    PRIVATE_FILE_MODE,
+    ProxyLifecycleConfig,
+    _build_docker_run_args,
+    _harden_ca_key_files,
+    _mount_dirs,
+    _prepare_proxy_directories,
+    docker_host_alias_args,
+    host_local_container_args,
+    is_start_passive,
+)
 from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
-from holon_coherence.host_local import (
-    GATEWAY_HOSTNAME,
-    HOST_LOCAL_ENV_VAR,
-    LocalTarget,
-    decode_targets,
-    encode_targets,
-)
+from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
 from holon_coherence.settings import CoherenceSettings, in_container
 
-DEFAULT_PROXY_PORT = 8080
-DEFAULT_WEB_PORT = 8081
+__all__ = [
+    "CA_CERT_FILENAME",
+    "CA_PEM_FILENAME",
+    "CONTAINER_PROXY_PORT",
+    "DEFAULT_CONTAINER_NAME",
+    "DEFAULT_IMAGE",
+    "DEFAULT_PROXY_PORT",
+    "DEFAULT_WEB_PORT",
+    "DOCKER_CMD_TIMEOUT_SECONDS",
+    "PORT_RELEASE_TIMEOUT_SECONDS",
+    "PRIVATE_CA_KEY_FILENAMES",
+    "PRIVATE_DIR_MODE",
+    "PRIVATE_FILE_MODE",
+    "PROXY_POLL_INTERVAL_SECONDS",
+    "PROXY_READY_TIMEOUT_SECONDS",
+    "CoherenceSettings",
+    "ProxyLifecycle",
+    "ProxyLifecycleConfig",
+    "_build_docker_run_args",
+    "check_docker_daemon",
+    "container_host_local_spec",
+    "docker_host_alias_args",
+    "ensure_docker_image",
+    "find_available_port",
+    "generate_root_ca",
+    "get_container_name",
+    "host_local_container_args",
+    "host_local_covered",
+    "in_container",
+    "is_container_bound_to_port",
+    "is_container_running",
+    "is_in_container",
+    "is_port_in_use",
+    "is_start_passive",
+    "require_docker_daemon",
+]
+
 DEFAULT_CONTAINER_NAME = "holon-coherence-proxy"
-DEFAULT_IMAGE = "holon-coherence:latest"
 PROXY_READY_TIMEOUT_SECONDS = 15.0
 PROXY_POLL_INTERVAL_SECONDS = 0.2
 PORT_RELEASE_TIMEOUT_SECONDS = 10.0
-DOCKER_CMD_TIMEOUT_SECONDS = 5.0
-CONTAINER_PROXY_PORT = 8080
-CA_CERT_FILENAME = "mitmproxy-ca-cert.pem"
-CA_PEM_FILENAME = "mitmproxy-ca.pem"
-PRIVATE_CA_KEY_FILENAMES = (CA_PEM_FILENAME, "holon-root-ca.key")
-PRIVATE_DIR_MODE = 0o700
-PRIVATE_FILE_MODE = 0o600
 
 _READINESS_PATHS = ("/holon/api/metrics", "/_holon/metrics")
 _READINESS_NETWORK_ERRORS = (
@@ -52,98 +102,6 @@ _READINESS_NETWORK_ERRORS = (
 )
 
 
-def get_container_name(override: str | None = None) -> str:
-    if override:
-        return override
-    return CoherenceSettings.from_env().container_name
-
-
-def is_container_running(container_name: str | None = None) -> bool:
-    name = container_name or get_container_name()
-    try:
-        res = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Running}}", name],
-            capture_output=True,
-            text=True,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-        return res.returncode == 0 and res.stdout.strip().lower() == "true"
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-
-
-def _docker_port_output(name: str) -> str | None:
-    try:
-        res = subprocess.run(
-            ["docker", "port", name, f"{CONTAINER_PROXY_PORT}/tcp"],
-            capture_output=True,
-            text=True,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    if res.returncode == 0 and res.stdout.strip():
-        return res.stdout
-    try:
-        fallback_res = subprocess.run(
-            ["docker", "port", name],
-            capture_output=True,
-            text=True,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    if fallback_res.returncode != 0:
-        return None
-    return fallback_res.stdout
-
-
-def _mapped_host_port(line: str) -> int | None:
-    host_part = line.strip().split("->")[-1].strip()
-    if ":" not in host_part:
-        return None
-    try:
-        return int(host_part.rsplit(":", 1)[1])
-    except ValueError:
-        return None
-
-
-def is_container_bound_to_port(port: int, container_name: str | None = None) -> bool:
-    output = _docker_port_output(container_name or get_container_name())
-    if output is None:
-        return False
-    return any(_mapped_host_port(line) == port for line in output.splitlines() if line.strip())
-
-
-def check_docker_daemon() -> tuple[bool, str]:
-    if not shutil.which("docker"):
-        return (
-            False,
-            "Error: Docker CLI is not installed or not found on PATH.\n"
-            "Please install Docker to run the holon-coherence optimization proxy container.",
-        )
-    try:
-        res = subprocess.run(
-            ["docker", "info"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-        if res.returncode != 0:
-            return (
-                False,
-                "Error: Docker daemon is not running.\n"
-                "Please start Docker Desktop or the Docker daemon to enable the optimization proxy.",
-            )
-    except subprocess.TimeoutExpired:
-        return (
-            False,
-            "Error: Docker daemon connection timed out.\n"
-            "Please ensure Docker Desktop or the Docker daemon is responding.",
-        )
-    return True, ""
-
-
 def require_docker_daemon() -> None:
     ok, err_msg = check_docker_daemon()
     if not ok:
@@ -154,27 +112,6 @@ def is_in_container() -> bool:
     return in_container()
 
 
-def is_start_passive(passive_flag: bool = False) -> bool:
-    if passive_flag:
-        return True
-    settings = CoherenceSettings.from_env()
-    return settings.passive_monitoring or not settings.token_reduction
-
-
-def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        if s.connect_ex((host, port)) == 0:
-            return True
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind((host, port))
-            return False
-        except OSError:
-            return True
-
-
 def find_available_port(start_port: int = 8080, max_attempts: int = 100, host: str = "127.0.0.1") -> int:
     for p in range(start_port, start_port + max_attempts):
         if not is_port_in_use(p, host=host):
@@ -182,48 +119,6 @@ def find_available_port(start_port: int = 8080, max_attempts: int = 100, host: s
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((host, 0))
         return s.getsockname()[1]
-
-
-def docker_host_alias_args() -> list[str]:
-    return ["--add-host", f"{GATEWAY_HOSTNAME}:host-gateway"]
-
-
-def host_local_container_args(host_local_spec: str) -> list[str]:
-    if not host_local_spec:
-        return []
-    return ["-e", f"{HOST_LOCAL_ENV_VAR}={host_local_spec}"]
-
-
-def container_host_local_spec(container_name: str | None = None) -> str:
-    name = container_name or get_container_name()
-    try:
-        res = subprocess.run(
-            ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", name],
-            capture_output=True,
-            text=True,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    for line in (res.stdout or "").splitlines():
-        if line.startswith(f"{HOST_LOCAL_ENV_VAR}="):
-            return line.split("=", 1)[1].strip()
-    return ""
-
-
-def host_local_covered(required_spec: str, existing_spec: str) -> bool:
-    required = decode_targets(required_spec)
-    if not required:
-        return True
-    existing = decode_targets(existing_spec)
-
-    def covered(target: LocalTarget) -> bool:
-        return any(
-            candidate.host == target.host and (candidate.port is None or candidate.port == target.port)
-            for candidate in existing
-        )
-
-    return all(covered(target) for target in required)
 
 
 def _fail(message: str) -> NoReturn:
@@ -278,109 +173,6 @@ def _poll_until_ready(port: int, container_name: str, timeout: float, poll_inter
             return True
         time.sleep(poll_interval)
     return False
-
-
-@dataclass(frozen=True)
-class ProxyLifecycleConfig:
-    port: int = DEFAULT_PROXY_PORT
-    web_port: int | None = None
-    container_name: str | None = None
-    image: str = DEFAULT_IMAGE
-    host_local_spec: str = ""
-    passive: bool = False
-    web_password: str | None = None
-    ca_dir: str = "~/.holon/proxy-ca"
-    cache_dir: str = "~/.holon/cache"
-    logs_dir: str = "~/.holon/logs"
-    detach: bool = True
-    rebuild: bool = False
-    world_accessible_mounts: bool = False
-
-
-def _mount_dirs(config: ProxyLifecycleConfig) -> tuple[str, str, str]:
-    return (
-        os.path.expanduser(config.ca_dir),
-        os.path.expanduser(config.cache_dir),
-        os.path.expanduser(config.logs_dir),
-    )
-
-
-def _prepare_proxy_directories(ca_dir: str, cache_dir: str, logs_dir: str) -> None:
-    for d in (ca_dir, cache_dir, logs_dir):
-        os.makedirs(d, mode=PRIVATE_DIR_MODE, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(d, PRIVATE_DIR_MODE)
-
-
-def _harden_ca_key_files(ca_dir: str) -> None:
-    with contextlib.suppress(OSError):
-        for fname in os.listdir(ca_dir):
-            if fname in PRIVATE_CA_KEY_FILENAMES or fname.endswith(".key"):
-                path = os.path.join(ca_dir, fname)
-                with contextlib.suppress(OSError):
-                    os.chmod(path, PRIVATE_FILE_MODE)
-
-
-def _docker_user_args() -> list[str]:
-    if not sys.platform.startswith("linux"):
-        return []
-    if not (hasattr(os, "getuid") and hasattr(os, "getgid")):
-        return []
-    return ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/home/mitmproxy"]
-
-
-def _web_inspector_args(actual_web_port: int | None, env_file: str | None = None) -> list[str]:
-    if actual_web_port is None:
-        return []
-    args = ["-p", f"127.0.0.1:{actual_web_port}:{DEFAULT_WEB_PORT}"]
-    if env_file:
-        args.extend(["--env-file", env_file])
-    return args
-
-
-def _build_docker_run_args(
-    config: ProxyLifecycleConfig, actual_port: int, actual_web_port: int | None, env_file: str | None = None
-) -> list[str]:
-    name = config.container_name or get_container_name()
-    ca_dir, cache_dir, logs_dir = _mount_dirs(config)
-    passive = is_start_passive(config.passive)
-    cmd = [
-        "docker",
-        "run",
-        "-d" if config.detach else "--rm",
-        "--init",
-        "--name",
-        name,
-        *docker_host_alias_args(),
-        *_docker_user_args(),
-        "-p",
-        f"127.0.0.1:{actual_port}:{CONTAINER_PROXY_PORT}",
-        "-v",
-        f"{ca_dir}:/home/mitmproxy/.mitmproxy",
-        "-v",
-        f"{cache_dir}:/home/mitmproxy/.holon/cache",
-        "-v",
-        f"{logs_dir}:/tmp/wire_logs",
-        "-e",
-        "HOLON_IN_CONTAINER=1",
-        "-e",
-        "WIRE_LOG_DIR=/tmp/wire_logs",
-        "-e",
-        f"HOLON_PROXY_PORT={actual_port}",
-        "-e",
-        f"COHERENCE_TOKEN_REDUCTION={'0' if passive else '1'}",
-        "-e",
-        f"HOLON_PASSIVE_MONITORING={'1' if passive else '0'}",
-        *host_local_container_args(config.host_local_spec),
-        *_web_inspector_args(actual_web_port, env_file),
-        config.image,
-        "start",
-        "--port",
-        str(CONTAINER_PROXY_PORT),
-    ]
-    if actual_web_port is not None:
-        cmd.extend(["--web", "--web-port", str(DEFAULT_WEB_PORT)])
-    return cmd
 
 
 def _resolve_proxy_tool(tool: str) -> str:

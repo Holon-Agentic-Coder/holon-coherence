@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-BASELINE_CEILING = 9
 
 
 @cache
@@ -31,12 +30,6 @@ def _workflow_steps() -> dict[str, str]:
         elif name and stripped.startswith("run:"):
             steps[name] = stripped.removeprefix("run:").strip()
     return steps
-
-
-def _baseline() -> list[str]:
-    overrides = [o for o in _mypy().get("overrides", []) if o.get("ignore_errors") is True]
-    assert len(overrides) == 1
-    return list(overrides[0]["module"])
 
 
 def test_mypy_is_pinned_exactly_in_dev_group() -> None:
@@ -76,25 +69,5 @@ def test_makefile_lint_recipe_runs_typecheck() -> None:
     assert "uv run task typecheck" in recipe
 
 
-def test_exactly_one_ignore_errors_override() -> None:
-    flagged = [o for o in _mypy().get("overrides", []) if o.get("ignore_errors") is True]
-    assert len(flagged) == 1
-
-
-def test_baseline_is_bounded_sorted_unique() -> None:
-    modules = _baseline()
-    assert len(modules) <= BASELINE_CEILING
-    assert modules == sorted(set(modules))
-
-
-def test_baseline_names_only_tests_and_scripts() -> None:
-    assert all(m.startswith(("tests.", "scripts.")) for m in _baseline())
-
-
-def test_baseline_modules_exist() -> None:
-    missing = []
-    for name in _baseline():
-        rel = ROOT / Path(*name.split("."))
-        if not (rel.with_suffix(".py").is_file() or rel.is_dir()):
-            missing.append(name)
-    assert missing == []
+def test_no_mypy_override_ignores_errors() -> None:
+    assert [o for o in _mypy().get("overrides", []) if o.get("ignore_errors")] == []

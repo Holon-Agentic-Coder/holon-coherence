@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -47,5 +49,5 @@ class TestStopCommand:
         lifecycle_stop = Recorder(True)
         with monkeypatch.context() as m:
             m.setattr(ProxyLifecycle, "stop", staticmethod(lifecycle_stop))
-            assert docker_ops.stop_proxy_container("box") is None
+            assert cast(Callable[..., object], docker_ops.stop_proxy_container)("box") is None
         assert lifecycle_stop.calls == [(("box",), {})]
