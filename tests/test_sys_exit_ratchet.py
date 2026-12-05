@@ -96,7 +96,8 @@ def _module_name(rel_path: str) -> str:
 
 
 def _scan_exits(module: str, source: str) -> dict[str, int]:
-    scanner = _ExitScanner(module, exempt_main_guard=module.startswith("scripts."))
+    exempt_main_guard = module.startswith("scripts.") or module.endswith(".__main__")
+    scanner = _ExitScanner(module, exempt_main_guard=exempt_main_guard)
     scanner.visit(ast.parse(source))
     return scanner.counts
 
@@ -180,6 +181,11 @@ def test_scripts_main_guard_is_allowed() -> None:
         "holon_coherence.tool:main": 1,
         "holon_coherence.tool:<module>": 1,
     }
+
+
+def test_package_main_module_guard_is_allowed() -> None:
+    source = "def main() -> int:\n    return 0\nif __name__ == '__main__':\n    raise SystemExit(main())\n"
+    assert _scan_exits("holon_coherence.benchmark.__main__", source) == {}
 
 
 def test_string_literal_is_not_counted() -> None:
