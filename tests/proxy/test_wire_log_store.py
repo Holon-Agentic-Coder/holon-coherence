@@ -293,3 +293,26 @@ def test_unexpected_retention_error_is_swallowed_by_the_persistence_handler(
     assert any("unexpected retention bug" in message for message in _warnings(caplog))
     assert (tmp_path / "turn_1_kept.json").is_file()
     assert (tmp_path / "transactions.jsonl").read_bytes() == _jsonl_line({"turn_id": 1, "flow_id": "kept"})
+
+
+def _failing_dump(exc: Exception) -> Any:
+    def dump(*_args: object, **_kwargs: object) -> None:
+        raise exc
+
+    return dump
+
+
+@pytest.mark.parametrize("exc", [TypeError("keys must be str"), OSError("disk full"), ValueError("circular")])
+def test_failed_turn_write_reraises_and_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
+) -> None:
+    monkeypatch.setattr(wire_log_store.json, "dump", _failing_dump(exc))
+    with pytest.raises(type(exc)):
+        wire_log_store._write_turn_file({"turn_id": 1}, str(tmp_path / "turn_1.json"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unexpected_turn_write_error_propagates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wire_log_store.json, "dump", _failing_dump(RuntimeError("bug")))
+    with pytest.raises(RuntimeError):
+        wire_log_store._write_turn_file({"turn_id": 1}, str(tmp_path / "turn_1.json"))

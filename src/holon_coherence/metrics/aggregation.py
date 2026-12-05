@@ -16,6 +16,8 @@ from holon_coherence.metrics_math import (
 )
 from holon_coherence.wire_log_files import existing_transaction_log_paths
 
+OFFLINE_METRICS_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError)
+
 
 @dataclass
 class OfflineMetricsAccumulator(MetricsAccumulator):
@@ -141,7 +143,7 @@ def read_offline_metrics(wire_log_dir: str) -> dict[str, Any] | None:
     try:
         for jsonl_path in jsonl_paths:
             _accumulate_transaction_log(jsonl_path, state)
-    except Exception:
+    except OFFLINE_METRICS_ERRORS:
         return None
 
     if state.total_requests == 0:

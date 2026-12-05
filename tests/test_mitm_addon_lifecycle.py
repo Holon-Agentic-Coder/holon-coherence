@@ -15,6 +15,20 @@ from holon_coherence.mitm_addon import (
 )
 from holon_coherence.payload_cleaner import CleaningResult
 
+CACHE_FAILURES = [
+    sqlite3.OperationalError("db locked"),
+    OSError("cache dir gone"),
+    ValueError("bad json"),
+    TypeError("unhashable"),
+]
+
+
+def _raising(exc: Exception) -> Any:
+    def raiser(*_args: object, **_kwargs: object) -> None:
+        raise exc
+
+    return raiser
+
 
 def _sse(*payloads: dict | str, prefix: str = "data: ") -> str:
     rendered = []
@@ -491,21 +505,55 @@ class TestInterceptorCore:
         assert cached is None
         assert stats is not None
 
+    @pytest.mark.parametrize("exc", CACHE_FAILURES)
     def test_intercept_request_with_stats_cache_exception_bypasses(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, exc: Exception
     ) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         req = {"messages": [{"role": "user", "content": "hi"}]}
-        monkeypatch.setattr(
-            interceptor.cache_store,
-            "get",
-            lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("db locked")),
-        )
+        monkeypatch.setattr(interceptor.cache_store, "get", _raising(exc))
         _cleaned, cached, stats = interceptor.intercept_request_with_stats(
             "https://api.openai.com/v1/chat/completions", req
         )
         assert cached is None
         assert stats is not None
+
+    def test_intercept_request_with_stats_propagates_unexpected_cache_errors(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
+        monkeypatch.setattr(interceptor.cache_store, "get", _raising(RuntimeError("bug")))
+        with pytest.raises(RuntimeError):
+            interceptor.intercept_request_with_stats(
+                "https://api.openai.com/v1/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}
+            )
+
+    @pytest.mark.parametrize("exc", CACHE_FAILURES)
+    def test_intercept_response_cache_store_failure_is_logged(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, exc: Exception
+    ) -> None:
+        interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
+        monkeypatch.setattr(interceptor.cache_store, "put", _raising(exc))
+        interceptor.intercept_response(
+            "https://api.openai.com/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "hi"}]},
+            {"choices": [{"message": {"content": "ok"}}]},
+            200,
+        )
+        assert "Cache store put failed" in caplog.text
+
+    def test_intercept_response_propagates_unexpected_cache_errors(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
+        monkeypatch.setattr(interceptor.cache_store, "put", _raising(RuntimeError("bug")))
+        with pytest.raises(RuntimeError):
+            interceptor.intercept_response(
+                "https://api.openai.com/v1/chat/completions",
+                {"messages": [{"role": "user", "content": "hi"}]},
+                {"choices": [{"message": {"content": "ok"}}]},
+                200,
+            )
 
     def test_intercept_response_conditions(self, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))

@@ -284,6 +284,17 @@ class TestSSEReassemblyEdgeCases:
         )
         addon.request(flow)
 
+    def test_request_survives_unexpected_cache_error_at_guarded_boundary(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
+        flow = MockFlow(request=MockRequest(url="https://api.openai.com/v1/chat/completions", text='{"test": 1}'))
+        monkeypatch.setattr(
+            addon.interceptor.cache_store, "get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        )
+        addon.request(flow)
+        assert any(record.exc_info and isinstance(record.exc_info[1], RuntimeError) for record in caplog.records)
+
     def test_responseheaders_no_callable_existing_stream(self) -> None:
         addon = MitmproxyAddon()
         flow = MockFlow(response=MockResponse(headers={"Content-Type": "text/event-stream"}, stream="not_callable"))

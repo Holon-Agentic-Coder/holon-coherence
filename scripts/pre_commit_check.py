@@ -88,7 +88,7 @@ def scan_file(path: str | Path) -> list[str]:
         return errors
     try:
         content = p.read_text(encoding="utf-8", errors="replace")
-    except Exception:
+    except OSError:  # why: an unreadable file has no content to scan
         return errors
     for f in check_content(content, filename=str_path):
         errors.append(
@@ -148,7 +148,7 @@ def _collect_files(argv: list[str]) -> tuple[list[str], bool]:
         try:
             res = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True)
             return [line.strip() for line in res.stdout.splitlines() if line.strip()], True
-        except Exception:
+        except (OSError, subprocess.CalledProcessError):  # why: outside a git checkout there is nothing to list
             return [], True
     if argv:
         return [arg for arg in argv if not arg.startswith("-")], False

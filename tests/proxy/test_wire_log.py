@@ -260,3 +260,22 @@ def test_dump_wire_transaction_keeps_wire_log_directory_bounded(tmp_path: Path, 
     assert turn_files[0] == "turn_0021_seed.json"
     assert not (tmp_path / "transactions.jsonl").exists()
     assert (tmp_path / "transactions.jsonl.1").read_bytes().endswith(b'{"turn_id": 7, "flow_id": "bounded"}\n')
+
+
+def _executor_whose_shutdown_raises(exc: Exception) -> SimpleNamespace:
+    def shutdown(wait: bool = True) -> None:
+        raise exc
+
+    return SimpleNamespace(shutdown=shutdown)
+
+
+def test_shutdown_wire_logs_clears_executor_when_shutdown_races(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wire_log, "_wire_log_executor", _executor_whose_shutdown_raises(RuntimeError("race")))
+    wire_log.shutdown_wire_logs()
+    assert wire_log._wire_log_executor is None
+
+
+def test_shutdown_wire_logs_propagates_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wire_log, "_wire_log_executor", _executor_whose_shutdown_raises(ValueError("bug")))
+    with pytest.raises(ValueError):
+        wire_log.shutdown_wire_logs()

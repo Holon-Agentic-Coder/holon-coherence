@@ -10,23 +10,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "src"
 SCAN_ROOTS = (SRC_ROOT, REPO_ROOT / "scripts")
 WHY_COMMENT_PREFIX = "# why: "
-WHY_REASON_EXEMPT_MODULES = frozenset({"src/holon_coherence/metrics/aggregation.py"})
 
 SILENT_PASS_ALLOWANCE: dict[str, int] = {}
 
-BROAD_EXCEPT_CAPS: dict[str, int] = {
-    "scripts/pre_commit_check.py": 2,
-    "src/holon_coherence/commands/ab_test.py": 1,
-    "src/holon_coherence/metrics/aggregation.py": 1,
-    "src/holon_coherence/proxy/addon.py": 3,
-    "src/holon_coherence/proxy/steps/base.py": 1,
-    "src/holon_coherence/proxy/steps/identify_provider.py": 1,
-    "src/holon_coherence/proxy/steps/load_exchange.py": 1,
-    "src/holon_coherence/proxy/steps/sse_tap.py": 1,
-    "src/holon_coherence/proxy/wire_log.py": 1,
-    "src/holon_coherence/proxy/wire_log_store.py": 2,
+BROAD_EXCEPT_ALLOWANCE: dict[str, int] = {
+    "holon_coherence.commands.ab_test:handle_ab_test": 1,
+    "holon_coherence.proxy.addon:MitmproxyAddon._dump_flow_transaction": 1,
+    "holon_coherence.proxy.steps.base:run_guarded": 1,
+    "holon_coherence.proxy.steps.load_exchange:_translate_bridged": 1,
+    "holon_coherence.proxy.steps.sse_tap:_translate_bridged_text": 1,
+    "holon_coherence.proxy.wire_log_store:persist_transaction": 1,
 }
-BROAD_EXCEPT_TOTAL_CAP = 14
+BROAD_EXCEPT_TOTAL_CAP = 6
 
 
 def _is_broad_except_handler(node: ast.ExceptHandler) -> bool:
@@ -58,6 +53,49 @@ def _scan_broad_excepts(source: str) -> list[int]:
     return sorted(node.lineno for node in _except_handlers(source) if _is_broad_except_handler(node))
 
 
+class _HandlerScanner(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.scope: list[str] = []
+        self.handlers: list[tuple[str, ast.ExceptHandler]] = []
+
+    def _visit_named_scope(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.scope.append(node.name)
+        self.generic_visit(node)
+        self.scope.pop()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_named_scope(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_named_scope(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_named_scope(node)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        self.handlers.append((".".join(self.scope) or "<module>", node))
+        self.generic_visit(node)
+
+
+def _module_name(rel_path: str) -> str:
+    parts = list(Path(rel_path).with_suffix("").parts)
+    if parts[0] == "src":
+        parts = parts[1:]
+    if len(parts) > 1 and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _broad_handlers(module: str, source: str) -> list[tuple[str, ast.ExceptHandler]]:
+    scanner = _HandlerScanner()
+    scanner.visit(ast.parse(source))
+    return [(f"{module}:{qualname}", node) for qualname, node in scanner.handlers if _is_broad_except_handler(node)]
+
+
+def _scan_broad_except_symbols(module: str, source: str) -> list[tuple[str, int]]:
+    return [(symbol, node.lineno) for symbol, node in _broad_handlers(module, source)]
+
+
 def _scan_silent_passes(source: str) -> list[int]:
     return sorted(node.lineno for node in _except_handlers(source) if _is_silent_pass_handler(node))
 
@@ -67,20 +105,41 @@ def _iter_scanned_sources(roots: tuple[Path, ...] = SCAN_ROOTS) -> Iterator[tupl
         yield py_file.relative_to(REPO_ROOT).as_posix(), py_file.read_text(encoding="utf-8")
 
 
-def _find_ratchet_violations(module_counts: dict[str, list[int]], caps: dict[str, int]) -> list[str]:
+def _repo_broad_except_symbols(roots: tuple[Path, ...] = SCAN_ROOTS) -> list[tuple[str, int]]:
+    return [
+        entry
+        for rel_path, source in _iter_scanned_sources(roots)
+        for entry in _scan_broad_except_symbols(_module_name(rel_path), source)
+    ]
+
+
+def _count_symbols(entries: list[tuple[str, int]]) -> dict[str, list[int]]:
+    symbol_lines: dict[str, list[int]] = {}
+    for symbol, line in entries:
+        symbol_lines.setdefault(symbol, []).append(line)
+    return symbol_lines
+
+
+def _find_allowance_violations(symbol_lines: dict[str, list[int]], allowance: dict[str, int]) -> list[str]:
     violations: list[str] = []
-    for rel_path, lines in sorted(module_counts.items()):
-        cap = caps.get(rel_path, 0)
-        if len(lines) > cap:
-            violations.append(f"{rel_path}: found {len(lines)} broad except handler(s) at lines {lines}, cap is {cap}")
+    for symbol, lines in sorted(symbol_lines.items()):
+        allowed = allowance.get(symbol, 0)
+        if len(lines) > allowed:
+            violations.append(
+                f"{symbol}: found {len(lines)} broad except handler(s) at lines {lines}, allowance is {allowed}"
+            )
     return violations
 
 
-def _find_total_cap_violation(module_counts: dict[str, list[int]], total_cap: int) -> list[str]:
-    total = sum(len(lines) for lines in module_counts.values())
-    if total > total_cap:
-        return [f"found {total} broad except handler(s) in total, cap is {total_cap}"]
-    return []
+def _find_inexact_allowances(symbol_lines: dict[str, list[int]], allowance: dict[str, int]) -> list[str]:
+    violations: list[str] = []
+    for symbol, allowed in sorted(allowance.items()):
+        found = len(symbol_lines.get(symbol, []))
+        if found == 0:
+            violations.append(f"{symbol}: allowance {allowed} names a symbol with no broad except handler")
+        elif found < allowed:
+            violations.append(f"{symbol}: allowance is {allowed} but found {found} broad except handler(s)")
+    return violations
 
 
 def _find_silent_pass_violations(module_counts: dict[str, list[int]], allowance: dict[str, int]) -> list[str]:
@@ -144,74 +203,97 @@ def test_inexact_silent_pass_allowances_reported(tmp_path: Path) -> None:
     ]
 
 
-def test_broad_except_caps_list_existing_modules_and_sum_to_total() -> None:
-    missing = [rel_path for rel_path in sorted(BROAD_EXCEPT_CAPS) if not (REPO_ROOT / rel_path).is_file()]
-    assert missing == []
-    assert sum(BROAD_EXCEPT_CAPS.values()) == BROAD_EXCEPT_TOTAL_CAP
+def test_broad_excepts_belong_to_allowed_symbols() -> None:
+    symbol_lines = _count_symbols(_repo_broad_except_symbols())
+    assert _find_allowance_violations(symbol_lines, BROAD_EXCEPT_ALLOWANCE) == []
 
 
-def test_broad_except_counts_within_module_caps() -> None:
-    module_counts = {rel_path: _scan_broad_excepts(source) for rel_path, source in _iter_scanned_sources()}
-    assert _find_ratchet_violations(module_counts, BROAD_EXCEPT_CAPS) == []
+def test_broad_except_allowance_is_exact() -> None:
+    symbol_lines = _count_symbols(_repo_broad_except_symbols())
+    assert _find_inexact_allowances(symbol_lines, BROAD_EXCEPT_ALLOWANCE) == []
 
 
-def test_broad_except_total_within_cap() -> None:
-    module_counts = {rel_path: _scan_broad_excepts(source) for rel_path, source in _iter_scanned_sources()}
-    assert _find_total_cap_violation(module_counts, BROAD_EXCEPT_TOTAL_CAP) == []
+def test_broad_except_total_cap_matches_allowance() -> None:
+    assert sum(BROAD_EXCEPT_ALLOWANCE.values()) == BROAD_EXCEPT_TOTAL_CAP == 6
+    assert len(_repo_broad_except_symbols()) == BROAD_EXCEPT_TOTAL_CAP
 
 
-def test_broad_excepts_under_src_carry_why_reason() -> None:
-    violations = [
-        f"{rel_path}: broad except without '{WHY_COMMENT_PREFIX}' reason at lines {lines}"
-        for rel_path, source in _iter_scanned_sources((SRC_ROOT,))
-        if rel_path not in WHY_REASON_EXEMPT_MODULES and (lines := _find_missing_why_lines(source))
+def test_allowed_broad_excepts_under_src_carry_why_reason_and_call() -> None:
+    missing_why: list[str] = []
+    silent: list[str] = []
+    for rel_path, source in _iter_scanned_sources((SRC_ROOT,)):
+        if lines := _find_missing_why_lines(source):
+            missing_why.append(f"{rel_path}: broad except without '{WHY_COMMENT_PREFIX}' reason at lines {lines}")
+        silent.extend(
+            f"{symbol}:{handler.lineno}"
+            for symbol, handler in _broad_handlers(_module_name(rel_path), source)
+            if not any(isinstance(node, ast.Call) for stmt in handler.body for node in ast.walk(stmt))
+        )
+    assert missing_why == []
+    assert silent == []
+
+
+def test_module_name_strips_src_and_package_init() -> None:
+    assert _module_name("src/holon_coherence/proxy/addon.py") == "holon_coherence.proxy.addon"
+    assert _module_name("src/holon_coherence/proxy/__init__.py") == "holon_coherence.proxy"
+    assert _module_name("scripts/pre_commit_check.py") == "scripts.pre_commit_check"
+
+
+def test_scanner_keys_handlers_by_enclosing_qualified_name() -> None:
+    source = (
+        "try:\n    x = 1\nexcept Exception:\n    x = 2\n"
+        "def f():\n    try:\n        return 1\n    except Exception:\n        return 2\n"
+        "class C:\n"
+        "    try:\n        y = 1\n    except Exception:\n        y = 2\n"
+        "    def meth(self):\n        try:\n            return 1\n        except Exception:\n            return 2\n"
+        "def outer():\n    def inner():\n        try:\n            return 1\n        except:\n            return 2\n"
+        "    return inner\n"
+        "async def coro():\n    try:\n        return 1\n    except (ValueError, Exception):\n        return 2\n"
+        "def narrow():\n    try:\n        return 1\n    except ValueError:\n        return 2\n"
+    )
+    assert [symbol for symbol, _line in _scan_broad_except_symbols("m", source)] == [
+        "m:<module>",
+        "m:f",
+        "m:C",
+        "m:C.meth",
+        "m:outer.inner",
+        "m:coro",
     ]
-    assert violations == []
 
 
-def test_why_reason_exemptions_are_exact() -> None:
-    for rel_path in sorted(WHY_REASON_EXEMPT_MODULES):
-        source = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
-        assert _find_missing_why_lines(source) == _scan_broad_excepts(source) != []
-
-
-def test_ratchet_rejects_unratcheted_broad_except_and_bare_except() -> None:
-    broad_src = "try:\n    x = 1\nexcept Exception as exc:\n    print(exc)\n"
-    bare_src = "try:\n    x = 1\nexcept:\n    print('err')\n"
-
-    broad_lines = _scan_broad_excepts(broad_src)
-    bare_lines = _scan_broad_excepts(bare_src)
-    assert broad_lines == [3]
-    assert bare_lines == [3]
-
-    violations = _find_ratchet_violations(
-        {
-            "src/holon_coherence/new_mod.py": broad_lines,
-            "src/holon_coherence/bare_mod.py": bare_lines,
-            "src/holon_coherence/capped_mod.py": [10, 20],
-        },
-        {"src/holon_coherence/capped_mod.py": 1},
+def test_scanner_finds_handlers_nested_in_handlers() -> None:
+    source = (
+        "def f():\n    try:\n        return 1\n    except Exception:\n"
+        "        try:\n            return 2\n        except BaseException:\n            return 3\n"
     )
-    assert len(violations) == 3
-    assert any("new_mod.py" in v for v in violations)
-    assert any("bare_mod.py" in v for v in violations)
-    assert any("capped_mod.py" in v for v in violations)
+    assert _scan_broad_except_symbols("m", source) == [("m:f", 4), ("m:f", 7)]
 
 
-def test_ratchet_allows_equal_or_lower_broad_except_counts() -> None:
-    violations = _find_ratchet_violations(
-        {
-            "src/holon_coherence/equal_mod.py": [10, 20],
-            "src/holon_coherence/lower_mod.py": [15],
-            "src/holon_coherence/zero_mod.py": [],
-        },
-        {
-            "src/holon_coherence/equal_mod.py": 2,
-            "src/holon_coherence/lower_mod.py": 3,
-            "src/holon_coherence/zero_mod.py": 1,
-        },
-    )
-    assert violations == []
+def test_symbol_keys_survive_line_moves() -> None:
+    source = "def f():\n    try:\n        return 1\n    except Exception:\n        return 2\n"
+    moved = "\n\n\ndef unrelated():\n    return None\n" + source
+    original = _scan_broad_except_symbols("m", source)
+    shifted = _scan_broad_except_symbols("m", moved)
+    assert [symbol for symbol, _ in original] == [symbol for symbol, _ in shifted] == ["m:f"]
+    assert [line for _, line in original] != [line for _, line in shifted]
+    assert _find_allowance_violations(_count_symbols(shifted), {"m:f": 1}) == []
+    assert _find_inexact_allowances(_count_symbols(shifted), {"m:f": 1}) == []
+
+
+def test_allowance_rejects_unlisted_and_excess_handlers() -> None:
+    symbol_lines = _count_symbols([("m:new", 3), ("m:capped", 10), ("m:capped", 20), ("m:equal", 5)])
+    assert _find_allowance_violations(symbol_lines, {"m:capped": 1, "m:equal": 1}) == [
+        "m:capped: found 2 broad except handler(s) at lines [10, 20], allowance is 1",
+        "m:new: found 1 broad except handler(s) at lines [3], allowance is 0",
+    ]
+
+
+def test_inexact_allowances_reported() -> None:
+    symbol_lines = _count_symbols([("m:shrunk", 4), ("m:exact", 8)])
+    assert _find_inexact_allowances(symbol_lines, {"m:shrunk": 2, "m:exact": 1, "m:gone": 1}) == [
+        "m:gone: allowance 1 names a symbol with no broad except handler",
+        "m:shrunk: allowance is 2 but found 1 broad except handler(s)",
+    ]
 
 
 def test_ratchet_detects_silent_pass_of_any_type() -> None:
@@ -230,15 +312,6 @@ def test_ratchet_detects_silent_pass_of_any_type() -> None:
         {"src/holon_coherence/allowed_mod.py": 1},
     )
     assert violations == ["src/holon_coherence/new_mod.py: silent except pass at lines [3], allowance is 0"]
-
-
-def test_total_cap_flags_excess() -> None:
-    module_counts = {"src/holon_coherence/a_mod.py": [1, 2], "src/holon_coherence/b_mod.py": [3, 4]}
-    caps = {"src/holon_coherence/a_mod.py": 2, "src/holon_coherence/b_mod.py": 2}
-
-    assert _find_ratchet_violations(module_counts, caps) == []
-    assert len(_find_total_cap_violation(module_counts, 3)) == 1
-    assert _find_total_cap_violation(module_counts, 4) == []
 
 
 def test_missing_why_reason_detected() -> None:
