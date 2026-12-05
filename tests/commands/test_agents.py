@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agents import (
     SUPPORTED_AGENTS,
     _resolve_agent_port,
@@ -152,40 +153,42 @@ class TestExtractRunnerFlags:
         assert flags.agent_args == ["--port", "1234"]
 
     def test_invalid_port_value(self) -> None:
-        with pytest.raises(SystemExit):
+        with pytest.raises(CommandExit) as exc_info:
             extract_runner_flags(["--port", "abc"])
+        assert exc_info.value.exit_code == 1
 
     def test_missing_port_argument(self) -> None:
-        with pytest.raises(SystemExit):
+        with pytest.raises(CommandExit) as exc_info:
             extract_runner_flags(["--port"])
+        assert exc_info.value.exit_code == 1
 
-    def test_missing_port_before_delimiter_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc:
+    def test_missing_port_before_delimiter_exits(self) -> None:
+        with pytest.raises(CommandExit) as exc:
             extract_runner_flags(["--port", "--"])
-        assert exc.value.code == 1
-        assert "Option --port requires an argument." in capsys.readouterr().err
+        assert exc.value.exit_code == 1
+        assert "Option --port requires an argument." in (exc.value.message or "")
 
-    def test_empty_port_equals_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc:
+    def test_empty_port_equals_exits(self) -> None:
+        with pytest.raises(CommandExit) as exc:
             extract_runner_flags(["--port="])
-        assert exc.value.code == 1
-        assert "Option --port requires an argument." in capsys.readouterr().err
+        assert exc.value.exit_code == 1
+        assert "Option --port requires an argument." in (exc.value.message or "")
 
     @pytest.mark.parametrize("invalid_port", ["0", "70000"])
-    def test_port_out_of_range_separated(self, invalid_port: str, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc:
+    def test_port_out_of_range_separated(self, invalid_port: str) -> None:
+        with pytest.raises(CommandExit) as exc:
             extract_runner_flags(["--port", invalid_port])
-        assert exc.value.code == 1
-        captured = capsys.readouterr()
-        assert f"Error: Port must be between 1 and 65535, got {invalid_port}." in captured.err
+        assert exc.value.exit_code == 1
+        message = exc.value.message or ""
+        assert f"Error: Port must be between 1 and 65535, got {invalid_port}." in message
 
     @pytest.mark.parametrize("invalid_port", ["0", "70000"])
-    def test_port_out_of_range_equals(self, invalid_port: str, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc:
+    def test_port_out_of_range_equals(self, invalid_port: str) -> None:
+        with pytest.raises(CommandExit) as exc:
             extract_runner_flags([f"--port={invalid_port}"])
-        assert exc.value.code == 1
-        captured = capsys.readouterr()
-        assert f"Error: Port must be between 1 and 65535, got {invalid_port}." in captured.err
+        assert exc.value.exit_code == 1
+        message = exc.value.message or ""
+        assert f"Error: Port must be between 1 and 65535, got {invalid_port}." in message
 
     def test_port_valid_boundary_values(self) -> None:
         assert extract_runner_flags(["--port", "1"]).port == 1

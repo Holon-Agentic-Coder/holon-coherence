@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agents import build_agent_env
 from holon_coherence.commands.ca import CA_ENV_VARS, find_system_ca_bundle, get_or_create_merged_ca_bundle
 from holon_coherence.commands.runner import (
@@ -203,6 +204,17 @@ class TestRunnerRegistrationAndDispatch:
         assert code == 0
         assert len(execute.calls) == 1
         assert execute.calls[0][0][0] == ["echo", "hi"]
+
+    @pytest.mark.parametrize(
+        ("cmd", "message"),
+        [([], "Error: No command specified to run."), (["--"], "Error: No command specified after '--'.")],
+    )
+    def test_handle_run_without_command_raises_command_exit(self, cmd: list[str], message: str) -> None:
+        args = argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+        with pytest.raises(CommandExit) as exc_info:
+            handle(args)
+        assert exc_info.value.exit_code == 1
+        assert exc_info.value.message == message
 
 
 class TestProxyEnvironmentInjectionAndMergedCA:

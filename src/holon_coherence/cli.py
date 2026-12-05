@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands import (
     _CONTAINER_GATEWAY_PROBE,
     AGENT_BINARY_MAP,
@@ -181,20 +182,20 @@ def _runner_kwargs(flags: RunnerFlags) -> AgentRunOptions:
     return kwargs
 
 
-def _dispatch_run_agent(argv: list[str]) -> None:
+def _dispatch_run_agent(argv: list[str]) -> int:
     if not argv[1:]:
         _print_run_agent_help()
-        sys.exit(1)
+        return 1
     flags = extract_runner_flags(argv[1:])
     if flags.help_requested:
         if flags.agent_args and flags.agent_args[0] in SUPPORTED_AGENTS:
             _print_agent_help(flags.agent_args[0])
         else:
             _print_run_agent_help()
-        sys.exit(0)
+        return 0
     if not flags.agent_args:
         _print_run_agent_help()
-        sys.exit(1)
+        return 1
     agent_target = flags.agent_args[0]
     if agent_target not in SUPPORTED_AGENTS:
         supported_list = ", ".join(sorted(set(SUPPORTED_AGENTS)))
@@ -202,48 +203,50 @@ def _dispatch_run_agent(argv: list[str]) -> None:
             f"Error: Unsupported agent '{agent_target}'. Supported agents: {supported_list}.",
             file=sys.stderr,
         )
-        sys.exit(1)
-    sys.exit(run_agent(agent_target, flags.agent_args[1:], **_runner_kwargs(flags)))
+        return 1
+    return run_agent(agent_target, flags.agent_args[1:], **_runner_kwargs(flags))
 
 
-def _dispatch_agent_argv(argv: list[str]) -> None:
+def _dispatch_agent_argv(argv: list[str]) -> int | None:
     first = argv[0]
     if first in SUPPORTED_AGENTS:
         flags = extract_runner_flags(argv[1:])
         if flags.help_requested:
             _print_agent_help(first)
-            sys.exit(0)
-        sys.exit(run_agent(first, flags.agent_args, **_runner_kwargs(flags)))
+            return 0
+        return run_agent(first, flags.agent_args, **_runner_kwargs(flags))
     if first == "run-agent":
-        _dispatch_run_agent(argv)
+        return _dispatch_run_agent(argv)
+    return None
 
 
-def _exit_if_propagated(args: argparse.Namespace, result: object) -> None:
+def _propagated_code(args: argparse.Namespace, result: object) -> int | None:
     if getattr(args, "propagates_exit", False):
-        sys.exit(result if isinstance(result, int) else 0)
+        return result if isinstance(result, int) else 0
+    return None
+
+
+def _run(argv: list[str]) -> int | None:
+    if argv and (code := _dispatch_agent_argv(argv)) is not None:
+        return code
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handler = getattr(args, "handler", None)
+    if argv and args.command is not None and handler is not None:
+        return _propagated_code(args, handler(args))
+    parser.print_help(sys.stderr)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> None:
-    if argv is None:
-        argv = sys.argv[1:]
-
-    if argv:
-        _dispatch_agent_argv(argv)
-
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if not argv or args.command is None:
-        parser.print_help(sys.stderr)
-        sys.exit(1)
-
-    handler = getattr(args, "handler", None)
-    if handler is not None:
-        _exit_if_propagated(args, handler(args))
-        return
-
-    parser.print_help(sys.stderr)
-    sys.exit(1)
+    try:
+        code = _run(sys.argv[1:] if argv is None else argv)
+    except CommandExit as exc:
+        if exc.message is not None:
+            print(exc.message, file=sys.stderr)
+        code = exc.exit_code
+    if code is not None:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

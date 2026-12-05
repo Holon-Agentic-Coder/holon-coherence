@@ -34,7 +34,7 @@ def _make_http_response(flow: Any, status_code: int, content: bytes, headers: di
         return response_cls.make(status_code, content, headers)
 
     class _SimpleResponse:
-        def __init__(self, sc: int, body: bytes, hdrs: dict[str, str]):
+        def __init__(self, sc: int, body: bytes, hdrs: dict[str, str]) -> None:
             self.status_code = sc
             self.headers = hdrs
             self.content = body

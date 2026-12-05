@@ -72,7 +72,7 @@ class TokenCounts(tuple):
         cache_read_tokens: int,
         cache_creation_tokens: int = 0,
         reasoning_tokens: int = 0,
-    ):
+    ) -> TokenCounts:
         inst = super().__new__(cls, (input_tokens, output_tokens, cache_read_tokens))
         inst.input_tokens = input_tokens
         inst.output_tokens = output_tokens

@@ -3,9 +3,10 @@ from __future__ import annotations
 import importlib.resources
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, NoReturn
+
+from holon_coherence.command_errors import CommandExit
 
 DOCKER_BUILD_TIMEOUT_SECONDS = 600
 DOCKER_TAG_TIMEOUT_SECONDS = 30
@@ -34,8 +35,7 @@ def resolve_build_context(start_path: str | os.PathLike[str] | None = None) -> t
 
 
 def _exit_with_error(message: str) -> NoReturn:
-    print(message, file=sys.stderr)
-    sys.exit(1)
+    raise CommandExit(1, message)
 
 
 def _run_or_exit(cmd: list[str], timeout: int, timeout_message: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
