@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import signal
+import ssl
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -20,79 +23,118 @@ from holon_coherence.commands.runner import (
     handle,
     register,
 )
+from tests.recorder import Recorder
+
+_MERGE = "holon_coherence.commands.runner.get_or_create_merged_ca_bundle"
+_FIND_SYSTEM_CA = "holon_coherence.commands.ca.find_system_ca_bundle"
+
+
+class _FakeProc:
+    def __init__(self, poll: Recorder, returncode: int, send_error: OSError | None = None) -> None:
+        self.poll = poll
+        self.wait: Callable[[], object] = Recorder.returning(None)
+        self.returncode = returncode
+        self.send_error = send_error
+        self.sent_signals: list[int] = []
+
+    def send_signal(self, sig: int) -> None:
+        self.sent_signals.append(sig)
+        if self.send_error is not None:
+            raise self.send_error
+
+
+def _install_popen(monkeypatch: pytest.MonkeyPatch, proc: _FakeProc) -> Recorder:
+    popen = Recorder.returning(proc)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return popen
+
+
+def _install_forwarding_signal(
+    monkeypatch: pytest.MonkeyPatch, proc: _FakeProc, forwarded: int, isatty: bool | None
+) -> None:
+    captured_handler: dict[int, Any] = {}
+
+    def fake_signal(sig: int, handler: Any) -> Any:
+        captured_handler[sig] = handler
+        return signal.SIG_DFL
+
+    def fake_wait() -> int:
+        if forwarded in captured_handler:
+            captured_handler[forwarded](forwarded, None)
+        proc.poll = Recorder.returning(0)
+        return 0
+
+    proc.wait = fake_wait
+    monkeypatch.setattr(subprocess, "Popen", Recorder.returning(proc))
+    if isatty is not None:
+        monkeypatch.setattr(sys.stdin, "isatty", Recorder.returning(isatty))
+    monkeypatch.setattr(signal, "signal", fake_signal)
 
 
 class TestBuildProxyEnv:
-    def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self) -> None:
-        with (
-            patch("os.path.exists", return_value=True),
-            patch("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/path/merged.crt"),
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888")
-            assert env["HTTP_PROXY"] == "http://127.0.0.1:8888"
-            assert env["HTTPS_PROXY"] == "http://127.0.0.1:8888"
-            assert env["ALL_PROXY"] == "http://127.0.0.1:8888"
-            assert env["http_proxy"] == "http://127.0.0.1:8888"
-            assert env["https_proxy"] == "http://127.0.0.1:8888"
-            assert env["all_proxy"] == "http://127.0.0.1:8888"
-            assert env["NO_PROXY"] == NO_PROXY_HOSTS
-            assert env["no_proxy"] == NO_PROXY_HOSTS
-            assert env["SSL_CERT_FILE"] == "/path/merged.crt"
-            assert env["REQUESTS_CA_BUNDLE"] == "/path/merged.crt"
-            assert env["CURL_CA_BUNDLE"] == "/path/merged.crt"
-            assert env["NODE_EXTRA_CA_CERTS"] == "/path/merged.crt"
-            assert env["GIT_SSL_CAINFO"] == "/path/merged.crt"
+    def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(_MERGE, Recorder.returning("/path/merged.crt"))
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert env["HTTP_PROXY"] == "http://127.0.0.1:8888"
+        assert env["HTTPS_PROXY"] == "http://127.0.0.1:8888"
+        assert env["ALL_PROXY"] == "http://127.0.0.1:8888"
+        assert env["http_proxy"] == "http://127.0.0.1:8888"
+        assert env["https_proxy"] == "http://127.0.0.1:8888"
+        assert env["all_proxy"] == "http://127.0.0.1:8888"
+        assert env["NO_PROXY"] == NO_PROXY_HOSTS
+        assert env["no_proxy"] == NO_PROXY_HOSTS
+        assert env["SSL_CERT_FILE"] == "/path/merged.crt"
+        assert env["REQUESTS_CA_BUNDLE"] == "/path/merged.crt"
+        assert env["CURL_CA_BUNDLE"] == "/path/merged.crt"
+        assert env["NODE_EXTRA_CA_CERTS"] == "/path/merged.crt"
+        assert env["GIT_SSL_CAINFO"] == "/path/merged.crt"
 
-    def test_build_proxy_env_custom_ca_path_and_alt_fallback(self) -> None:
+    def test_build_proxy_env_custom_ca_path_and_alt_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_exists(path: str) -> bool:
             return path == "/custom/dir/holon-root-ca.crt"
 
-        with (
-            patch("os.path.exists", side_effect=fake_exists),
-            patch(
-                "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/alt/merged.crt"
-            ) as mock_merge,
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888", "/custom/dir/mitmproxy-ca-cert.pem")
-            assert env["NODE_EXTRA_CA_CERTS"] == "/alt/merged.crt"
-            mock_merge.assert_called_once_with("/custom/dir/holon-root-ca.crt")
+        merge = Recorder.returning("/alt/merged.crt")
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888", "/custom/dir/mitmproxy-ca-cert.pem")
+        assert env["NODE_EXTRA_CA_CERTS"] == "/alt/merged.crt"
+        assert merge.calls == [(("/custom/dir/holon-root-ca.crt",), {})]
 
-    def test_build_proxy_env_default_ca_fallback(self) -> None:
+    def test_build_proxy_env_default_ca_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         expected_root_ca = os.path.expanduser("~/.holon/certs/holon-root-ca.crt")
 
         def fake_exists(path: str) -> bool:
             return path == expected_root_ca
 
-        with (
-            patch("os.path.exists", side_effect=fake_exists),
-            patch(
-                "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/root/merged.crt"
-            ) as mock_merge,
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888")
-            assert env["NODE_EXTRA_CA_CERTS"] == "/root/merged.crt"
-            mock_merge.assert_called_once_with(expected_root_ca)
+        merge = Recorder.returning("/root/merged.crt")
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert env["NODE_EXTRA_CA_CERTS"] == "/root/merged.crt"
+        assert merge.calls == [((expected_root_ca,), {})]
 
-    def test_build_proxy_env_missing_ca_warning(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("os.path.exists", return_value=False):
-            env = build_proxy_env("http://127.0.0.1:8888", "/nonexistent/ca.pem")
-            assert "SSL_CERT_FILE" not in env
-            assert "NODE_EXTRA_CA_CERTS" not in env
-            assert "GIT_SSL_CAINFO" not in env
-            captured = capsys.readouterr()
-            assert "Warning: CA certificate not found at '/nonexistent/ca.pem'" in captured.err
+    def test_build_proxy_env_missing_ca_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        env = build_proxy_env("http://127.0.0.1:8888", "/nonexistent/ca.pem")
+        assert "SSL_CERT_FILE" not in env
+        assert "NODE_EXTRA_CA_CERTS" not in env
+        assert "GIT_SSL_CAINFO" not in env
+        captured = capsys.readouterr()
+        assert "Warning: CA certificate not found at '/nonexistent/ca.pem'" in captured.err
 
     def test_build_proxy_env_holon_ca_cert_env_var(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_cert = tmp_path / "custom-ca.pem"
         ca_cert.write_text("custom cert")
         monkeypatch.setenv("HOLON_CA_CERT", str(ca_cert))
 
-        with patch(
-            "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/merged/custom.crt"
-        ) as mock_merge:
-            env = build_proxy_env("http://127.0.0.1:8888")
-            mock_merge.assert_called_once_with(str(ca_cert))
-            assert env["NODE_EXTRA_CA_CERTS"] == "/merged/custom.crt"
+        merge = Recorder.returning("/merged/custom.crt")
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert merge.calls == [((str(ca_cert),), {})]
+        assert env["NODE_EXTRA_CA_CERTS"] == "/merged/custom.crt"
 
     def test_no_proxy_aggregates_upper_and_lower_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("NO_PROXY", "internal.corp.com,shared.host")
@@ -107,43 +149,33 @@ class TestBuildProxyEnv:
 
 
 class TestExecuteInteractiveProcess:
-    def test_exit_code_propagation_success(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 0]
-        mock_proc.returncode = 0
+    def test_exit_code_propagation_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        popen = _install_popen(monkeypatch, _FakeProc(Recorder(None, 0), returncode=0))
+        code = execute_interactive_process(["test-cmd"], {"ENV": "val"})
+        assert code == 0
+        call_kwargs = popen.calls[-1][1]
+        assert call_kwargs["stdout"] is sys.stdout
+        assert call_kwargs["stderr"] is sys.stderr
+        assert call_kwargs["env"] == {"ENV": "val"}
 
-        with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
-            code = execute_interactive_process(["test-cmd"], {"ENV": "val"})
-            assert code == 0
-            call_kwargs = mock_popen.call_args[1]
-            assert call_kwargs["stdout"] is sys.stdout
-            assert call_kwargs["stderr"] is sys.stderr
-            assert call_kwargs["env"] == {"ENV": "val"}
+    def test_exit_code_propagation_nonzero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_popen(monkeypatch, _FakeProc(Recorder(None, 42), returncode=42))
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 42
 
-    def test_exit_code_propagation_nonzero(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 42]
-        mock_proc.returncode = 42
+    def test_signal_exit_code_propagation(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_popen(monkeypatch, _FakeProc(Recorder(None, -signal.SIGINT), returncode=-signal.SIGINT))
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 128 + signal.SIGINT
 
-        with patch("subprocess.Popen", return_value=mock_proc):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 42
-
-    def test_signal_exit_code_propagation(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, -signal.SIGINT]
-        mock_proc.returncode = -signal.SIGINT
-
-        with patch("subprocess.Popen", return_value=mock_proc):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 128 + signal.SIGINT
-
-    def test_execute_interactive_process_os_error_returns_126(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("subprocess.Popen", side_effect=PermissionError("Permission denied")):
-            code = execute_interactive_process(["/usr/local/bin/nonexecutable"], {})
-            assert code == 126
-            captured = capsys.readouterr()
-            assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err
+    def test_execute_interactive_process_os_error_returns_126(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(subprocess, "Popen", Recorder(PermissionError("Permission denied")))
+        code = execute_interactive_process(["/usr/local/bin/nonexecutable"], {})
+        assert code == 126
+        captured = capsys.readouterr()
+        assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err
 
 
 class TestRunnerRegistrationAndDispatch:
@@ -159,41 +191,39 @@ class TestRunnerRegistrationAndDispatch:
         assert args.handler == handle
         assert args.propagates_exit is True
 
-    def test_handle_run_delegation(self) -> None:
+    def test_handle_run_delegation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         args = argparse.Namespace(cmd=["echo", "hi"], proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
-        with (
-            patch(
-                "holon_coherence.commands.runner.build_proxy_env", return_value={"HTTP_PROXY": "http://127.0.0.1:8080"}
-            ),
-            patch("holon_coherence.commands.runner.execute_interactive_process", return_value=0) as mock_exec,
-        ):
-            code = handle(args)
-            assert code == 0
-            mock_exec.assert_called_once()
-            assert mock_exec.call_args[0][0] == ["echo", "hi"]
+        execute = Recorder.returning(0)
+        monkeypatch.setattr(
+            "holon_coherence.commands.runner.build_proxy_env",
+            Recorder.returning({"HTTP_PROXY": "http://127.0.0.1:8080"}),
+        )
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        code = handle(args)
+        assert code == 0
+        assert len(execute.calls) == 1
+        assert execute.calls[0][0][0] == ["echo", "hi"]
 
 
 class TestProxyEnvironmentInjectionAndMergedCA:
-    def test_proxy_routing_variables_injected(self) -> None:
-        with (
-            patch("os.path.exists", return_value=True),
-            patch("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/mock/merged.crt"),
-        ):
-            env = build_agent_env("claude", port=9090)
-            expected_url = "http://127.0.0.1:9090"
-            assert env["HTTP_PROXY"] == expected_url
-            assert env["HTTPS_PROXY"] == expected_url
-            assert env["ALL_PROXY"] == expected_url
-            assert env["http_proxy"] == expected_url
-            assert env["https_proxy"] == expected_url
-            assert env["all_proxy"] == expected_url
-            assert env["NO_PROXY"] == NO_PROXY_HOSTS
-            assert env["no_proxy"] == NO_PROXY_HOSTS
-            assert env["SSL_CERT_FILE"] == "/mock/merged.crt"
-            assert env["REQUESTS_CA_BUNDLE"] == "/mock/merged.crt"
-            assert env["CURL_CA_BUNDLE"] == "/mock/merged.crt"
-            assert env["NODE_EXTRA_CA_CERTS"] == "/mock/merged.crt"
-            assert env["GIT_SSL_CAINFO"] == "/mock/merged.crt"
+    def test_proxy_routing_variables_injected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(_MERGE, Recorder.returning("/mock/merged.crt"))
+        env = build_agent_env("claude", port=9090)
+        expected_url = "http://127.0.0.1:9090"
+        assert env["HTTP_PROXY"] == expected_url
+        assert env["HTTPS_PROXY"] == expected_url
+        assert env["ALL_PROXY"] == expected_url
+        assert env["http_proxy"] == expected_url
+        assert env["https_proxy"] == expected_url
+        assert env["all_proxy"] == expected_url
+        assert env["NO_PROXY"] == NO_PROXY_HOSTS
+        assert env["no_proxy"] == NO_PROXY_HOSTS
+        assert env["SSL_CERT_FILE"] == "/mock/merged.crt"
+        assert env["REQUESTS_CA_BUNDLE"] == "/mock/merged.crt"
+        assert env["CURL_CA_BUNDLE"] == "/mock/merged.crt"
+        assert env["NODE_EXTRA_CA_CERTS"] == "/mock/merged.crt"
+        assert env["GIT_SSL_CAINFO"] == "/mock/merged.crt"
 
     def test_proxy_routing_preserves_existing_no_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("NO_PROXY", "internal.corp.com,*.local")
@@ -201,18 +231,20 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         assert env["NO_PROXY"] == f"{NO_PROXY_HOSTS},internal.corp.com,*.local"
         assert env["no_proxy"] == f"{NO_PROXY_HOSTS},internal.corp.com,*.local"
 
-    def test_ca_cert_missing_diagnostic_warning(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("os.path.exists", return_value=False):
-            env = build_agent_env("claude", port=9090)
-            assert "SSL_CERT_FILE" not in env
-            assert "REQUESTS_CA_BUNDLE" not in env
-            assert "CURL_CA_BUNDLE" not in env
-            assert "NODE_EXTRA_CA_CERTS" not in env
-            assert "GIT_SSL_CAINFO" not in env
-            captured = capsys.readouterr()
-            assert "Warning: CA certificate not found" in captured.err
-            assert "Ensure 'holon-coherence start' has been run at least once" in captured.err
-            assert "initialize CA with 'holon-coherence init-ca'" in captured.err
+    def test_ca_cert_missing_diagnostic_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        env = build_agent_env("claude", port=9090)
+        assert "SSL_CERT_FILE" not in env
+        assert "REQUESTS_CA_BUNDLE" not in env
+        assert "CURL_CA_BUNDLE" not in env
+        assert "NODE_EXTRA_CA_CERTS" not in env
+        assert "GIT_SSL_CAINFO" not in env
+        captured = capsys.readouterr()
+        assert "Warning: CA certificate not found" in captured.err
+        assert "Ensure 'holon-coherence start' has been run at least once" in captured.err
+        assert "initialize CA with 'holon-coherence init-ca'" in captured.err
 
     def test_inherited_ca_vars_are_cleared_when_bundle_is_missing(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -220,7 +252,8 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         for var in CA_ENV_VARS:
             monkeypatch.setenv(var, "/nonexistent/stale-bundle.crt")
 
-        with patch("os.path.exists", return_value=False):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(os.path, "exists", Recorder.returning(False))
             env = build_agent_env("claude", port=9090)
 
         for var in CA_ENV_VARS:
@@ -234,73 +267,65 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         monkeypatch.setenv("HOLON_CA_CERT", str(ca))
         for var in CA_ENV_VARS:
             monkeypatch.setenv(var, "/nonexistent/stale-bundle.crt")
-        monkeypatch.setattr("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", lambda _p: str(merged))
+        monkeypatch.setattr(_MERGE, lambda _p: str(merged))
 
         env = build_agent_env("claude", port=9090)
 
         for var in CA_ENV_VARS:
             assert env[var] == str(merged), f"{var} kept the inherited path instead of the resolved bundle"
 
-    def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self) -> None:
-        with (
-            patch("os.path.exists", return_value=True),
-            patch("holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/path/merged.crt"),
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888")
-            assert env["HTTP_PROXY"] == "http://127.0.0.1:8888"
-            assert env["HTTPS_PROXY"] == "http://127.0.0.1:8888"
-            assert env["ALL_PROXY"] == "http://127.0.0.1:8888"
-            assert env["http_proxy"] == "http://127.0.0.1:8888"
-            assert env["https_proxy"] == "http://127.0.0.1:8888"
-            assert env["all_proxy"] == "http://127.0.0.1:8888"
-            assert env["NO_PROXY"] == NO_PROXY_HOSTS
-            assert env["no_proxy"] == NO_PROXY_HOSTS
-            assert env["SSL_CERT_FILE"] == "/path/merged.crt"
-            assert env["REQUESTS_CA_BUNDLE"] == "/path/merged.crt"
-            assert env["CURL_CA_BUNDLE"] == "/path/merged.crt"
-            assert env["NODE_EXTRA_CA_CERTS"] == "/path/merged.crt"
-            assert env["GIT_SSL_CAINFO"] == "/path/merged.crt"
+    def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(_MERGE, Recorder.returning("/path/merged.crt"))
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert env["HTTP_PROXY"] == "http://127.0.0.1:8888"
+        assert env["HTTPS_PROXY"] == "http://127.0.0.1:8888"
+        assert env["ALL_PROXY"] == "http://127.0.0.1:8888"
+        assert env["http_proxy"] == "http://127.0.0.1:8888"
+        assert env["https_proxy"] == "http://127.0.0.1:8888"
+        assert env["all_proxy"] == "http://127.0.0.1:8888"
+        assert env["NO_PROXY"] == NO_PROXY_HOSTS
+        assert env["no_proxy"] == NO_PROXY_HOSTS
+        assert env["SSL_CERT_FILE"] == "/path/merged.crt"
+        assert env["REQUESTS_CA_BUNDLE"] == "/path/merged.crt"
+        assert env["CURL_CA_BUNDLE"] == "/path/merged.crt"
+        assert env["NODE_EXTRA_CA_CERTS"] == "/path/merged.crt"
+        assert env["GIT_SSL_CAINFO"] == "/path/merged.crt"
 
-    def test_build_proxy_env_custom_ca_path_and_alt_fallback(self) -> None:
+    def test_build_proxy_env_custom_ca_path_and_alt_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def fake_exists(path: str) -> bool:
             return path == "/custom/dir/holon-root-ca.crt"
 
-        with (
-            patch("os.path.exists", side_effect=fake_exists),
-            patch(
-                "holon_coherence.commands.runner.get_or_create_merged_ca_bundle",
-                return_value="/alt/merged.crt",
-            ) as mock_merge,
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888", "/custom/dir/mitmproxy-ca-cert.pem")
-            assert env["NODE_EXTRA_CA_CERTS"] == "/alt/merged.crt"
-            mock_merge.assert_called_once_with("/custom/dir/holon-root-ca.crt")
+        merge = Recorder.returning("/alt/merged.crt")
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888", "/custom/dir/mitmproxy-ca-cert.pem")
+        assert env["NODE_EXTRA_CA_CERTS"] == "/alt/merged.crt"
+        assert merge.calls == [(("/custom/dir/holon-root-ca.crt",), {})]
 
-    def test_build_proxy_env_default_ca_fallback(self) -> None:
+    def test_build_proxy_env_default_ca_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         expected_root_ca = os.path.expanduser("~/.holon/certs/holon-root-ca.crt")
 
         def fake_exists(path: str) -> bool:
             return path == expected_root_ca
 
-        with (
-            patch("os.path.exists", side_effect=fake_exists),
-            patch(
-                "holon_coherence.commands.runner.get_or_create_merged_ca_bundle",
-                return_value="/root/merged.crt",
-            ) as mock_merge,
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888")
-            assert env["NODE_EXTRA_CA_CERTS"] == "/root/merged.crt"
-            mock_merge.assert_called_once_with(expected_root_ca)
+        merge = Recorder.returning("/root/merged.crt")
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert env["NODE_EXTRA_CA_CERTS"] == "/root/merged.crt"
+        assert merge.calls == [((expected_root_ca,), {})]
 
-    def test_build_proxy_env_missing_ca_warning(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("os.path.exists", return_value=False):
-            env = build_proxy_env("http://127.0.0.1:8888", "/nonexistent/ca.pem")
-            assert "SSL_CERT_FILE" not in env
-            assert "NODE_EXTRA_CA_CERTS" not in env
-            assert "GIT_SSL_CAINFO" not in env
-            captured = capsys.readouterr()
-            assert "Warning: CA certificate not found at '/nonexistent/ca.pem'" in captured.err
+    def test_build_proxy_env_missing_ca_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        env = build_proxy_env("http://127.0.0.1:8888", "/nonexistent/ca.pem")
+        assert "SSL_CERT_FILE" not in env
+        assert "NODE_EXTRA_CA_CERTS" not in env
+        assert "GIT_SSL_CAINFO" not in env
+        captured = capsys.readouterr()
+        assert "Warning: CA certificate not found at '/nonexistent/ca.pem'" in captured.err
 
     def test_build_proxy_env_holon_ca_cert_env_var(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_cert = tmp_path / "custom-ca.pem"
@@ -308,12 +333,11 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         monkeypatch.setenv("HOLON_CA_CERT", str(ca_cert))
         monkeypatch.delenv("HOLON_AGENT_KEY", raising=False)
 
-        with patch(
-            "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/merged/custom.crt"
-        ) as mock_merge:
-            env = build_proxy_env("http://127.0.0.1:8888")
-            mock_merge.assert_called_once_with(str(ca_cert))
-            assert env["NODE_EXTRA_CA_CERTS"] == "/merged/custom.crt"
+        merge = Recorder.returning("/merged/custom.crt")
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert merge.calls == [((str(ca_cert),), {})]
+        assert env["NODE_EXTRA_CA_CERTS"] == "/merged/custom.crt"
 
     def test_build_proxy_env_holon_ca_cert_env_var_not_found_falls_back(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -324,30 +348,27 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         def fake_exists(path: str) -> bool:
             return path == default_ca
 
-        with (
-            patch("os.path.exists", side_effect=fake_exists),
-            patch(
-                "holon_coherence.commands.runner.get_or_create_merged_ca_bundle", return_value="/merged/default.crt"
-            ) as mock_merge,
-        ):
-            env = build_proxy_env("http://127.0.0.1:8888")
-            mock_merge.assert_called_once_with(default_ca)
-            assert env["NODE_EXTRA_CA_CERTS"] == "/merged/default.crt"
+        merge = Recorder.returning("/merged/default.crt")
+        monkeypatch.setattr(os.path, "exists", fake_exists)
+        monkeypatch.setattr(_MERGE, merge)
+        env = build_proxy_env("http://127.0.0.1:8888")
+        assert merge.calls == [((default_ca,), {})]
+        assert env["NODE_EXTRA_CA_CERTS"] == "/merged/default.crt"
 
-    def test_merged_ca_bundle_generation(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_generation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
         sys_ca = tmp_path / "system-ca.pem"
         sys_ca.write_text("-----BEGIN CERTIFICATE-----\nSYSTEM_ROOT_CA\n-----END CERTIFICATE-----")
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert os.path.isfile(merged_path)
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "HOLON_ROOT_CA" in content
+        monkeypatch.setattr(_FIND_SYSTEM_CA, Recorder.returning(str(sys_ca)))
+        merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert os.path.isfile(merged_path)
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "HOLON_ROOT_CA" in content
 
     def test_merged_ca_bundle_relative_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
@@ -357,17 +378,17 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         sys_ca.write_text("-----BEGIN CERTIFICATE-----\nSYSTEM_ROOT_CA\n-----END CERTIFICATE-----")
 
         monkeypatch.chdir(tmp_path)
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle("mitmproxy-ca-cert.pem")
-            assert os.path.isabs(merged_path)
-            assert os.path.isfile(merged_path)
-            assert os.path.basename(merged_path) == "holon-merged-ca-bundle.crt"
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "HOLON_ROOT_CA" in content
+        monkeypatch.setattr(_FIND_SYSTEM_CA, Recorder.returning(str(sys_ca)))
+        merged_path = get_or_create_merged_ca_bundle("mitmproxy-ca-cert.pem")
+        assert os.path.isabs(merged_path)
+        assert os.path.isfile(merged_path)
+        assert os.path.basename(merged_path) == "holon-merged-ca-bundle.crt"
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "HOLON_ROOT_CA" in content
 
-    def test_merged_ca_bundle_mtime_caching(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_mtime_caching(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
@@ -382,18 +403,17 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         os.utime(sys_ca, (t0, t0))
         os.utime(merged_path, (t0 + 100, t0 + 100))
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            result = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert result == str(merged_path)
-            assert merged_path.read_text() == "CACHED_CONTENT"
+        monkeypatch.setattr(_FIND_SYSTEM_CA, Recorder.returning(str(sys_ca)))
+        result = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert result == str(merged_path)
+        assert merged_path.read_text() == "CACHED_CONTENT"
 
         os.utime(holon_ca, (t0 + 200, t0 + 200))
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            result = get_or_create_merged_ca_bundle(str(holon_ca))
-            assert result == str(merged_path)
-            content = merged_path.read_text()
-            assert "SYSTEM_ROOT_CA" in content
-            assert "CACHED_CONTENT" not in content
+        result = get_or_create_merged_ca_bundle(str(holon_ca))
+        assert result == str(merged_path)
+        content = merged_path.read_text()
+        assert "SYSTEM_ROOT_CA" in content
+        assert "CACHED_CONTENT" not in content
 
     def test_find_system_ca_bundle_env_vars(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cert_file = tmp_path / "custom-cert.pem"
@@ -430,9 +450,8 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         ssl_ca = tmp_path / "ssl-ca.pem"
         ssl_ca.write_text("ssl")
 
-        mock_paths = MagicMock(cafile=str(ssl_ca))
-        with patch("ssl.get_default_verify_paths", return_value=mock_paths):
-            assert find_system_ca_bundle() == str(ssl_ca)
+        monkeypatch.setattr(ssl, "get_default_verify_paths", Recorder.returning(SimpleNamespace(cafile=str(ssl_ca))))
+        assert find_system_ca_bundle() == str(ssl_ca)
 
     def test_find_system_ca_bundle_ignores_merged_bundle(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         merged_file = tmp_path / "holon-merged-ca-bundle.crt"
@@ -472,14 +491,13 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         fallback_ca = tmp_path / "fallback-ca.pem"
         fallback_ca.write_text("fallback")
 
-        mock_paths = MagicMock(cafile=str(merged_file))
-        with (
-            patch("ssl.get_default_verify_paths", return_value=mock_paths),
-            patch("certifi.where", return_value=str(fallback_ca)),
-        ):
-            assert find_system_ca_bundle() == str(fallback_ca)
+        monkeypatch.setattr(
+            ssl, "get_default_verify_paths", Recorder.returning(SimpleNamespace(cafile=str(merged_file)))
+        )
+        monkeypatch.setattr("certifi.where", Recorder.returning(str(fallback_ca)))
+        assert find_system_ca_bundle() == str(fallback_ca)
 
-    def test_merged_ca_bundle_duplicate_cert_guard(self, tmp_path: Path) -> None:
+    def test_merged_ca_bundle_duplicate_cert_guard(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         holon_ca = tmp_path / "mitmproxy-ca-cert.pem"
         holon_ca.write_text("-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----")
 
@@ -489,11 +507,11 @@ class TestProxyEnvironmentInjectionAndMergedCA:
             "-----BEGIN CERTIFICATE-----\nHOLON_ROOT_CA\n-----END CERTIFICATE-----"
         )
 
-        with patch("holon_coherence.commands.ca.find_system_ca_bundle", return_value=str(sys_ca)):
-            merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
-            with open(merged_path, encoding="utf-8") as f:
-                content = f.read()
-            assert content.count("HOLON_ROOT_CA") == 1
+        monkeypatch.setattr(_FIND_SYSTEM_CA, Recorder.returning(str(sys_ca)))
+        merged_path = get_or_create_merged_ca_bundle(str(holon_ca))
+        with open(merged_path, encoding="utf-8") as f:
+            content = f.read()
+        assert content.count("HOLON_ROOT_CA") == 1
 
     def test_no_proxy_deduplication(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("NO_PROXY", "127.0.0.1,api.github.com,internal.corp.com,127.0.0.1")
@@ -516,165 +534,80 @@ class TestProxyEnvironmentInjectionAndMergedCA:
 
 
 class TestChildProcessExecutionAndExitCodes:
-    def test_exit_code_propagation_success(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 0]
-        mock_proc.returncode = 0
+    def test_exit_code_propagation_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        popen = _install_popen(monkeypatch, _FakeProc(Recorder(None, 0), returncode=0))
+        code = execute_interactive_process(["test-cmd"], {"ENV": "val"})
+        assert code == 0
+        call_kwargs = popen.calls[-1][1]
+        assert call_kwargs["stdout"] is sys.stdout
+        assert call_kwargs["stderr"] is sys.stderr
+        assert call_kwargs["env"] == {"ENV": "val"}
 
-        with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
-            code = execute_interactive_process(["test-cmd"], {"ENV": "val"})
-            assert code == 0
-            call_kwargs = mock_popen.call_args[1]
-            assert call_kwargs["stdout"] is sys.stdout
-            assert call_kwargs["stderr"] is sys.stderr
-            assert call_kwargs["env"] == {"ENV": "val"}
-
-    def test_execute_interactive_process_pseudofile_stdin_uses_pipe(self) -> None:
-        import io
-
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 0]
-        mock_proc.returncode = 0
+    def test_execute_interactive_process_pseudofile_stdin_uses_pipe(self, monkeypatch: pytest.MonkeyPatch) -> None:
         pseudo_stdin = io.StringIO("fake stdin")
+        popen = _install_popen(monkeypatch, _FakeProc(Recorder(None, 0), returncode=0))
+        monkeypatch.setattr(sys, "stdin", pseudo_stdin)
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 0
+        call_kwargs = popen.calls[-1][1]
+        assert call_kwargs["stdin"] is subprocess.PIPE
 
-        with (
-            patch("subprocess.Popen", return_value=mock_proc) as mock_popen,
-            patch("sys.stdin", pseudo_stdin),
-        ):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 0
-            call_kwargs = mock_popen.call_args[1]
-            assert call_kwargs["stdin"] is subprocess.PIPE
+    def test_exit_code_propagation_nonzero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_popen(monkeypatch, _FakeProc(Recorder(None, 42), returncode=42))
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 42
 
-    def test_exit_code_propagation_nonzero(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 42]
-        mock_proc.returncode = 42
+    def test_signal_exit_code_propagation(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_popen(monkeypatch, _FakeProc(Recorder(None, -signal.SIGINT), returncode=-signal.SIGINT))
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 128 + signal.SIGINT
 
-        with patch("subprocess.Popen", return_value=mock_proc):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 42
-
-    def test_signal_exit_code_propagation(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, -signal.SIGINT]
-        mock_proc.returncode = -signal.SIGINT
-
-        with patch("subprocess.Popen", return_value=mock_proc):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 128 + signal.SIGINT
-
-    def test_execute_interactive_process_sigint_suppressed_in_tty(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, 0]
-        mock_proc.returncode = 0
+    def test_execute_interactive_process_sigint_suppressed_in_tty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        proc = _FakeProc(Recorder(None, 0), returncode=0)
 
         signal_calls: list[tuple[int, Any]] = []
 
-        def mock_signal(sig: int, handler: Any) -> Any:
+        def fake_signal(sig: int, handler: Any) -> Any:
             signal_calls.append((sig, handler))
-            return MagicMock()
+            return signal.SIG_DFL
 
-        with (
-            patch("subprocess.Popen", return_value=mock_proc),
-            patch("sys.stdin.isatty", return_value=True),
-            patch("signal.signal", side_effect=mock_signal),
-        ):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 0
-            assert (signal.SIGINT, signal.SIG_IGN) in signal_calls
-            mock_proc.send_signal.assert_not_called()
+        _install_popen(monkeypatch, proc)
+        monkeypatch.setattr(sys.stdin, "isatty", Recorder.returning(True))
+        monkeypatch.setattr(signal, "signal", fake_signal)
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 0
+        assert (signal.SIGINT, signal.SIG_IGN) in signal_calls
+        assert proc.sent_signals == []
 
-    def test_execute_interactive_process_sigint_forwarded_when_not_tty(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.returncode = 0
+    def test_execute_interactive_process_sigint_forwarded_when_not_tty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        proc = _FakeProc(Recorder.returning(None), returncode=0)
+        _install_forwarding_signal(monkeypatch, proc, signal.SIGINT, isatty=False)
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 0
+        assert proc.sent_signals[-1] == signal.SIGINT
 
-        captured_handler: dict[int, Any] = {}
-
-        def mock_signal(sig: int, handler: Any) -> Any:
-            captured_handler[sig] = handler
-            return MagicMock()
-
-        def fake_wait() -> int:
-            if signal.SIGINT in captured_handler:
-                captured_handler[signal.SIGINT](signal.SIGINT, None)
-            mock_proc.poll.return_value = 0
-            return 0
-
-        mock_proc.wait.side_effect = fake_wait
-
-        with (
-            patch("subprocess.Popen", return_value=mock_proc),
-            patch("sys.stdin.isatty", return_value=False),
-            patch("signal.signal", side_effect=mock_signal),
-        ):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 0
-            mock_proc.send_signal.assert_called_with(signal.SIGINT)
-
-    def test_execute_interactive_process_sighup_forwarded_when_available(self) -> None:
+    def test_execute_interactive_process_sighup_forwarded_when_available(self, monkeypatch: pytest.MonkeyPatch) -> None:
         if not hasattr(signal, "SIGHUP"):
             pytest.skip("SIGHUP not available on this platform")
 
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.returncode = 0
+        proc = _FakeProc(Recorder.returning(None), returncode=0)
+        _install_forwarding_signal(monkeypatch, proc, signal.SIGHUP, isatty=None)
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 0
+        assert proc.sent_signals[-1] == signal.SIGHUP
 
-        captured_handler: dict[int, Any] = {}
+    def test_signal_forwarding_suppresses_lookup_and_os_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        proc = _FakeProc(Recorder.returning(None), returncode=0, send_error=OSError("Process not found"))
+        _install_forwarding_signal(monkeypatch, proc, signal.SIGINT, isatty=False)
+        code = execute_interactive_process(["test-cmd"], {})
+        assert code == 0
+        assert proc.sent_signals[-1] == signal.SIGINT
 
-        def mock_signal(sig: int, handler: Any) -> Any:
-            captured_handler[sig] = handler
-            return MagicMock()
-
-        def fake_wait() -> int:
-            if signal.SIGHUP in captured_handler:
-                captured_handler[signal.SIGHUP](signal.SIGHUP, None)
-            mock_proc.poll.return_value = 0
-            return 0
-
-        mock_proc.wait.side_effect = fake_wait
-
-        with (
-            patch("subprocess.Popen", return_value=mock_proc),
-            patch("signal.signal", side_effect=mock_signal),
-        ):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 0
-            mock_proc.send_signal.assert_called_with(signal.SIGHUP)
-
-    def test_signal_forwarding_suppresses_lookup_and_os_errors(self) -> None:
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.returncode = 0
-        mock_proc.send_signal.side_effect = OSError("Process not found")
-
-        captured_handler: dict[int, Any] = {}
-
-        def mock_signal(sig: int, handler: Any) -> Any:
-            captured_handler[sig] = handler
-            return MagicMock()
-
-        def fake_wait() -> int:
-            if signal.SIGINT in captured_handler:
-                captured_handler[signal.SIGINT](signal.SIGINT, None)
-            mock_proc.poll.return_value = 0
-            return 0
-
-        mock_proc.wait.side_effect = fake_wait
-
-        with (
-            patch("subprocess.Popen", return_value=mock_proc),
-            patch("sys.stdin.isatty", return_value=False),
-            patch("signal.signal", side_effect=mock_signal),
-        ):
-            code = execute_interactive_process(["test-cmd"], {})
-            assert code == 0
-            mock_proc.send_signal.assert_called_with(signal.SIGINT)
-
-    def test_execute_interactive_process_os_error_returns_126(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("subprocess.Popen", side_effect=PermissionError("Permission denied")):
-            code = execute_interactive_process(["/usr/local/bin/nonexecutable"], {})
-            assert code == 126
-            captured = capsys.readouterr()
-            assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err
+    def test_execute_interactive_process_os_error_returns_126(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(subprocess, "Popen", Recorder(PermissionError("Permission denied")))
+        code = execute_interactive_process(["/usr/local/bin/nonexecutable"], {})
+        assert code == 126
+        captured = capsys.readouterr()
+        assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err

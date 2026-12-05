@@ -4,9 +4,12 @@ import ast
 import os
 import stat
 import subprocess
+import sys
+import time
 import urllib.error
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from typing import NoReturn
 
 import pytest
 
@@ -23,6 +26,7 @@ from holon_coherence.container.lifecycle import (
 )
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
 from holon_coherence.settings import CoherenceSettings
+from tests.recorder import Recorder
 
 LIFECYCLE = "holon_coherence.container.lifecycle"
 
@@ -40,11 +44,40 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(os.stat(path).st_mode)
 
 
+def _completed(returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class _AlwaysRaises:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+        self.calls: list[tuple[tuple, dict]] = []
+
+    def __call__(self, *args: object, **kwargs: object) -> NoReturn:
+        self.calls.append((args, kwargs))
+        raise self.error
+
+
+def _stub_docker_ready(monkeypatch: pytest.MonkeyPatch, port_in_use: object, container_running: object) -> None:
+    monkeypatch.setattr(f"{LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+    monkeypatch.setattr(f"{LIFECYCLE}.is_port_in_use", port_in_use)
+    monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", container_running)
+
+
+def _stub_fresh_start(monkeypatch: pytest.MonkeyPatch, run: object) -> Recorder:
+    image = Recorder.returning(None)
+    _stub_docker_ready(monkeypatch, Recorder.returning(False), Recorder.returning(False))
+    monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+    monkeypatch.setattr(f"{LIFECYCLE}.ensure_docker_image", image)
+    monkeypatch.setattr(subprocess, "run", run)
+    return image
+
+
 class TestProxyLifecycleCA:
-    def test_creates_private_directories(self, tmp_path: Path) -> None:
+    def test_creates_private_directories(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         lifecycle = ProxyLifecycle(_config(tmp_path))
-        with patch(f"{LIFECYCLE}.generate_root_ca"):
-            lifecycle.ensure_ca()
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+        lifecycle.ensure_ca()
         for name in ("proxy-ca", "cache", "logs"):
             assert (tmp_path / name).is_dir()
             assert _mode(tmp_path / name) == 0o700
@@ -69,111 +102,111 @@ class TestProxyLifecycleCA:
         assert _mode(ca_dir / CA_PEM_FILENAME) == 0o600
         assert _mode(ca_dir / "holon-root-ca.key") == 0o600
 
-    def test_skips_generation_when_ca_files_exist(self, tmp_path: Path) -> None:
+    def test_skips_generation_when_ca_files_exist(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_dir = tmp_path / "proxy-ca"
         ca_dir.mkdir()
         (ca_dir / CA_CERT_FILENAME).write_text("cert")
         (ca_dir / CA_PEM_FILENAME).write_text("pem")
-        with patch(f"{LIFECYCLE}.generate_root_ca") as mock_gen:
-            cert, pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
-        mock_gen.assert_not_called()
+        generate = Recorder.returning(None)
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
+        cert, pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
+        assert generate.calls == []
         assert cert == str(ca_dir / CA_CERT_FILENAME)
         assert pem == str(ca_dir / CA_PEM_FILENAME)
 
-    def test_generates_ca_when_files_missing(self, tmp_path: Path) -> None:
+    def test_generates_ca_when_files_missing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_dir = tmp_path / "proxy-ca"
         ca_dir.mkdir()
         cert_only_without_pem_key = ca_dir / CA_CERT_FILENAME
         cert_only_without_pem_key.write_text("cert")
-        with patch(f"{LIFECYCLE}.generate_root_ca") as mock_gen:
-            ProxyLifecycle(_config(tmp_path)).ensure_ca()
-        mock_gen.assert_called_once_with(output_dir=str(ca_dir))
+        generate = Recorder.returning(None)
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
+        ProxyLifecycle(_config(tmp_path)).ensure_ca()
+        assert generate.calls == [((), {"output_dir": str(ca_dir)})]
 
-    def test_ca_dir_override(self, tmp_path: Path) -> None:
+    def test_ca_dir_override(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         other = tmp_path / "other-ca"
-        with patch(f"{LIFECYCLE}.generate_root_ca") as mock_gen:
-            cert, _pem = ProxyLifecycle(_config(tmp_path, ca_dir=str(other))).ensure_ca()
-        mock_gen.assert_called_once_with(output_dir=str(other))
+        generate = Recorder.returning(None)
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
+        cert, _pem = ProxyLifecycle(_config(tmp_path, ca_dir=str(other))).ensure_ca()
+        assert generate.calls == [((), {"output_dir": str(other)})]
         assert cert == str(other / CA_CERT_FILENAME)
 
-    def test_generation_failure_is_not_fatal(self, tmp_path: Path) -> None:
-        with patch(f"{LIFECYCLE}.generate_root_ca", side_effect=RuntimeError("no openssl")):
-            cert, _pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
+    def test_generation_failure_is_not_fatal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", _AlwaysRaises(RuntimeError("no openssl")))
+        cert, _pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
         assert cert.endswith(CA_CERT_FILENAME)
 
 
 class TestProxyLifecycleWaitUntilReady:
-    def test_immediate_200(self) -> None:
-        with (
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}._urlopen_no_proxy", return_value=MagicMock(status=200)) as mock_open,
-            patch("time.sleep") as mock_sleep,
-        ):
-            assert ProxyLifecycle(ProxyLifecycleConfig(port=9191)).wait_until_ready() is True
-        assert mock_open.call_args[0][0].full_url == "http://127.0.0.1:9191/holon/api/metrics"
-        mock_sleep.assert_not_called()
+    def test_immediate_200(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        urlopen = Recorder.returning(SimpleNamespace(status=200))
+        sleep = Recorder.returning(None)
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr(time, "sleep", sleep)
+        assert ProxyLifecycle(ProxyLifecycleConfig(port=9191)).wait_until_ready() is True
+        assert urlopen.calls[-1][0][0].full_url == "http://127.0.0.1:9191/holon/api/metrics"
+        assert sleep.calls == []
 
-    def test_fails_fast_when_container_stops(self) -> None:
-        with (
-            patch(f"{LIFECYCLE}.is_container_running", side_effect=[True, False]) as mock_running,
-            patch(f"{LIFECYCLE}._urlopen_no_proxy", side_effect=urllib.error.URLError(ConnectionRefusedError())),
-            patch("time.sleep"),
-        ):
-            assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).wait_until_ready() is False
-        assert mock_running.call_args_list[0][0][0] == "box"
+    def test_fails_fast_when_container_stops(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        running = Recorder(True, False)
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", running)
+        monkeypatch.setattr(
+            f"{LIFECYCLE}._urlopen_no_proxy", _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
+        )
+        monkeypatch.setattr(time, "sleep", Recorder.returning(None))
+        assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).wait_until_ready() is False
+        assert running.calls[0][0][0] == "box"
 
-    def test_retries_transient_errors_until_deadline(self) -> None:
+    def test_retries_transient_errors_until_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
         clock = [0.0]
-        fake_time = MagicMock()
-        fake_time.monotonic.side_effect = lambda: clock[0]
-        fake_time.sleep.side_effect = lambda s: clock.__setitem__(0, clock[0] + s)
-        with (
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(
-                f"{LIFECYCLE}._urlopen_no_proxy", side_effect=urllib.error.URLError(ConnectionRefusedError())
-            ) as mock_open,
-            patch(f"{LIFECYCLE}.time", fake_time),
-        ):
-            assert ProxyLifecycle().wait_until_ready(timeout_seconds=1.0, poll_interval=0.25) is False
-        assert mock_open.call_count == 4
-        assert fake_time.sleep.call_count == 4
+        sleeps: list[float] = []
 
-    def test_retry_then_success(self) -> None:
-        responses = [urllib.error.URLError(ConnectionRefusedError()), MagicMock(status=200)]
-        with (
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}._urlopen_no_proxy", side_effect=responses),
-            patch("time.sleep") as mock_sleep,
-        ):
-            assert ProxyLifecycle().wait_until_ready() is True
-        assert mock_sleep.call_count == 1
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=fake_sleep)
+        urlopen = _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr(f"{LIFECYCLE}.time", fake_time)
+        assert ProxyLifecycle().wait_until_ready(timeout_seconds=1.0, poll_interval=0.25) is False
+        assert len(urlopen.calls) == 4
+        assert len(sleeps) == 4
+
+    def test_retry_then_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        responses = [urllib.error.URLError(ConnectionRefusedError()), SimpleNamespace(status=200)]
+        sleep = Recorder.returning(None)
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", Recorder(*responses))
+        monkeypatch.setattr(time, "sleep", sleep)
+        assert ProxyLifecycle().wait_until_ready() is True
+        assert len(sleep.calls) == 1
 
 
 class TestProxyLifecycleStart:
-    def test_docker_unavailable_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(False, "Error: Docker daemon is not running.")),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_docker_unavailable_exits(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(
+            f"{LIFECYCLE}.check_docker_daemon", Recorder.returning((False, "Error: Docker daemon is not running."))
+        )
+        with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle().start()
         assert exc_info.value.code == 1
         assert "Docker daemon is not running" in capsys.readouterr().err
 
-    def test_launches_fresh_container(self, tmp_path: Path) -> None:
+    def test_launches_fresh_container(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         lifecycle = ProxyLifecycle(_config(tmp_path, port=9292, container_name="box", host_local_spec="localhost:8081"))
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=False),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=False),
-            patch(f"{LIFECYCLE}.generate_root_ca"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image") as mock_image,
-            patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run,
-            patch.object(ProxyLifecycle, "wait_until_ready", return_value=True),
-        ):
-            assert lifecycle.start() is True
-        mock_image.assert_called_once_with("holon-coherence:latest", rebuild=False)
-        assert mock_run.call_args_list[0][0][0] == ["docker", "rm", "-f", "box"]
-        docker_cmd = mock_run.call_args_list[1][0][0]
+        run = Recorder.returning(_completed())
+        image = _stub_fresh_start(monkeypatch, run)
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        assert lifecycle.start() is True
+        assert image.calls == [(("holon-coherence:latest",), {"rebuild": False})]
+        assert run.calls[0][0][0] == ["docker", "rm", "-f", "box"]
+        docker_cmd = run.calls[1][0][0]
         assert docker_cmd[:4] == ["docker", "run", "-d", "--init"]
         assert "127.0.0.1:9292:8080" in docker_cmd
         assert f"{tmp_path / 'proxy-ca'}:/home/mitmproxy/.mitmproxy" in docker_cmd
@@ -181,156 +214,127 @@ class TestProxyLifecycleStart:
         assert "HOLON_PROXY_PORT=9292" in docker_cmd
         assert docker_cmd[-4:] == ["holon-coherence:latest", "start", "--port", "8080"]
 
-    def test_docker_run_passes_host_uid_gid_on_linux(self, tmp_path: Path) -> None:
+    def test_docker_run_passes_host_uid_gid_on_linux(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from holon_coherence.container.lifecycle import _build_docker_run_args
 
         config = _config(tmp_path)
-        with (
-            patch(f"{LIFECYCLE}.sys.platform", "linux"),
-            patch(f"{LIFECYCLE}.os.getuid", return_value=1001, create=True),
-            patch(f"{LIFECYCLE}.os.getgid", return_value=127, create=True),
-        ):
-            cmd = _build_docker_run_args(config, 8080, None)
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(os, "getuid", Recorder.returning(1001), raising=False)
+        monkeypatch.setattr(os, "getgid", Recorder.returning(127), raising=False)
+        cmd = _build_docker_run_args(config, 8080, None)
         user_idx = cmd.index("--user")
         assert cmd[user_idx + 1] == "1001:127"
         assert "HOME=/home/mitmproxy" in cmd
 
-    def test_docker_run_omits_user_flag_on_non_linux(self, tmp_path: Path) -> None:
+    def test_docker_run_omits_user_flag_on_non_linux(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from holon_coherence.container.lifecycle import _build_docker_run_args
 
         config = _config(tmp_path)
-        with patch(f"{LIFECYCLE}.sys.platform", "darwin"):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(sys, "platform", "darwin")
             cmd = _build_docker_run_args(config, 8080, None)
         assert "--user" not in cmd
         assert "HOME=/home/mitmproxy" not in cmd
 
-    def test_reuses_healthy_bound_container(self) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_bound_to_port", return_value=True),
-            patch("subprocess.run") as mock_run,
-        ):
-            assert ProxyLifecycle().start() is False
-        mock_run.assert_not_called()
+    def test_reuses_healthy_bound_container(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder()
+        _stub_docker_ready(monkeypatch, Recorder.returning(True), Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+        monkeypatch.setattr(subprocess, "run", run)
+        assert ProxyLifecycle().start() is False
+        assert run.calls == []
 
-    def test_port_held_by_foreign_process_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=False),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_port_held_by_foreign_process_exits(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _stub_docker_ready(monkeypatch, Recorder.returning(True), Recorder.returning(False))
+        with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle(ProxyLifecycleConfig(port=9393)).start()
         assert exc_info.value.code == 1
         assert "Port 9393 is already in use by another process" in capsys.readouterr().err
 
-    def test_named_container_on_other_port_names_it(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=False),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_bound_to_port", return_value=False),
-            pytest.raises(SystemExit),
-        ):
+    def test_named_container_on_other_port_names_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _stub_docker_ready(monkeypatch, Recorder.returning(False), Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(False))
+        with pytest.raises(SystemExit):
             ProxyLifecycle(ProxyLifecycleConfig(port=9494, container_name="box")).start()
         assert "proxy container 'box' is already running on a different port" in capsys.readouterr().err
 
-    def test_recreates_container_missing_host_local_target(self, tmp_path: Path) -> None:
+    def test_recreates_container_missing_host_local_target(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081"))
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", side_effect=[True, False, False]),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_bound_to_port", return_value=True),
-            patch(f"{LIFECYCLE}.container_host_local_spec", return_value="localhost:11434"),
-            patch(f"{LIFECYCLE}.generate_root_ca"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch.object(ProxyLifecycle, "stop") as mock_stop,
-            patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run,
-            patch.object(ProxyLifecycle, "wait_until_ready", return_value=True),
-        ):
-            assert lifecycle.start() is False
-        mock_stop.assert_called_once_with("holon-coherence-proxy")
-        assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in mock_run.call_args_list[-1][0][0]
+        stop = Recorder.returning(True)
+        run = Recorder.returning(_completed())
+        _stub_fresh_start(monkeypatch, run)
+        _stub_docker_ready(monkeypatch, Recorder(True, False, False), Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        assert lifecycle.start() is False
+        assert stop.calls == [(("holon-coherence-proxy",), {})]
+        assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in run.calls[-1][0][0]
         assert lifecycle.config.host_local_spec == "localhost:11434,localhost:8081"
 
-    def test_mismatch_reused_when_recreation_disabled(self) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=True),
-            patch(f"{LIFECYCLE}.is_container_bound_to_port", return_value=True),
-            patch(f"{LIFECYCLE}.container_host_local_spec", return_value="localhost:11434"),
-            patch.object(ProxyLifecycle, "stop") as mock_stop,
-        ):
-            lifecycle = ProxyLifecycle(ProxyLifecycleConfig(host_local_spec="localhost:8081"))
-            assert lifecycle.start(recreate_if_mismatch=False) is False
-        mock_stop.assert_not_called()
+    def test_mismatch_reused_when_recreation_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stop = Recorder.returning(True)
+        _stub_docker_ready(monkeypatch, Recorder.returning(True), Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+        monkeypatch.setattr(f"{LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        lifecycle = ProxyLifecycle(ProxyLifecycleConfig(host_local_spec="localhost:8081"))
+        assert lifecycle.start(recreate_if_mismatch=False) is False
+        assert stop.calls == []
 
-    def test_docker_run_failure_exits_with_its_code(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=False),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=False),
-            patch(f"{LIFECYCLE}.generate_root_ca"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("subprocess.run", side_effect=[MagicMock(returncode=0), MagicMock(returncode=125, stderr="boom\n")]),
-            pytest.raises(SystemExit) as exc_info,
-        ):
+    def test_docker_run_failure_exits_with_its_code(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _stub_fresh_start(monkeypatch, Recorder(_completed(), _completed(returncode=125, stderr="boom\n")))
+        with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle(_config(tmp_path)).start()
         assert exc_info.value.code == 125
         assert "Error starting proxy container: boom" in capsys.readouterr().err
 
     def test_unready_container_dumps_logs_and_is_removed(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        logs = MagicMock(returncode=0, stdout="addon loaded\n", stderr="Traceback: bind failed\n")
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=False),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=False),
-            patch(f"{LIFECYCLE}.generate_root_ca"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("subprocess.run", side_effect=[MagicMock(returncode=0), MagicMock(returncode=0), logs]),
-            patch.object(ProxyLifecycle, "wait_until_ready", return_value=False),
-            patch.object(ProxyLifecycle, "stop") as mock_stop,
-            pytest.raises(SystemExit) as exc_info,
-        ):
+        logs = _completed(stdout="addon loaded\n", stderr="Traceback: bind failed\n")
+        stop = Recorder.returning(True)
+        _stub_fresh_start(monkeypatch, Recorder(_completed(), _completed(), logs))
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(False))
+        monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+        with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle(_config(tmp_path, container_name="box")).start()
         assert exc_info.value.code == 1
-        mock_stop.assert_called_once_with("box")
+        assert stop.calls == [(("box",), {})]
         err = capsys.readouterr().err
         assert "did not become ready" in err
         assert "addon loaded" in err
         assert "Traceback: bind failed" in err
 
-    def test_start_passes_web_password_via_private_env_file(self, tmp_path: Path) -> None:
+    def test_start_passes_web_password_via_private_env_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         lifecycle = ProxyLifecycle(
             _config(tmp_path, port=9292, web_port=8091, web_password="start-secret-tok", container_name="box")
         )
         observed: dict[str, object] = {}
 
-        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> MagicMock:
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
             if cmd[:2] == ["docker", "run"]:
                 observed["cmd"] = list(cmd)
                 env_file = Path(cmd[cmd.index("--env-file") + 1])
                 observed["env_file"] = env_file
                 observed["mode"] = _mode(env_file)
                 observed["content"] = env_file.read_text(encoding="utf-8")
-            return MagicMock(returncode=0)
+            return _completed()
 
-        with (
-            patch(f"{LIFECYCLE}.check_docker_daemon", return_value=(True, "")),
-            patch(f"{LIFECYCLE}.is_port_in_use", return_value=False),
-            patch(f"{LIFECYCLE}.is_container_running", return_value=False),
-            patch(f"{LIFECYCLE}.generate_root_ca"),
-            patch("holon_coherence.container.lifecycle.ensure_docker_image"),
-            patch("subprocess.run", side_effect=fake_run),
-            patch.object(ProxyLifecycle, "wait_until_ready", return_value=True),
-        ):
-            assert lifecycle.start() is True
+        _stub_fresh_start(monkeypatch, fake_run)
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        assert lifecycle.start() is True
 
         docker_cmd = observed["cmd"]
         assert isinstance(docker_cmd, list)
@@ -345,20 +349,20 @@ class TestProxyLifecycleStart:
 
 
 class TestProxyLifecycleLaunchAndServe:
-    def test_launch_attached_with_inspector(self, tmp_path: Path) -> None:
+    def test_launch_attached_with_inspector(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         config = _config(tmp_path, port=8080, web_port=8090, web_password="tok", detach=False, passive=True)
         observed: dict[str, object] = {}
 
-        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> MagicMock:
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
             observed["cmd"] = list(cmd)
             env_file = Path(cmd[cmd.index("--env-file") + 1])
             observed["env_file"] = env_file
             observed["mode"] = _mode(env_file)
             observed["content"] = env_file.read_text(encoding="utf-8")
-            return MagicMock(returncode=0)
+            return _completed()
 
-        with patch("subprocess.run", side_effect=fake_run):
-            ProxyLifecycle(config).launch()
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        ProxyLifecycle(config).launch()
         docker_cmd = observed["cmd"]
         assert isinstance(docker_cmd, list)
         assert docker_cmd[:3] == ["docker", "run", "--rm"]
@@ -375,17 +379,21 @@ class TestProxyLifecycleLaunchAndServe:
         assert "HOLON_PASSIVE_MONITORING=1" in docker_cmd
         assert docker_cmd[-3:] == ["--web", "--web-port", "8081"]
 
-    def test_launch_detached_failure_reports_ports(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_launch_detached_failure_reports_ports(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         error = subprocess.CalledProcessError(125, ["docker", "run"])
-        with patch("subprocess.run", side_effect=error), pytest.raises(SystemExit) as exc_info:
+        monkeypatch.setattr(subprocess, "run", _AlwaysRaises(error))
+        with pytest.raises(SystemExit) as exc_info:
             ProxyLifecycle(_config(tmp_path, port=8085)).launch()
         assert exc_info.value.code == 1
         assert "(proxy=8085, web=N/A)" in capsys.readouterr().err
 
-    def test_launch_attached_interrupt_stops_container(self, tmp_path: Path) -> None:
-        with patch("subprocess.run", side_effect=[KeyboardInterrupt(), MagicMock(returncode=0)]) as mock_run:
-            ProxyLifecycle(_config(tmp_path, detach=False, container_name="box")).launch()
-        assert mock_run.call_args_list[1][0][0] == ["docker", "stop", "box"]
+    def test_launch_attached_interrupt_stops_container(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder(KeyboardInterrupt(), _completed())
+        monkeypatch.setattr(subprocess, "run", run)
+        ProxyLifecycle(_config(tmp_path, detach=False, container_name="box")).launch()
+        assert run.calls[1][0][0] == ["docker", "stop", "box"]
 
     @pytest.mark.parametrize(("web_port", "tool"), [(None, "mitmdump"), (8081, "mitmweb")])
     def test_serve_in_container_selects_tool(
@@ -402,16 +410,16 @@ class TestProxyLifecycleLaunchAndServe:
         config_path = tmp_path / ".mitmproxy" / "config.yaml"
         observed: dict[str, object] = {}
 
-        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> MagicMock:
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
             observed["cmd"] = list(cmd)
             if config_path.exists():
                 observed["dir_mode"] = _mode(config_path.parent)
                 observed["file_mode"] = _mode(config_path)
                 observed["content"] = config_path.read_text(encoding="utf-8")
-            return MagicMock(returncode=0)
+            return _completed()
 
-        with patch("subprocess.run", side_effect=fake_run):
-            ProxyLifecycle(config).serve_in_container(banner="inspector banner" if web_port else None)
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        ProxyLifecycle(config).serve_in_container(banner="inspector banner" if web_port else None)
         cmd = observed["cmd"]
         assert isinstance(cmd, list)
         assert cmd[0].endswith(tool)
@@ -432,26 +440,33 @@ class TestProxyLifecycleLaunchAndServe:
 
 
 class TestProxyLifecycleStop:
-    def test_clean_removal(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
-            assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).stop() is True
-        mock_run.assert_called_once_with(["docker", "rm", "-f", "box"], capture_output=True, text=True)
+    def test_clean_removal(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+        run = Recorder.returning(_completed())
+        monkeypatch.setattr(subprocess, "run", run)
+        assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).stop() is True
+        assert run.calls == [((["docker", "rm", "-f", "box"],), {"capture_output": True, "text": True})]
         assert "box container stopped and removed" in capsys.readouterr().out
 
-    def test_missing_container_is_success(self, capsys: pytest.CaptureFixture[str]) -> None:
-        res = MagicMock(returncode=1, stderr="Error: No such container: holon-coherence-proxy")
-        with patch("subprocess.run", return_value=res):
-            assert ProxyLifecycle().stop() is True
+    def test_missing_container_is_success(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        res = _completed(returncode=1, stderr="Error: No such container: holon-coherence-proxy")
+        monkeypatch.setattr(subprocess, "run", Recorder.returning(res))
+        assert ProxyLifecycle().stop() is True
         assert "No active holon-coherence container found" in capsys.readouterr().out
 
-    def test_docker_error_is_reported(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("subprocess.run", return_value=MagicMock(returncode=1, stderr="permission denied\n")):
-            assert ProxyLifecycle().stop("other") is False
+    def test_docker_error_is_reported(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(
+            subprocess, "run", Recorder.returning(_completed(returncode=1, stderr="permission denied\n"))
+        )
+        assert ProxyLifecycle().stop("other") is False
         assert "Failed to remove container: permission denied" in capsys.readouterr().out
 
-    def test_missing_docker_binary(self) -> None:
-        with patch("subprocess.run", side_effect=OSError("docker not found")):
-            assert ProxyLifecycle().stop() is False
+    def test_missing_docker_binary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(subprocess, "run", _AlwaysRaises(OSError("docker not found")))
+        assert ProxyLifecycle().stop() is False
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -478,15 +493,15 @@ def test_commands_and_container_do_not_import_proxy_engine() -> None:
 
 
 class TestProxyLifecycleDelegation:
-    def test_ensure_proxy_running_delegates_to_lifecycle_start(self) -> None:
+    def test_ensure_proxy_running_delegates_to_lifecycle_start(self, monkeypatch: pytest.MonkeyPatch) -> None:
         captured: list[ProxyLifecycleConfig] = []
 
         def fake_start(self: ProxyLifecycle, recreate_if_mismatch: bool = True) -> bool:
             captured.append(self.config)
             return True
 
-        with patch.object(ProxyLifecycle, "start", fake_start):
-            assert ensure_proxy_running(port=9100, host_local_spec="localhost:8081", container_name="box") is True
+        monkeypatch.setattr(ProxyLifecycle, "start", fake_start)
+        assert ensure_proxy_running(port=9100, host_local_spec="localhost:8081", container_name="box") is True
         (config,) = captured
         assert (config.port, config.host_local_spec, config.container_name) == (9100, "localhost:8081", "box")
         assert config.image == "holon-coherence:latest"
@@ -494,15 +509,15 @@ class TestProxyLifecycleDelegation:
         assert config.world_accessible_mounts is False
         assert config.web_port is None
 
-    def test_wait_for_proxy_ready_delegates_to_lifecycle(self) -> None:
+    def test_wait_for_proxy_ready_delegates_to_lifecycle(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[tuple[int, str, float]] = []
 
         def fake_wait(self: ProxyLifecycle, timeout_seconds: float = 15.0, poll_interval: float = 0.2) -> bool:
             seen.append((self.config.port, self.container_name, timeout_seconds))
             return True
 
-        with patch.object(ProxyLifecycle, "wait_until_ready", fake_wait):
-            assert wait_for_proxy_ready(9101, timeout=3.0, container_name="box") is True
+        monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", fake_wait)
+        assert wait_for_proxy_ready(9101, timeout=3.0, container_name="box") is True
         assert seen == [(9101, "box", 3.0)]
 
     def test_host_start_prepares_then_launches_with_resolved_ports(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -515,15 +530,13 @@ class TestProxyLifecycleDelegation:
         def fake_launch(self: ProxyLifecycle) -> None:
             calls.append(("launch", self.config))
 
-        with (
-            patch("holon_coherence.commands.start.is_in_container", return_value=False),
-            patch("holon_coherence.container.lifecycle.check_docker_daemon", return_value=(True, "")),
-            patch("holon_coherence.commands.start.is_port_in_use", return_value=False),
-            patch("holon_coherence.commands.start.resolve_web_password", return_value="tok"),
-            patch.object(ProxyLifecycle, "prepare", fake_prepare),
-            patch.object(ProxyLifecycle, "launch", fake_launch),
-        ):
-            main(["start", "--web", "--name", "box", "--passive", "--build"])
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr(f"{LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr("holon_coherence.commands.start.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.resolve_web_password", Recorder.returning("tok"))
+        monkeypatch.setattr(ProxyLifecycle, "prepare", fake_prepare)
+        monkeypatch.setattr(ProxyLifecycle, "launch", fake_launch)
+        main(["start", "--web", "--name", "box", "--passive", "--build"])
 
         assert [name for name, _ in calls] == ["prepare", "launch"]
         prepared, launched = calls[0][1], calls[1][1]
@@ -544,10 +557,11 @@ class TestProxyLifecycleDelegation:
 
 
 class TestLifecycleEnvSettings:
-    def test_is_in_container_delegates_to_shared_check(self) -> None:
-        with patch(f"{LIFECYCLE}.in_container", return_value=True) as mock_check:
-            assert is_in_container() is True
-        mock_check.assert_called_once_with()
+    def test_is_in_container_delegates_to_shared_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        check = Recorder.returning(True)
+        monkeypatch.setattr(f"{LIFECYCLE}.in_container", check)
+        assert is_in_container() is True
+        assert check.calls == [((), {})]
 
     def test_is_in_container_follows_marker_and_env_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("holon_coherence.settings.DOCKERENV_PATH", str(tmp_path / ".dockerenv"))
@@ -597,11 +611,11 @@ class TestLifecycleEnvSettings:
         assert is_start_passive() is expected
         assert is_start_passive(True) is True
 
-    def test_helpers_use_explicit_settings_instance(self) -> None:
+    def test_helpers_use_explicit_settings_instance(self, monkeypatch: pytest.MonkeyPatch) -> None:
         explicit = CoherenceSettings(container_name="explicit-box", passive_monitoring=True)
-        with patch(f"{LIFECYCLE}.CoherenceSettings.from_env", return_value=explicit):
-            assert get_container_name() == "explicit-box"
-            assert is_start_passive() is True
+        monkeypatch.setattr(CoherenceSettings, "from_env", Recorder.returning(explicit))
+        assert get_container_name() == "explicit-box"
+        assert is_start_passive() is True
 
 
 class TestDockerfileUserTraversal:
