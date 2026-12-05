@@ -7,7 +7,6 @@ from typing import cast
 
 import pytest
 
-from holon_coherence import JSONContextCleaner
 from holon_coherence.ab_testing import evaluation
 from holon_coherence.ab_testing.evaluation import (
     _check_structural_parity,
@@ -16,6 +15,7 @@ from holon_coherence.ab_testing.evaluation import (
     load_trace_transactions,
     load_transactions_from_path,
 )
+from holon_coherence.payload_cleaner import JSONContextCleaner
 
 
 def test_load_trace_transactions_json_array(tmp_path: Path) -> None:

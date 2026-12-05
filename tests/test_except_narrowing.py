@@ -13,7 +13,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from holon_coherence import payload_cleaner
+import holon_coherence.payload_cleaner as payload_cleaner
 from holon_coherence.commands import ab_test, ca
 from holon_coherence.commands import metrics as metrics_command
 from holon_coherence.hybrid_cache import HybridCacheStore, scrub_sensitive_data

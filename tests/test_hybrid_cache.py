@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence import hybrid_cache
+import holon_coherence.hybrid_cache as hybrid_cache
 from holon_coherence.hybrid_cache import HybridCacheStore
 
 
