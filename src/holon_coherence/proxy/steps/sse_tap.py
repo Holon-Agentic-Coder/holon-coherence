@@ -14,16 +14,13 @@ _MAX_SSE_BUFFER_BYTES = 50 * 1024 * 1024
 
 def response_content_type(response: Any) -> str:
     headers = getattr(response, "headers", None)
-    content_type = ""
-    if headers:
-        if hasattr(headers, "get"):
-            content_type = headers.get("Content-Type") or headers.get("content-type") or ""
-        elif isinstance(headers, dict):
-            for k, v in headers.items():
-                if k.lower() == "content-type":
-                    content_type = v
-                    break
-    return content_type
+    if not headers:
+        return ""
+    if hasattr(headers, "get"):
+        return headers.get("Content-Type") or headers.get("content-type") or ""
+    if not isinstance(headers, dict):
+        return ""
+    return next((v for k, v in headers.items() if k.lower() == "content-type"), "")
 
 
 def _record_sse_chunk(flow: Any, chunk: bytes) -> None:

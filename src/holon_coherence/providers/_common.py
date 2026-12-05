@@ -137,22 +137,24 @@ def iter_sse_chunks(resp_text: str) -> Iterator[dict[str, Any]]:
             continue
 
 
+def _tool_result_texts(content: Any) -> list[str]:
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [text for sub in content for text in extract_item_text(sub)]
+    if isinstance(content, dict):
+        return extract_item_text(content)
+    return []
+
+
 def extract_item_text(item: Any) -> list[str]:
-    texts: list[str] = []
     if isinstance(item, str):
-        texts.append(item)
-    elif isinstance(item, dict):
-        if "text" in item and isinstance(item["text"], str):
-            texts.append(item["text"])
-        if item.get("type") == "tool_result":
-            tr_content = item.get("content")
-            if isinstance(tr_content, str):
-                texts.append(tr_content)
-            elif isinstance(tr_content, list):
-                for sub in tr_content:
-                    texts.extend(extract_item_text(sub))
-            elif isinstance(tr_content, dict):
-                texts.extend(extract_item_text(tr_content))
+        return [item]
+    if not isinstance(item, dict):
+        return []
+    texts = [item["text"]] if isinstance(item.get("text"), str) else []
+    if item.get("type") == "tool_result":
+        texts.extend(_tool_result_texts(item.get("content")))
     return texts
 
 

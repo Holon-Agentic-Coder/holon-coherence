@@ -22,21 +22,22 @@ class RAGCodebaseIndexer:
             dirs[:] = [d for d in dirs if d not in (".git", ".venv", "__pycache__", "node_modules", "build", ".idea")]
 
             for file in files:
-                if file.endswith((".py", ".md", ".json", ".yml", ".yaml", ".toml", ".sh", ".hcl")):
-                    rel_path = os.path.relpath(os.path.join(root, file), self.root_dir)
-                    full_path = os.path.join(root, file)
+                if not file.endswith((".py", ".md", ".json", ".yml", ".yaml", ".toml", ".sh", ".hcl")):
+                    continue
+                full_path = os.path.join(root, file)
+                self._index_file(full_path, os.path.relpath(full_path, self.root_dir))
 
-                    try:
-                        with open(full_path, encoding="utf-8", errors="ignore") as f:
-                            content = f.read()
+    def _index_file(self, full_path: str, rel_path: str) -> None:
+        try:
+            with open(full_path, encoding="utf-8", errors="ignore") as f:
+                content = f.read()
 
-                        lines = content.splitlines()
-                        self.file_index[rel_path] = lines
+            self.file_index[rel_path] = content.splitlines()
 
-                        if file.endswith(".py"):
-                            self._extract_ast_symbols(rel_path, content)
-                    except (OSError, ValueError) as e:
-                        logger.debug("Failed to index file %s: %s", rel_path, e)
+            if full_path.endswith(".py"):
+                self._extract_ast_symbols(rel_path, content)
+        except (OSError, ValueError) as e:
+            logger.debug("Failed to index file %s: %s", rel_path, e)
 
     def _extract_ast_symbols(self, rel_path: str, content: str) -> None:
         try:

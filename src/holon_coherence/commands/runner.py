@@ -3,13 +3,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import signal
 import subprocess
 import sys
 from collections.abc import Callable
 from typing import Any
 
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
+from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
 from holon_coherence.host_local import parse_no_proxy
 from holon_coherence.settings import CoherenceSettings
 
@@ -91,16 +91,10 @@ def build_proxy_env(
     return env
 
 
-def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:  # noqa: C901
-    def _real_fd(stream: Any, default: int) -> Any:
-        try:
-            return stream if (stream and stream.fileno() >= 0) else default
-        except (AttributeError, OSError, ValueError):
-            return default
-
-    stdin_fd = _real_fd(sys.stdin, subprocess.PIPE)
-    stdout_fd = _real_fd(sys.stdout, subprocess.PIPE)
-    stderr_fd = _real_fd(sys.stderr, subprocess.PIPE)
+def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:
+    stdin_fd = real_fd(sys.stdin, subprocess.PIPE)
+    stdout_fd = real_fd(sys.stdout, subprocess.PIPE)
+    stderr_fd = real_fd(sys.stderr, subprocess.PIPE)
 
     try:
         proc = subprocess.Popen(cmd, env=env, stdin=stdin_fd, stdout=stdout_fd, stderr=stderr_fd)
@@ -113,30 +107,15 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:  # 
             with contextlib.suppress(ProcessLookupError, ValueError, OSError):
                 proc.send_signal(sig)
 
-    old_handlers: dict[int, Any] = {}
-    forward_signals = [signal.SIGTERM]
-    if hasattr(signal, "SIGHUP"):
-        forward_signals.append(signal.SIGHUP)
-    if hasattr(signal, "SIGWINCH"):
-        forward_signals.append(signal.SIGWINCH)
-    if sys.stdin and sys.stdin.isatty():
-        with contextlib.suppress(ValueError, OSError):
-            old_handlers[signal.SIGINT] = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    else:
-        forward_signals.append(signal.SIGINT)
-
-    for sig in forward_signals:
-        with contextlib.suppress(ValueError, OSError):
-            old_handlers[sig] = signal.signal(sig, _forward_signal)
+    forward_signals, old_handlers = forwarded_signals(sys.stdin)
+    install_handlers(forward_signals, _forward_signal, old_handlers)
 
     try:
         while proc.poll() is None:
             with contextlib.suppress(KeyboardInterrupt):
                 proc.wait()
     finally:
-        for saved_sig, handler in old_handlers.items():
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(saved_sig, handler)
+        restore_handlers(old_handlers)
 
     returncode = proc.returncode
     if returncode is not None and returncode < 0:
