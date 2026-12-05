@@ -127,7 +127,6 @@ Targeted Symbol Map:
 - Class HybridCacheStore in src/holon_coherence/hybrid_cache.py:17
   Functions:
   - normalize_payload(payload, provider) at line 195
-  - generate_prefix_key(payload, provider) at line 190
   - get(payload, provider) at line 325
   - put(payload, response, provider) at line 411
 

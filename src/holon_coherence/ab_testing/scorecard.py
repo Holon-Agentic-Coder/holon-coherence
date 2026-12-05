@@ -179,8 +179,5 @@ class ABComparisonScorecard:
         lines.append(sep)
         return "\n".join(lines)
 
-    def format_console(self) -> str:
-        return self.render_table()
-
 
 AbEvaluation = ABComparisonScorecard

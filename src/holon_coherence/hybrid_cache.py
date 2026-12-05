@@ -174,9 +174,6 @@ class HybridCacheStore:
             logger.info("Cache TTL sweep removed %d expired entries from %s", removed, self.db_path)
         return removed
 
-    def generate_prefix_key(self, payload: dict[str, Any], provider: str = "anthropic") -> str:
-        return self._prefix_key_from_normalized(self.normalize_payload(payload, provider), provider)
-
     def normalize_payload(self, payload: dict[str, Any], provider: str = "anthropic") -> str:
         scrubbed = scrub_sensitive_data(payload)
         try:
