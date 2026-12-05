@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.commands import web_token
 from holon_coherence.container import docker_run_args
 from holon_coherence.container.docker_run_args import (
     CAP_DROP_ALL_ARG,
@@ -60,6 +61,10 @@ def _pin_non_linux_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
 
 
+def test_hardening_flag_constants_match_docker_literals() -> None:
+    assert HARDENING_FLAGS == LITERAL_FLAGS
+
+
 @dataclass(frozen=True)
 class HardeningCase:
     head: list[str]
@@ -90,7 +95,6 @@ def test_hardening_flags_sit_between_init_and_image(
 
     assert cmd[:4] == case.head
     assert cmd[-len(case.tail) :] == case.tail
-    assert HARDENING_FLAGS == LITERAL_FLAGS
     init_idx = cmd.index("--init")
     image_idx = cmd.index(DEFAULT_IMAGE)
     for flag in LITERAL_FLAGS:
@@ -100,7 +104,8 @@ def test_hardening_flags_sit_between_init_and_image(
     assert tmpfs_specs == ["/tmp:rw,nosuid,size=64m", "/home/mitmproxy/.holon:rw,nosuid,size=64m"]
     assert "--privileged" not in cmd
     assert not any(arg.startswith("--cap-add") for arg in cmd)
-    assert cmd[4:13] == docker_run_args._container_hardening_args()
+    hardening_args = docker_run_args._container_hardening_args()
+    assert cmd[len(case.head) : len(case.head) + len(hardening_args)] == hardening_args
     if case.platform == "linux":
         assert cmd[cmd.index("--user") + 1] == "1001:127"
     else:
@@ -108,8 +113,6 @@ def test_hardening_flags_sit_between_init_and_image(
 
 
 def test_web_token_path_is_writable_under_read_only_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from holon_coherence.commands import web_token
-
     cmd = _build_docker_run_args(_config(tmp_path), 8080, 9191)
     assert cmd[-len(WEB_TAIL) :] == WEB_TAIL
     assert READ_ONLY_ROOT_ARG in cmd
