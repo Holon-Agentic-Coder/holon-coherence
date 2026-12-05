@@ -279,3 +279,158 @@ def test_shutdown_wire_logs_propagates_unexpected_errors(monkeypatch: pytest.Mon
     monkeypatch.setattr(wire_log, "_wire_log_executor", _executor_whose_shutdown_raises(ValueError("bug")))
     with pytest.raises(ValueError):
         wire_log.shutdown_wire_logs()
+
+
+PASSIVE_HEADER_KEYS = ["x-holon-passive", "x-holon-mode", "X-Holon-Passive", "X-Holon-Mode"]
+DEBUG_MESSAGE = "Failed to inspect passive flow headers: %s"
+
+
+def _flow_with_headers(headers: object) -> SimpleNamespace:
+    return SimpleNamespace(request=SimpleNamespace(headers=headers))
+
+
+class _RecordingHeaders:
+    def __init__(self, values: dict[str, object]) -> None:
+        self.values = values
+        self.asked: list[str] = []
+
+    def get(self, key: str) -> object:
+        self.asked.append(key)
+        return self.values.get(key)
+
+
+class _RaisingOnSecondKeyHeaders:
+    def get(self, key: str) -> str:
+        if key == "x-holon-passive":
+            return "maybe"
+        raise ValueError("second key failed")
+
+
+def _fallback_to(monkeypatch: pytest.MonkeyPatch, value: bool) -> None:
+    monkeypatch.setattr(wire_log, "is_passive_monitoring", lambda: value)
+
+
+def _logged_header_error(caplog: pytest.LogCaptureFixture) -> object:
+    [record] = [r for r in caplog.records if r.levelno == logging.DEBUG and r.msg == DEBUG_MESSAGE]
+    return cast(tuple, record.args)[0]
+
+
+PASSIVE_VALUES = ["1", "true", "yes", "baseline", "passive", " TRUE ", "Baseline", "\tYes\n", "PASSIVE "]
+ACTIVE_VALUES = ["0", "false", "no", "optimized", "active", " FALSE ", "Optimized", " Active\n", "NO"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(v, True) for v in PASSIVE_VALUES] + [(v, False) for v in ACTIVE_VALUES]
+)
+def test_is_flow_passive_header_value_beats_default(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+) -> None:
+    _fallback_to(monkeypatch, not expected)
+    assert is_flow_passive(_flow_with_headers({"x-holon-passive": value}), default_passive=not expected) is expected
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_is_flow_passive_asks_every_key_in_order_before_falling_back(
+    monkeypatch: pytest.MonkeyPatch, fallback: bool
+) -> None:
+    _fallback_to(monkeypatch, fallback)
+    headers = _RecordingHeaders({})
+    assert is_flow_passive(_flow_with_headers(headers)) is fallback
+    assert headers.asked == PASSIVE_HEADER_KEYS
+
+
+def test_is_flow_passive_stops_at_first_recognised_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fallback_to(monkeypatch, True)
+    headers = _RecordingHeaders({"x-holon-passive": "unknown", "x-holon-mode": "active", "X-Holon-Passive": "1"})
+    assert is_flow_passive(_flow_with_headers(headers)) is False
+    assert headers.asked == ["x-holon-passive", "x-holon-mode"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"x-holon-passive": "", "x-holon-mode": "baseline"}, {"x-holon-passive": "   ", "X-Holon-Mode": "passive"}],
+)
+def test_is_flow_passive_skips_empty_or_blank_values(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
+    _fallback_to(monkeypatch, False)
+    assert is_flow_passive(_flow_with_headers(values), default_passive=False) is True
+
+
+@pytest.mark.parametrize("index", range(len(PASSIVE_HEADER_KEYS)))
+@pytest.mark.parametrize(("winner", "loser", "expected"), [("passive", "active", True), ("0", "1", False)])
+def test_is_flow_passive_earliest_present_key_wins(
+    monkeypatch: pytest.MonkeyPatch, index: int, winner: str, loser: str, expected: bool
+) -> None:
+    _fallback_to(monkeypatch, not expected)
+    values = dict.fromkeys(PASSIVE_HEADER_KEYS[index + 1 :], loser)
+    values[PASSIVE_HEADER_KEYS[index]] = winner
+    assert is_flow_passive(_flow_with_headers(values), default_passive=not expected) is expected
+
+
+FALLBACK_FLOWS = [
+    SimpleNamespace(),
+    SimpleNamespace(request=SimpleNamespace()),
+    _flow_with_headers(None),
+    _flow_with_headers({"x-holon-passive": "maybe"}),
+]
+
+
+@pytest.mark.parametrize("flow", FALLBACK_FLOWS)
+@pytest.mark.parametrize("default_passive", [True, False])
+def test_is_flow_passive_honours_explicit_default(
+    monkeypatch: pytest.MonkeyPatch, flow: object, default_passive: bool
+) -> None:
+    _fallback_to(monkeypatch, not default_passive)
+    assert is_flow_passive(flow, default_passive=default_passive) is default_passive
+
+
+@pytest.mark.parametrize("flow", FALLBACK_FLOWS)
+@pytest.mark.parametrize("fallback", [True, False])
+def test_is_flow_passive_without_default_uses_passive_monitoring(
+    monkeypatch: pytest.MonkeyPatch, flow: object, fallback: bool
+) -> None:
+    _fallback_to(monkeypatch, fallback)
+    assert is_flow_passive(flow, default_passive=None) is fallback
+
+
+def test_is_flow_passive_falls_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOLON_PASSIVE_MONITORING", "1")
+    assert is_flow_passive(SimpleNamespace(), default_passive=None) is True
+
+
+@pytest.mark.parametrize("exc", [AttributeError("a"), TypeError("t"), ValueError("v")])
+@pytest.mark.parametrize("default_passive", [True, False])
+def test_is_flow_passive_logs_each_caught_header_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, exc: Exception, default_passive: bool
+) -> None:
+    _fallback_to(monkeypatch, not default_passive)
+    with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
+        assert is_flow_passive(_flow_with_headers(_RaisingHeaders(exc)), default_passive=default_passive) is (
+            default_passive
+        )
+    assert _logged_header_error(caplog) is exc
+
+
+@pytest.mark.parametrize("value", [5, object()])
+@pytest.mark.parametrize(("default_passive", "expected"), [(True, True), (False, False), (None, True)])
+def test_is_flow_passive_falls_back_when_value_cannot_be_stripped(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    value: object,
+    default_passive: bool | None,
+    expected: bool,
+) -> None:
+    _fallback_to(monkeypatch, True if default_passive is None else not default_passive)
+    with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
+        flow = _flow_with_headers({"x-holon-passive": value})
+        assert is_flow_passive(flow, default_passive=default_passive) is expected
+    assert isinstance(_logged_header_error(caplog), AttributeError)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_is_flow_passive_falls_back_on_error_after_unrecognised_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fallback: bool
+) -> None:
+    _fallback_to(monkeypatch, fallback)
+    with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
+        assert is_flow_passive(_flow_with_headers(_RaisingOnSecondKeyHeaders())) is fallback
+    assert isinstance(_logged_header_error(caplog), ValueError)
