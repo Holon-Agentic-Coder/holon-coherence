@@ -196,7 +196,7 @@ def _function_scoped_provider_imports(path: Path) -> list[str]:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for child in ast.walk(node):
-            is_from_providers = isinstance(child, ast.ImportFrom) and bool(child.module) and "providers" in child.module
+            is_from_providers = isinstance(child, ast.ImportFrom) and "providers" in (child.module or "")
             is_import_providers = isinstance(child, ast.Import) and any("providers" in a.name for a in child.names)
             if is_from_providers or is_import_providers:
                 violations.append(f"{path.name}:{node.name}")

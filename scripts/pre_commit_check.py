@@ -136,7 +136,7 @@ def _run_module_budget_check() -> list[str]:
     try:
         from scripts.check_module_budgets import check_repo_budgets
     except ModuleNotFoundError:
-        from check_module_budgets import check_repo_budgets
+        from check_module_budgets import check_repo_budgets  # type: ignore[no-redef]
     errors, notices = check_repo_budgets(REPO_ROOT)
     for notice in notices:
         print(notice)

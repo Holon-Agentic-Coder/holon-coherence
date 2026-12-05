@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -722,7 +722,7 @@ def test_mode_get_prefers_explicit_default_passive_over_env(
     expected_mode: str,
 ) -> None:
     monkeypatch.setenv("HOLON_PASSIVE_MONITORING", "1")
-    addon.default_passive = default_passive
+    addon.default_passive = cast(bool, default_passive)
     flow = _flow(
         url="http://127.0.0.1:8080/holon/api/mode",
         method="GET",

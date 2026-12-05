@@ -278,6 +278,8 @@ def test_custom_pass_injection_and_context_exposure() -> None:
 
     cleaner_a = JSONContextCleaner()
     cleaner_b = JSONContextCleaner()
+    assert cleaner_a.pass_registry is not None
+    assert cleaner_b.pass_registry is not None
     cleaner_a.pass_registry.register(_AttributeDuckPass())
     assert cleaner_a.pass_registry.names() == ("provider_clean", "duck_attr")
     assert cleaner_b.pass_registry.names() == ("provider_clean",)

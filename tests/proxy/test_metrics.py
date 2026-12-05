@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,
@@ -111,7 +112,7 @@ def test_record_response_ignores_non_positive_ttft_and_updates_latest() -> None:
 
 
 def test_live_and_offline_metrics_parity_across_identical_turn_stream() -> None:
-    records = [
+    records: list[dict[str, Any]] = [
         {
             "turn_id": "t1",
             "cache_action": "HIT",

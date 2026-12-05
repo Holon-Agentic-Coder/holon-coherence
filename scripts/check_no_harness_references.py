@@ -11,7 +11,7 @@ from pathlib import Path
 try:
     from scripts.harness_reference_patterns import Finding, scan_line, scan_text
 except ModuleNotFoundError:
-    from harness_reference_patterns import Finding, scan_line, scan_text
+    from harness_reference_patterns import Finding, scan_line, scan_text  # type: ignore[no-redef]
 
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _WALK_SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules"})

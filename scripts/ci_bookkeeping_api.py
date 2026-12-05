@@ -113,9 +113,10 @@ class GitHubBookkeepingClient:
         if not isinstance(raw_parents, list):
             raise GitHubApiError("invalid commit response payload")
         parents = tuple(entry.get("sha") if isinstance(entry, dict) else None for entry in raw_parents)
-        if not all(isinstance(parent, str) and parent for parent in parents):
+        shas = tuple(parent for parent in parents if isinstance(parent, str) and parent)
+        if len(shas) != len(parents):
             raise GitHubApiError("invalid parent sha in commit payload")
-        return parents
+        return shas
 
     def list_check_runs(self, sha: str, check_name: str) -> tuple[CheckRunInfo, ...]:
         quoted_sha = urllib.parse.quote(sha, safe="")

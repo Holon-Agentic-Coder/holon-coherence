@@ -4,6 +4,7 @@ import sqlite3
 import stat
 import threading
 import time
+from typing import Any, cast
 
 import pytest
 
@@ -69,7 +70,7 @@ CREATE TABLE prompt_cache (
 """
 
 
-def _write_legacy_database(cache_dir, rows: list[tuple[str, str, str]]) -> None:
+def _write_legacy_database(cache_dir, rows: list[tuple[str, str, str, str]]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(cache_dir / "llm_cache.db")) as conn:
         conn.execute(LEGACY_SCHEMA)
@@ -196,7 +197,7 @@ def test_concurrent_prune_and_read_write_interleaving(tmp_path) -> None:  # noqa
 
 def test_malformed_payload_normalization_does_not_corrupt_cache(tmp_path) -> None:
     store = HybridCacheStore(cache_dir=str(tmp_path))
-    malformed_payloads = [
+    malformed_payloads: list[Any] = [
         {"messages": "not-a-list", "system": 12345},
         {"messages": [None, 42, "string-not-dict", {"role": "invalid"}]},
         {"contents": "not-a-list"},
@@ -208,10 +209,10 @@ def test_malformed_payload_normalization_does_not_corrupt_cache(tmp_path) -> Non
         res = store.get(p, provider="openai")
         assert res == {"ans": i}
 
-    norm = store.normalize_payload("bare string payload")
+    norm = store.normalize_payload(cast(Any, "bare string payload"))
     assert isinstance(norm, str)
-    assert store._extract_user_content("string") == "string"
-    assert store._extract_system_prompt("string") == ""
+    assert store._extract_user_content(cast(Any, "string")) == "string"
+    assert store._extract_system_prompt(cast(Any, "string")) == ""
     assert store.get({"messages": [{"role": "user", "content": "completely different"}]}, provider="openai") is None
 
 

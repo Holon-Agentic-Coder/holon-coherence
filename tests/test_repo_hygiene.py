@@ -78,7 +78,7 @@ def test_no_tracked_file_under_forbidden_dir() -> None:
 
 
 def test_no_tracked_file_contains_harness_leak() -> None:
-    offenders = []
+    offenders: list[str] = []
     for path in tracked_files():
         text = None if is_exempt(path) else read_text(path)
         offenders.extend(f"{path}:{pattern}" for pattern in leaks_in(text or ""))

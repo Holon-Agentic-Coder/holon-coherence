@@ -39,7 +39,7 @@ holon-coherence = "holon_coherence.cli:main"
 [tool.taskipy.tasks]
 test = "pytest -m 'not integration_test'"
 test-docker = "pytest -m 'integration_test'"
-lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py && mypy"
+lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py"
 typecheck = "mypy"
 check-budgets = "python scripts/check_module_budgets.py"
 fix-ruff = "ruff check --fix . && ruff format ."
@@ -54,32 +54,15 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 module = [
-    "scripts.check_module_budgets",
-    "scripts.check_no_harness_references",
-    "scripts.ci_bookkeeping_api",
-    "scripts.ci_bookkeeping_gate",
-    "scripts.ci_timing_gate",
-    "scripts.pre_commit_check",
     "tests.commands.test_start",
     "tests.commands.test_stop",
-    "tests.providers.test_cleaner_protocol",
-    "tests.providers.test_provider_format_seam",
     "tests.proxy.test_addon_pipeline_parity",
-    "tests.proxy.test_metrics",
-    "tests.proxy.test_steps",
-    "tests.proxy.test_wire_log",
     "tests.test_ab_testing_domain",
-    "tests.test_check_module_budget_label_actor",
     "tests.test_coherence",
-    "tests.test_hybrid_cache",
     "tests.test_metrics_aggregation",
     "tests.test_mitm_addon",
     "tests.test_mitm_addon_lifecycle",
     "tests.test_mitm_addon_sse",
-    "tests.test_mitm_addon_wire_and_edge",
-    "tests.test_reduction_passes",
-    "tests.test_repo_hygiene",
-    "tests.test_sse_wire_streaming",
 ]
 ignore_errors = true
 

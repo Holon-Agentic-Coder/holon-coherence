@@ -16,7 +16,7 @@ try:
         GitHubBookkeepingClient,
     )
 except ModuleNotFoundError:
-    from ci_bookkeeping_api import (
+    from ci_bookkeeping_api import (  # type: ignore[no-redef]
         CheckRunInfo,
         GitHubApiError,
         GitHubBookkeepingClient,

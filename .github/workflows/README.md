@@ -11,7 +11,8 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   `make build-image` using Buildx Bake with multi-architecture caching and verifies image creation.
 - `test-hygiene.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It pulls out all repository hygiene
   into an isolated build: verifying dependencies with `uv sync`, ensuring `uv.lock` is up-to-date, running Ruff linting
-  and formatting via `uv run task lint`, checking module line budgets against the frozen
+  and formatting via `uv run task lint`, type checking in its own `Type check with mypy` step (`uv run task typecheck`)
+  right after `Lint with Ruff` so a type error is reported under its own name, checking module line budgets against the frozen
   `holon-config/hygiene/module_budgets.json`, checking who applied the `module-budget-change` label (see
   [Module Budget Change Label](#module-budget-change-label)), checking markdown formatting with Prettier, and validating
   cleanup via `uv run task clean`.

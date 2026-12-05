@@ -589,14 +589,14 @@ uv run task test
 
 Lifecycle and code quality tasks are managed via `taskipy`:
 
-| Task Command              | Description                                                    |
-| :------------------------ | :------------------------------------------------------------- |
-| `uv run task test`        | Run unit test suite (excludes integration tests)               |
-| `uv run task test-docker` | Run Docker integration test suite                              |
-| `uv run task lint`        | Run Ruff, module budget and mypy checks                        |
-| `uv run task typecheck`   | Type-check src and tests with mypy                             |
-| `uv run task fix-ruff`    | Automatically fix Ruff lint and format errors                  |
-| `uv run task clean`       | Clean build, cache, and bytecode artifacts (preserves `.venv`) |
+| Task Command              | Description                                                                       |
+| :------------------------ | :-------------------------------------------------------------------------------- |
+| `uv run task test`        | Run unit test suite (excludes integration tests)                                  |
+| `uv run task test-docker` | Run Docker integration test suite                                                 |
+| `uv run task lint`        | Run Ruff and module budget checks (type checking runs separately via `typecheck`) |
+| `uv run task typecheck`   | Type-check src and tests with mypy (its own CI step and `make lint` stage)        |
+| `uv run task fix-ruff`    | Automatically fix Ruff lint and format errors                                     |
+| `uv run task clean`       | Clean build, cache, and bytecode artifacts (preserves `.venv`)                    |
 
 For agent behavioral rules, coding standards, and operational guidelines, see [AGENTS.md](AGENTS.md).
 

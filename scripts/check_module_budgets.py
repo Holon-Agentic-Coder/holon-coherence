@@ -17,7 +17,7 @@ try:
         verify_frozen_config,
     )
 except ModuleNotFoundError:
-    from module_budget_base import (
+    from module_budget_base import (  # type: ignore[no-redef]
         DISCOVERY_ROOTS,
         discover_source_modules,
         resolve_base_ref,

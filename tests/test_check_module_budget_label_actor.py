@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import email.message
 import io
 import json
 import os
@@ -42,7 +43,7 @@ class FakeOpener:
         assert request.full_url in self.responses, f"unexpected URL {request.full_url}"
         answer = self.responses[request.full_url]
         if isinstance(answer, int):
-            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, None)
+            raise urllib.error.HTTPError(request.full_url, answer, "error", email.message.Message(), None)
         return _Response(json.dumps(answer).encode("utf-8"))
 
     def urls(self) -> list[str]:

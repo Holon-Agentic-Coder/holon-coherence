@@ -18,7 +18,7 @@ import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeGuard
 
 SCHEMA = 1
 RECORD_FILE = "timing.json"
@@ -70,7 +70,7 @@ class TimingRecord:
         return cls(**{key: value for key, value in data.items() if key in known})
 
 
-def _finite_number(value: object) -> bool:
+def _finite_number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -200,7 +200,7 @@ def test_offenders(
     return sorted(offenders, key=lambda offender: offender.delta, reverse=True)[:limit]
 
 
-test_offenders.__test__ = False
+test_offenders.__test__ = False  # type: ignore[attr-defined]
 
 
 def count_new_tests(current: Mapping[str, float], baseline_records: list[TimingRecord]) -> int:

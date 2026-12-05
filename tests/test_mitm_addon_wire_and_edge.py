@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import pytest
 
@@ -255,7 +256,7 @@ class TestSSEReassemblyEdgeCases:
     def test_dump_flow_transaction_exception_logged(self, tmp_path) -> None:
         addon = MitmproxyAddon(wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow()
-        flow.request = None
+        flow.request = cast(Any, None)
         addon._dump_flow_transaction(flow, resp_data={})
 
     def test_request_cleaner_log_branch(self, tmp_path) -> None:
@@ -288,6 +289,7 @@ class TestSSEReassemblyEdgeCases:
         flow = MockFlow(response=MockResponse(headers={"Content-Type": "text/event-stream"}, stream="not_callable"))
         flow.provider = "openai"
         addon.responseheaders(flow)
+        assert callable(flow.response.stream)
         out = flow.response.stream(b"chunk")
         assert out == b"chunk"
 
