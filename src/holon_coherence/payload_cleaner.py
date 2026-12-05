@@ -151,17 +151,6 @@ class JSONContextCleaner:
     ) -> list[dict[str, Any]]:
         return deduplicate_anthropic_tool_outputs(messages, seen_content_hashes, stats=stats)
 
-    def _is_clean_user_message(self, msg: dict[str, Any], provider: str) -> bool:
-        if not isinstance(msg, dict):
-            return False
-        role = msg.get("role", "user" if provider == "gemini" else "")
-        if role != "user":
-            return False
-        content = msg.get("content")
-        if provider == "anthropic" and isinstance(content, list):
-            return not any(isinstance(item, dict) and item.get("type") == "tool_result" for item in content)
-        return True
-
     def _summarize_anthropic_history(
         self, messages: list[dict[str, Any]], stats: dict[str, int] | None = None
     ) -> list[dict[str, Any]]:

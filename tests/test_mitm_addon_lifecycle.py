@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from typing import Any, cast
 
 import pytest
 
@@ -83,17 +84,17 @@ class MockFlow:
         response: MockResponse | None = None,
     ) -> None:
         self.id = "mock-flow-1"
-        self.request = request or MockRequest()
+        self.request: MockRequest | None = request or MockRequest()
         self.response = response or MockResponse()
         self.Response = MockResponse
         self.provider = "unknown"
         self.raw_request_data = None
         self.req_data = None
-        self.cleaner_result = None
-        self.request_start_time = None
-        self.response_headers_time = None
-        self.first_chunk_time = None
-        self.sse_chunks = None
+        self.cleaner_result: CleaningResult | None = None
+        self.request_start_time: float | None = None
+        self.response_headers_time: float | None = None
+        self.first_chunk_time: float | None = None
+        self.sse_chunks: list[bytes] | None = None
         self.sse_bytes = 0
         self.is_cached = False
 
@@ -264,13 +265,13 @@ class TestMitmAddonLifecycle:
         assert flow.response.headers["X-Holon-TTFT-Ms"] == "0.00"
         flush_wire_logs()
 
-    def test_request_custom_intercept_request_fallback(self) -> None:
+    def test_request_custom_intercept_request_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
 
-        def custom_intercept(endpoint, request_json):
+        def custom_intercept(endpoint: str, request_json: dict[str, Any]) -> tuple[dict[str, Any], None]:
             return {"custom": True}, None
 
-        addon.interceptor.intercept_request = custom_intercept
+        monkeypatch.setattr(addon.interceptor, "intercept_request", custom_intercept)
         req_payload = {"messages": [{"role": "user", "content": "hi"}]}
         flow = MockFlow(
             request=MockRequest(url="https://api.openai.com/v1/chat/completions", text=json.dumps(req_payload))
@@ -337,7 +338,7 @@ class TestMitmAddonLifecycle:
         addon.response(flow1)
 
         flow2 = MockFlow()
-        flow2.response = None
+        flow2.response = cast(MockResponse, None)
         addon.response(flow2)
 
         flow3 = MockFlow()

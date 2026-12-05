@@ -6,12 +6,12 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import pytest
 
-from holon_coherence.mitm_addon import MitmproxyAddon, flush_wire_logs
+from holon_coherence.mitm_addon import MitmproxyAddon, MITMProxyInterceptor, flush_wire_logs
 
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "addon_parity_golden.json"
 
@@ -93,6 +93,10 @@ class ExplodingResponse(ParityResponse):
 
 
 class ParityFlow:
+    sse_bytes: int
+    provider: str
+    is_cached: bool
+
     def __init__(self, request: ParityRequest, flow_id: str = "parity-flow"):
         self.id = flow_id
         self.request = request
@@ -135,7 +139,7 @@ def _response_of(flow: Any) -> dict[str, Any] | None:
 
 
 def _cleaner_of(flow: Any) -> Any:
-    res = getattr(flow, "cleaner_result", "<unset>")
+    res: Any = getattr(flow, "cleaner_result", "<unset>")
     if res is None or res == "<unset>":
         return res
     return {
@@ -166,7 +170,7 @@ def _flow_of(flow: Any) -> dict[str, Any]:
     for attr in ("request_start_time", "response_headers_time", "first_chunk_time", "last_chunk_time"):
         value = getattr(flow, attr, "<unset>")
         out[attr] = value if value in (None, "<unset>") else "<float>"
-    chunks = getattr(flow, "sse_chunks", "<unset>")
+    chunks: Any = getattr(flow, "sse_chunks", "<unset>")
     out["sse_chunks"] = chunks if chunks in (None, "<unset>") else [c.decode("utf-8") for c in chunks]
     return out
 
@@ -350,7 +354,7 @@ def sc_mode_post_variants(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[s
 
 def sc_mode_get_env_passive(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("HOLON_PASSIVE_MONITORING", "1")
-    h.addon.default_passive = None
+    h.addon.default_passive = cast(bool, None)
     flow = ParityFlow(ParityRequest("http://127.0.0.1:8080/holon/api/mode", "GET"))
     h.addon.request(flow)
     return h.observe(flow)
@@ -470,7 +474,7 @@ def sc_legacy_intercept_request_only(h: Harness) -> dict[str, Any]:
         def intercept_response(self, *args: Any, **kwargs: Any) -> None:
             return None
 
-    h.addon.interceptor = LegacyInterceptor(h.addon.interceptor)
+    h.addon.interceptor = cast(MITMProxyInterceptor, LegacyInterceptor(h.addon.interceptor))
     flow = _post(OPENAI_URL, OPENAI_REQ)
     _roundtrip(h, flow, OPENAI_RESP)
     return h.observe(flow)

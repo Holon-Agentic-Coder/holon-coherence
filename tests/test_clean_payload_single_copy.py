@@ -500,7 +500,17 @@ def test_translation_zero_deepcopy_and_caller_immutability(monkeypatch: pytest.M
 
 def test_provider_modules_contain_no_copy_import_or_deepcopy_references() -> None:
     providers_dir = Path(__file__).resolve().parents[1] / "src" / "holon_coherence" / "providers"
-    for filename in ("_common.py", "anthropic.py", "gemini.py", "openai.py", "translation.py"):
+    for filename in (
+        "_common.py",
+        "anthropic.py",
+        "gemini.py",
+        "openai.py",
+        "translation.py",
+        "translation_messages.py",
+        "translation_request.py",
+        "translation_response.py",
+        "translation_sse.py",
+    ):
         tree = ast.parse((providers_dir / filename).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
