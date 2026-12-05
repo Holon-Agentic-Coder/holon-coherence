@@ -94,13 +94,29 @@ def test_hardening_flags_sit_between_init_and_image(
     init_idx = cmd.index("--init")
     image_idx = cmd.index(DEFAULT_IMAGE)
     for flag in LITERAL_FLAGS:
-        assert cmd.count(flag) == 1
+        assert cmd.count(flag) == (2 if flag == "--tmpfs" else 1)
         assert init_idx < cmd.index(flag) < image_idx
-    assert cmd[cmd.index("--tmpfs") + 1] == "/tmp:rw,nosuid,size=64m"
+    tmpfs_specs = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--tmpfs"]
+    assert tmpfs_specs == ["/tmp:rw,nosuid,size=64m", "/home/mitmproxy/.holon:rw,nosuid,size=64m"]
     assert "--privileged" not in cmd
     assert not any(arg.startswith("--cap-add") for arg in cmd)
-    assert cmd[4:11] == docker_run_args._container_hardening_args()
+    assert cmd[4:13] == docker_run_args._container_hardening_args()
     if case.platform == "linux":
         assert cmd[cmd.index("--user") + 1] == "1001:127"
     else:
         assert "--user" not in cmd
+
+
+def test_web_token_path_is_writable_under_read_only_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from holon_coherence.commands import web_token
+
+    cmd = _build_docker_run_args(_config(tmp_path), 8080, 9191)
+    assert cmd[-len(WEB_TAIL) :] == WEB_TAIL
+    assert READ_ONLY_ROOT_ARG in cmd
+    writable_roots = [cmd[i + 1].split(":", 1)[0] for i, arg in enumerate(cmd) if arg == "--tmpfs"]
+
+    monkeypatch.setenv("HOME", "/home/mitmproxy")
+    container_token_path = os.path.expanduser("~/.holon/web-token")
+    assert web_token.WEB_TOKEN_PATH.endswith("/.holon/web-token")
+    assert any(container_token_path.startswith(root + "/") for root in writable_roots)
+    assert f"{tmp_path / 'cache'}:/home/mitmproxy/.holon/cache" in cmd

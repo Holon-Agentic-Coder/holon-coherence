@@ -25,6 +25,8 @@ READ_ONLY_ROOT_ARG = "--read-only"
 TMPFS_FLAG = "--tmpfs"
 # why: /tmp must stay writable under the read-only root; the wire-log bind mount at /tmp/wire_logs layers over it.
 TMP_TMPFS_SPEC = "/tmp:rw,nosuid,size=64m"
+# why: start --web writes ~/.holon/web-token under the read-only root; the cache bind mount layers over this tmpfs.
+HOLON_HOME_TMPFS_SPEC = "/home/mitmproxy/.holon:rw,nosuid,size=64m"
 
 
 def is_start_passive(passive_flag: bool = False) -> bool:
@@ -102,6 +104,8 @@ def _container_hardening_args() -> list[str]:
         READ_ONLY_ROOT_ARG,
         TMPFS_FLAG,
         TMP_TMPFS_SPEC,
+        TMPFS_FLAG,
+        HOLON_HOME_TMPFS_SPEC,
     ]
 
 
