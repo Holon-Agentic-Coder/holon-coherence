@@ -84,17 +84,18 @@ def _split_authority(value: str) -> tuple[str | None, int | None]:  # noqa: C901
             return None, None
         host, port = match.group(1), match.group(2)
     else:
+        # why: in an unbracketed IPv6 literal such as fe80::1 the last group is an address part, not a port
         if value.count(":") > 1:
             try:
                 ipaddress.IPv6Address(value)
             except ValueError:
-                return None, None
+                return None, None  # why: reject malformed strings like ':::11434' instead of guessing a port
             host, port = value, None
         else:
             head, sep, tail = value.rpartition(":")
             if tail.isdigit():
                 host, port = head, tail
-            elif sep:
+            elif sep:  # why: 'host:notaport' or 'host:' is a mistake, not a portless host or unbracketed IPv6
                 return None, None
             else:
                 host, port = value, None
@@ -102,6 +103,7 @@ def _split_authority(value: str) -> tuple[str | None, int | None]:  # noqa: C901
     host = normalize_host(host)
     if not host or not _HOST_CHARS_RE.match(host):
         return None, None
+    # why: 0.0.0.0 and :: are bind addresses, not endpoints anyone can dial
     if _is_unspecified_address(host):
         return None, None
     if port is None:
@@ -159,6 +161,7 @@ def _parse_ip_or_none(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
 
 def detect_host_addresses() -> tuple[str, ...]:
     addresses: set[str] = set(probe_routing_addresses())
+    # why: hostname resolution is only a fallback when the UDP routing probes found nothing, e.g. on an offline host
     if not addresses:
         addresses = hostname_addresses()
 

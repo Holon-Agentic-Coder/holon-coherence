@@ -172,7 +172,7 @@ def test_ceiling_passes_at_limit_and_fails_one_above(tmp_path: Path) -> None:
 
 MAX_BRANCH_COMPLEXITY = 15
 MAX_NESTING_DEPTH = 4
-NESTING_ALLOWANCE = {"holon_coherence.proxy.wire_log.is_flow_passive": 5}
+NESTING_ALLOWANCE: dict[str, int] = {}
 
 BRANCH_INCREMENTS: dict[type[ast.AST], Callable[[Any], int]] = {
     ast.If: lambda node: 1,

@@ -89,6 +89,7 @@ def handle_web_token(  # noqa: PLR0913
     name = getattr(args, "name", None) or get_container_name()
     web_port = get_mapped_port(name, INSPECTOR_CONTAINER_PORT) if is_running(name) else None
     if web_port is not None:
+        # why: a running inspector accepts only its own container's token, not the last-written token file
         container_token = container_tok_getter(name)
         if container_token:
             print(f"🔑 Active mitmweb inspector token: {container_token}")

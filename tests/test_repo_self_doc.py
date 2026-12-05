@@ -292,3 +292,51 @@ def test_repo_self_doc_is_the_sole_self_doc_test_file() -> None:
         if path.is_file()
     )
     assert self_doc_tests == ["tests/test_repo_self_doc.py"]
+
+
+NON_WHY_PYTHON_COMMENT_PREFIXES = frozenset({"# noqa", "# type: ignore", "# pragma: no cover", "# pyright:", "# mypy:"})
+WHY_PYTHON_COMMENT_PREFIX = "# why: "
+ALLOWLIST_SCAN_ROOTS = ("tests/", "scripts/")
+SELF_DOC_GATE_PATH = "tests/test_repo_self_doc.py"
+
+
+def _string_elements(node: ast.Tuple | ast.List | ast.Set) -> frozenset[str]:
+    return frozenset(e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+
+
+def _find_why_less_comment_allowlists(source: str, rel_path: str) -> list[str]:
+    violations: list[str] = []
+    for node in ast.walk(ast.parse(source, filename=rel_path)):
+        if not isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            continue
+        strings = _string_elements(node)
+        if strings & NON_WHY_PYTHON_COMMENT_PREFIXES and WHY_PYTHON_COMMENT_PREFIX not in strings:
+            violations.append(f"{rel_path}:{node.lineno}")
+    return violations
+
+
+def _discover_allowlist_scan_files() -> tuple[str, ...]:
+    return tuple(
+        rel for rel in _discover_python_files() if rel.startswith(ALLOWLIST_SCAN_ROOTS) and rel != SELF_DOC_GATE_PATH
+    )
+
+
+def test_no_comment_allowlist_outside_the_gate_omits_why() -> None:
+    scan_files = _discover_allowlist_scan_files()
+    assert "tests/test_metrics_aggregation.py" in scan_files
+    violations = [
+        violation
+        for rel_path in scan_files
+        for violation in _find_why_less_comment_allowlists((REPO_ROOT / rel_path).read_text(encoding="utf-8"), rel_path)
+    ]
+    assert violations == [], "\n".join(violations)
+
+
+def test_why_less_comment_allowlist_detector() -> None:
+    assert _find_why_less_comment_allowlists('A = ("# noqa", "# pragma: no cover")\n', "a.py") == ["a.py:1"]
+    assert _find_why_less_comment_allowlists('A = ("# noqa", "# pragma: no cover", "# why: ")\n', "a.py") == []
+    assert _find_why_less_comment_allowlists('A = ("a", "b")\n', "a.py") == []
+    assert _find_why_less_comment_allowlists('A = "# why: "\n', "a.py") == []
+    assert _find_why_less_comment_allowlists('A = 1\nB = frozenset(["# mypy:"])\n', "a.py") == ["a.py:2"]
+    assert _find_why_less_comment_allowlists('A = {"# type: ignore", "# pyright:"}\n', "a.py") == ["a.py:1"]
+    assert _find_why_less_comment_allowlists('A = ["x  # noqa: C901\\n"]\n', "a.py") == []
