@@ -50,20 +50,40 @@ def is_passive_monitoring() -> bool:
     return settings.passive_monitoring or not settings.token_reduction
 
 
+_PASSIVE_HEADER_KEYS = ("x-holon-passive", "x-holon-mode", "X-Holon-Passive", "X-Holon-Mode")
+_PASSIVE_HEADER_VALUES = ("1", "true", "yes", "baseline", "passive")
+_ACTIVE_HEADER_VALUES = ("0", "false", "no", "optimized", "active")
+
+
+def _passive_header_vote(value: Any) -> bool | None:
+    if not value:
+        return None
+    normalised = value.strip().lower()
+    if normalised in _PASSIVE_HEADER_VALUES:
+        return True
+    if normalised in _ACTIVE_HEADER_VALUES:
+        return False
+    return None
+
+
+def _first_passive_header_vote(headers: Any) -> bool | None:
+    for key in _PASSIVE_HEADER_KEYS:
+        vote = _passive_header_vote(headers.get(key))
+        if vote is not None:
+            return vote
+    return None
+
+
 def is_flow_passive(flow: Any, default_passive: bool | None = None) -> bool:
+    vote = None
     try:
         headers = getattr(getattr(flow, "request", None), "headers", None)
         if headers is not None:
-            for key in ("x-holon-passive", "x-holon-mode", "X-Holon-Passive", "X-Holon-Mode"):
-                val = headers.get(key)
-                if val:
-                    val_clean = val.strip().lower()
-                    if val_clean in ("1", "true", "yes", "baseline", "passive"):
-                        return True
-                    if val_clean in ("0", "false", "no", "optimized", "active"):
-                        return False
+            vote = _first_passive_header_vote(headers)
     except (AttributeError, TypeError, ValueError) as exc:
         logger.debug("Failed to inspect passive flow headers: %s", exc)
+    if vote is not None:
+        return vote
     return default_passive if default_passive is not None else is_passive_monitoring()
 
 
