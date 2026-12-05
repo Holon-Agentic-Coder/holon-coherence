@@ -478,3 +478,29 @@ def test_read_offline_metrics_is_none_when_a_log_cannot_be_decoded(tmp_path: Pat
     (tmp_path / "transactions.jsonl").write_bytes(b"\xff\xfe\xfa\n")
 
     assert read_offline_metrics(str(tmp_path)) is None
+
+
+def _raising_accumulator(exc: Exception) -> Any:
+    def accumulate(_path: str, _state: OfflineMetricsAccumulator) -> None:
+        raise exc
+
+    return accumulate
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [OSError("unreadable"), ValueError("bad number"), TypeError("bad sum"), KeyError("field"), AttributeError("get")],
+)
+def test_read_offline_metrics_returns_none_for_unreadable_or_malformed_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
+) -> None:
+    (tmp_path / "transactions.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(aggregation, "_accumulate_transaction_log", _raising_accumulator(exc))
+    assert read_offline_metrics(str(tmp_path)) is None
+
+
+def test_read_offline_metrics_propagates_unexpected_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "transactions.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(aggregation, "_accumulate_transaction_log", _raising_accumulator(RuntimeError("bug")))
+    with pytest.raises(RuntimeError):
+        read_offline_metrics(str(tmp_path))

@@ -148,7 +148,7 @@ def test_transaction_log_skips_invalid_lines(tmp_path: Path) -> None:
     assert state.total_requests == 1
 
 
-def test_transaction_log_propagates_unexpected_errors_to_reader_boundary(
+def test_transaction_log_propagates_unexpected_errors_through_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     log_path = _write_transactions(tmp_path)
@@ -159,10 +159,7 @@ def test_transaction_log_propagates_unexpected_errors_to_reader_boundary(
         "loads",
         lambda: aggregation._accumulate_transaction_log(str(log_path), aggregation.OfflineMetricsAccumulator()),
     )
-    with monkeypatch.context() as patch:
-        patch.setattr(json, "loads", _raise_runtime_error)
-        result = aggregation.read_offline_metrics(str(tmp_path))
-    assert result is None
+    _assert_propagates(monkeypatch, json, "loads", lambda: aggregation.read_offline_metrics(str(tmp_path)))
 
 
 @pytest.mark.parametrize("error", [OSError("down"), urllib.error.URLError("down")], ids=["oserror", "urlerror"])

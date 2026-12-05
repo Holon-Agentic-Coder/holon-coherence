@@ -27,7 +27,7 @@ from holon_coherence.proxy.steps import (
 )
 from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
 from holon_coherence.proxy.steps.clean_payload import clean_payload, snapshot_request
-from holon_coherence.proxy.steps.identify_provider import identify_provider
+from holon_coherence.proxy.steps.identify_provider import identify_provider, parse_request_body
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, route_local_target
 from holon_coherence.proxy.steps.serve_dashboard import (
     _resolve_confined_wire_log_dir,
@@ -801,3 +801,34 @@ def test_adapt_local_protocol_resolves_model_from_settings_dynamically(
     ctx_agy = _req_ctx(addon, flow_agy, provider="gemini", is_local=True, data=dict(body))
     assert adapt_local_protocol(ctx_agy) is Outcome.CONTINUE
     assert json.loads(flow_agy.request.get_text())["model"] == "agy-priority-model"
+
+
+class _UndecodableReq(_Req):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__()
+        self._exc = exc
+
+    def get_text(self) -> str:
+        raise self._exc
+
+
+@pytest.mark.parametrize(
+    "request_obj",
+    [
+        _UndecodableReq(ValueError("Invalid Content-Encoding")),
+        _Req(text="not json"),
+        _Req(text="[" * 200_000),
+    ],
+    ids=["undecodable", "non_json", "too_deeply_nested"],
+)
+def test_parse_request_body_proxies_unparseable_bodies_unchanged(addon: MitmproxyAddon, request_obj: _Req) -> None:
+    ctx = _req_ctx(addon, SimpleNamespace(id="f-1", request=request_obj, response=None))
+    before = ctx.data
+    assert parse_request_body(ctx) is Outcome.CONTINUE
+    assert ctx.data == before
+
+
+def test_parse_request_body_propagates_unexpected_errors(addon: MitmproxyAddon) -> None:
+    flow = SimpleNamespace(id="f-1", request=_UndecodableReq(RuntimeError("bug")), response=None)
+    with pytest.raises(RuntimeError, match="bug"):
+        parse_request_body(_req_ctx(addon, flow))

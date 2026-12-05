@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sqlite3
 import time
 from typing import Any
 
@@ -54,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROXY_LISTEN_PORT = 8080
 WIRE_LOG_SHUTDOWN_TIMEOUT_SEC = 5.0
+CACHE_ERRORS = (sqlite3.Error, OSError, ValueError, TypeError)
 
 
 def _is_streaming_request(endpoint: str, request_json: dict[str, Any]) -> bool:
@@ -108,7 +110,7 @@ class MITMProxyInterceptor:
                 if cached_response is not None:
                     logger.info("Serving response from local cache for endpoint %s", endpoint)
                     return cleaned_request, cached_response, clean_res
-            except Exception:  # why: a cache failure must bypass the cache, not the request
+            except CACHE_ERRORS:  # why: a cache failure must bypass the cache, not the request
                 logger.exception("Cache lookup failed for endpoint %s; bypassing cache.", endpoint)
 
         return cleaned_request, None, clean_res
@@ -144,7 +146,7 @@ class MITMProxyInterceptor:
         if provider != UNKNOWN_PROVIDER_NAME:
             try:
                 self.cache_store.put(request_json, response_json, provider=provider)
-            except Exception:  # why: a cache store failure must not fail the response
+            except CACHE_ERRORS:  # why: a cache store failure must not fail the response
                 logger.exception("Cache store put failed for endpoint %s.", endpoint)
 
 

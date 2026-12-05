@@ -47,7 +47,7 @@ def _write_turn_file(record: dict[str, Any], turn_path: str) -> None:
         os.replace(tmp_path, turn_path)
         with contextlib.suppress(OSError):
             os.chmod(turn_path, OWNER_ONLY_FILE_MODE)
-    except Exception:  # why: remove the temp file on any failure, then re-raise
+    except (OSError, TypeError, ValueError):  # why: a failed write must not leave a temp file behind
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)
         raise

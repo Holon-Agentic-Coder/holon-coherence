@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
 
 import pytest
 
 from scripts.pre_commit_check import (
     BUDGET_CONFIG_REL_PATH,
     REPO_ROOT,
+    _collect_files,
     _run_module_budget_check,
     _should_check_module_budgets,
     _to_repo_relative,
@@ -182,3 +184,41 @@ def test_main_propagates_module_budget_failures_and_skips_unrelated(
         m.setattr("scripts.pre_commit_check._run_module_budget_check", budget)
         assert main([BUDGET_CONFIG_REL_PATH]) == 0
         assert budget.calls == [((), {})]
+
+
+def _raise(exc: BaseException):
+    def raiser(*_args, **_kwargs):
+        raise exc
+
+    return raiser
+
+
+def test_scan_file_skips_unreadable_file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    unreadable = tmp_path / "config.py"
+    unreadable.write_text(f'API_KEY = "{"sk-" + "1234567890abcdefghijklmnopqrstuvwxyz"}"\n', encoding="utf-8")
+    assert len(scan_file(unreadable)) == 1
+    monkeypatch.setattr(pathlib.Path, "read_text", _raise(PermissionError("denied")))
+    assert scan_file(unreadable) == []
+
+
+def test_scan_file_propagates_unexpected_error(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    target = tmp_path / "config.py"
+    target.write_text("x = 1\n")
+    monkeypatch.setattr(pathlib.Path, "read_text", _raise(RuntimeError("bug")))
+    with pytest.raises(RuntimeError):
+        scan_file(target)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [subprocess.CalledProcessError(128, ["git", "ls-files"]), FileNotFoundError("git")],
+)
+def test_collect_files_all_without_git_lists_nothing(monkeypatch: pytest.MonkeyPatch, exc: BaseException):
+    monkeypatch.setattr(subprocess, "run", _raise(exc))
+    assert _collect_files(["--all"]) == ([], True)
+
+
+def test_collect_files_all_propagates_unexpected_error(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(subprocess, "run", _raise(RuntimeError("bug")))
+    with pytest.raises(RuntimeError):
+        _collect_files(["--all"])
