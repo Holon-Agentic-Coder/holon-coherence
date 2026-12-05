@@ -143,7 +143,7 @@ def read_offline_metrics(wire_log_dir: str) -> dict[str, Any] | None:
     try:
         for jsonl_path in jsonl_paths:
             _accumulate_transaction_log(jsonl_path, state)
-    except OFFLINE_METRICS_ERRORS:
+    except OFFLINE_METRICS_ERRORS:  # why: an unreadable or malformed transaction log has no offline metrics
         return None
 
     if state.total_requests == 0:
