@@ -246,6 +246,7 @@ MIGRATED_MODULES = (
     "commands/docker_ops.py",
     "commands/endpoints.py",
     "commands/start.py",
+    "commands/local_llm_route.py",
     "commands/agents.py",
     "host_local.py",
     "container/lifecycle.py",
