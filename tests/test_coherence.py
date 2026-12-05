@@ -6,13 +6,11 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence import (
-    HybridCacheStore,
-    JSONContextCleaner,
-    OpenBrainMemory,
-    RingerOrchestrator,
-    generate_root_ca,
-)
+from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.hybrid_cache import HybridCacheStore
+from holon_coherence.openbrain_memory import OpenBrainMemory
+from holon_coherence.payload_cleaner import JSONContextCleaner
+from holon_coherence.ringer_orchestrator import RingerOrchestrator
 
 
 def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict]:
