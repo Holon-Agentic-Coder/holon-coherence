@@ -116,6 +116,8 @@ def resolve_flow_timing(flow: Any, completed_at: float | None = None) -> FlowTim
         headers_time = _wall_clock_seconds(getattr(response, "timestamp_first_byte", None))
         replayed_first_byte_as_first_token = headers_time
         first_chunk = replayed_first_byte_as_first_token
+        # why: both stream window endpoints must share first_chunk's clock domain, so a missing timestamp_end here
+        # why: leaves the window unmeasured instead of subtracting an epoch first chunk from a perf_counter completion
         end_time = _wall_clock_seconds(getattr(response, "timestamp_end", None))
         last_chunk = end_time
 

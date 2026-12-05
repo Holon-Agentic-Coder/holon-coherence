@@ -57,6 +57,8 @@ def serve_cached(ctx: RequestContext) -> Outcome:
 
 
 def store_response(ctx: ResponseContext) -> Outcome:
+    # why: an SSE stream cannot be served statically from the cache, so only non-streaming replies are stored;
+    # why: telemetry is still computed for streams by the record_metrics steps
     is_non_streaming_response = not ctx.is_sse
     if is_non_streaming_response:
         ctx.addon.interceptor.intercept_response(ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code)
