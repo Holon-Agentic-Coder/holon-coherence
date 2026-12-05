@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
 
 _ROUTING_PROBE_ENDPOINTS = (
@@ -33,8 +34,8 @@ def hostname_addresses() -> set[str]:
         infos = socket.getaddrinfo(socket.gethostname(), None)
         for info in infos:
             addresses.add(str(info[4][0]))
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("hostname_addresses: hostname lookup failed: %s", exc)
     return addresses
 
 
