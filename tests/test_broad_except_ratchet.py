@@ -12,9 +12,7 @@ SCAN_ROOTS = (SRC_ROOT, REPO_ROOT / "scripts")
 WHY_COMMENT_PREFIX = "# why: "
 WHY_REASON_EXEMPT_MODULES = frozenset({"src/holon_coherence/metrics/aggregation.py"})
 
-SILENT_PASS_ALLOWANCE: dict[str, int] = {
-    "src/holon_coherence/host_local.py": 1,
-}
+SILENT_PASS_ALLOWANCE: dict[str, int] = {}
 
 BROAD_EXCEPT_CAPS: dict[str, int] = {
     "scripts/pre_commit_check.py": 2,
@@ -94,6 +92,19 @@ def _find_silent_pass_violations(module_counts: dict[str, list[int]], allowance:
     return violations
 
 
+def _find_inexact_silent_pass_allowances(allowance: dict[str, int], repo_root: Path = REPO_ROOT) -> list[str]:
+    violations: list[str] = []
+    for rel_path, allowed in sorted(allowance.items()):
+        path = repo_root / rel_path
+        if not path.is_file():
+            violations.append(f"{rel_path}: allowance {allowed} names a missing file")
+            continue
+        found = len(_scan_silent_passes(path.read_text(encoding="utf-8")))
+        if found != allowed:
+            violations.append(f"{rel_path}: allowance is {allowed} but found {found} silent except pass(es)")
+    return violations
+
+
 def _find_missing_why_lines(source: str) -> list[int]:
     comment_rows: dict[int, list[str]] = {}
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
@@ -109,6 +120,28 @@ def _find_missing_why_lines(source: str) -> list[int]:
 def test_no_silent_except_pass_outside_allowance() -> None:
     module_counts = {rel_path: _scan_silent_passes(source) for rel_path, source in _iter_scanned_sources()}
     assert _find_silent_pass_violations(module_counts, SILENT_PASS_ALLOWANCE) == []
+
+
+def test_silent_pass_allowance_is_exact() -> None:
+    assert _find_inexact_silent_pass_allowances(SILENT_PASS_ALLOWANCE) == []
+
+
+def test_inexact_silent_pass_allowances_reported(tmp_path: Path) -> None:
+    silent_src = "try:\n    x = 1\nexcept OSError:\n    pass\n"
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "stale_mod.py").write_text(silent_src, encoding="utf-8")
+    (tmp_path / "src" / "exact_mod.py").write_text(silent_src, encoding="utf-8")
+    (tmp_path / "src" / "clean_mod.py").write_text("x = 1\n", encoding="utf-8")
+
+    violations = _find_inexact_silent_pass_allowances(
+        {"src/stale_mod.py": 2, "src/exact_mod.py": 1, "src/gone_mod.py": 1, "src/clean_mod.py": 1},
+        repo_root=tmp_path,
+    )
+    assert violations == [
+        "src/clean_mod.py: allowance is 1 but found 0 silent except pass(es)",
+        "src/gone_mod.py: allowance 1 names a missing file",
+        "src/stale_mod.py: allowance is 2 but found 1 silent except pass(es)",
+    ]
 
 
 def test_broad_except_caps_list_existing_modules_and_sum_to_total() -> None:
