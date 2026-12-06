@@ -109,4 +109,3 @@ class JSONContextCleaner:
             cache_control_injected=stats["cache_control_injected"],
             chars_saved=chars_saved,
         )
-
