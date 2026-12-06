@@ -35,10 +35,6 @@ def _is_disallowed_external_filename(filename: str) -> bool:
     return any(fnmatch.fnmatch(filename, pat) for pat in ("*.tmp", "*.log")) or filename.endswith((".tmp", ".log"))
 
 
-def _is_in_ignored_dir(norm_path: str) -> bool:
-    return any(ignored in norm_path.split("/") for ignored in IGNORED_DIRS)
-
-
 def is_disallowed_path(path: str | Path) -> bool:
     p = Path(path)
     if p.is_absolute():
@@ -164,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     all_errors: list[str] = []
     for f in files_to_check:
-        if not _is_in_ignored_dir(_normalise_path(f)):
+        if not any(ignored in _normalise_path(f).split("/") for ignored in IGNORED_DIRS):
             all_errors.extend(scan_file(f))
     if _should_check_module_budgets(files_to_check, check_all):
         all_errors.extend(_run_module_budget_check())

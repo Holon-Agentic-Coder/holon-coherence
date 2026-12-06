@@ -9,15 +9,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from holon_coherence.providers import get_provider
-from holon_coherence.providers.anthropic import (
-    count_existing_cache_controls,
-    deduplicate_anthropic_tool_outputs,
-    inject_anthropic_cache_control,
-    merge_consecutive_roles,
-    sanitize_and_normalize_cache_controls,
-    summarize_anthropic_history,
-)
 from holon_coherence.reduction_passes import (
     ReductionContext,
     ReductionPassRegistry,
@@ -118,54 +109,3 @@ class JSONContextCleaner:
             cache_control_injected=stats["cache_control_injected"],
             chars_saved=chars_saved,
         )
-
-    def _clean_anthropic(
-        self,
-        payload: dict[str, Any],
-        seen_content_hashes: dict[str, tuple[int, str]],
-        stats: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        return get_provider("anthropic").clean(self, payload, seen_content_hashes, stats=stats)
-
-    def _clean_openai(
-        self,
-        payload: dict[str, Any],
-        seen_content_hashes: dict[str, tuple[int, str]],
-        stats: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        return get_provider("openai").clean(self, payload, seen_content_hashes, stats=stats)
-
-    def _clean_gemini(
-        self,
-        payload: dict[str, Any],
-        seen_content_hashes: dict[str, tuple[int, str]],
-        stats: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        return get_provider("gemini").clean(self, payload, seen_content_hashes, stats=stats)
-
-    def _deduplicate_anthropic_tool_outputs(
-        self,
-        messages: list[dict[str, Any]],
-        seen_content_hashes: dict[str, tuple[int, str]],
-        stats: dict[str, int] | None = None,
-    ) -> list[dict[str, Any]]:
-        return deduplicate_anthropic_tool_outputs(messages, seen_content_hashes, stats=stats)
-
-    def _summarize_anthropic_history(
-        self, messages: list[dict[str, Any]], stats: dict[str, int] | None = None
-    ) -> list[dict[str, Any]]:
-        return summarize_anthropic_history(messages, self.recent_turns_to_keep, stats=stats)
-
-    def _merge_consecutive_roles(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return merge_consecutive_roles(messages)
-
-    def _count_existing_cache_controls(self, payload: dict[str, Any]) -> int:
-        return count_existing_cache_controls(payload)
-
-    def _sanitize_and_normalize_cache_controls(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return sanitize_and_normalize_cache_controls(payload)
-
-    def _inject_anthropic_cache_control(
-        self, payload: dict[str, Any], stats: dict[str, int] | None = None
-    ) -> dict[str, Any]:
-        return inject_anthropic_cache_control(payload, stats=stats)

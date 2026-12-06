@@ -129,21 +129,9 @@ def sanitize_and_normalize_cache_controls(payload: dict[str, Any]) -> dict[str, 
     return _normalize_cache_controls_in_place(_clone_payload_for_cache(payload))
 
 
-def _count_system_cache_controls(system: Any) -> int:
-    return sum(1 for _ in _iter_system_holders(system))
-
-
-def _count_tools_cache_controls(tools: Any) -> int:
-    return sum(1 for _ in _iter_tools_holders(tools))
-
-
-def _count_message_cache_controls(messages: Any) -> int:
-    return sum(1 for _ in _iter_messages_holders(messages))
-
-
 def count_existing_cache_controls(payload: dict[str, Any]) -> int:
     return (
-        _count_system_cache_controls(payload.get("system"))
-        + _count_tools_cache_controls(payload.get("tools"))
-        + _count_message_cache_controls(payload.get("messages"))
+        sum(1 for _ in _iter_system_holders(payload.get("system")))
+        + sum(1 for _ in _iter_tools_holders(payload.get("tools")))
+        + sum(1 for _ in _iter_messages_holders(payload.get("messages")))
     )
