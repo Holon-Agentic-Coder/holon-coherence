@@ -4,6 +4,8 @@ import http.client
 import io
 import json
 import pathlib
+import subprocess
+import time
 import urllib.error
 
 import pytest
@@ -534,3 +536,56 @@ def test_replay_window_maximum_passes_ceiling():
 def test_replay_negative_control_doubling_fails():
     doubled_ubuntu_job_seconds = 106
     assert decide(doubled_ubuntu_job_seconds, [53] * 5, **RULES).status == "fail"
+
+
+def test_standalone_isolated_script_record_and_compare_help(tmp_path):
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    junit = write_junit(tmp_path / "junit.xml", {"t.m::a": 1.25})
+    out_dir = tmp_path / "out"
+    started_at = f"{time.time() - 5:.1f}"
+    record_result = subprocess.run(
+        [
+            "python3",
+            "-I",
+            "scripts/ci_timing_gate.py",
+            "record",
+            "--workflow",
+            "Test - Unit",
+            "--job",
+            "unit",
+            "--os",
+            "Linux",
+            "--started-at",
+            started_at,
+            "--junit",
+            str(junit),
+            "--out",
+            str(out_dir),
+            "--ceiling",
+            "300",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert record_result.returncode == 0, record_result.stderr
+    timing_path = out_dir / "timing.json"
+    assert timing_path.is_file()
+    data = json.loads(timing_path.read_text(encoding="utf-8"))
+    assert data["schema"] == 1
+    assert data["workflow"] == "Test - Unit"
+    assert data["job"] == "unit"
+    assert data["os"] == "Linux"
+    assert data["duration_s"] > 0
+    assert data["tests"] == {"t.m::a": 1.25}
+
+    help_result = subprocess.run(
+        ["python3", "-I", "scripts/ci_timing_gate.py", "compare", "--help"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert "--baseline-count" in help_result.stdout
