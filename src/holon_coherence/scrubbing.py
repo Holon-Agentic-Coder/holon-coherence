@@ -38,7 +38,7 @@ _SECRET_HEADER_NAMES = {
 }
 
 _URL_QUERY_SECRET_PATTERN = re.compile(
-    r'(?i)([?&](?:key|api_key|apiKey|api-key|apikey|token|access_token|auth_token|secret)=)[^&\s"\'`<>#]+'
+    r'(?i)([?&](?:key|api_key|apiKey|api-key|apikey|token|access_token|auth_token|secret|client_secret|client-secret|password|passwd)=)[^&\s"\'`<>#]+'
 )
 
 _ANTHROPIC_KEY_PATTERN = re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")
@@ -73,8 +73,18 @@ _BODY_SECRET_PATTERNS = [
 ]
 
 _SECRET_DICT_KEY_PATTERN = re.compile(
-    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|api[-_]?key|apikey|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
+    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|(?:[a-z0-9_-]+[-_])?api[-_]?key|(?:[a-z0-9_-]+[-_])?apikey|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
 )
+
+
+def _is_secret_key(key: str) -> bool:
+    normalized = key.lower()
+    hyphenated = normalized.replace("_", "-")
+    return (
+        normalized in _SECRET_HEADER_NAMES
+        or hyphenated in _SECRET_HEADER_NAMES
+        or bool(_SECRET_DICT_KEY_PATTERN.match(normalized))
+    )
 
 
 def scrub_string(text: str) -> str:
@@ -99,12 +109,7 @@ def scrub_headers(headers: Any) -> dict[str, str]:
 
     for k, v in items:
         k_str = str(k).lower()
-        if (
-            k_str in _SECRET_HEADER_NAMES
-            or _SECRET_DICT_KEY_PATTERN.match(k_str)
-            or "token" in k_str
-            or "secret" in k_str
-        ):
+        if _is_secret_key(k_str) or "token" in k_str or "secret" in k_str:
             cleaned[k_str] = REDACTED_VALUE
         else:
             cleaned[k_str] = scrub_string(str(v))
@@ -113,12 +118,13 @@ def scrub_headers(headers: Any) -> dict[str, str]:
 
 def scrub_payload(data: Any, max_depth: int = 50) -> Any:
     if max_depth <= 0:
-        return data
+        # why: fail closed so deeply nested secrets past max_depth never leak unredacted
+        return REDACTED_VALUE
     if isinstance(data, dict):
         cleaned: dict[str, Any] = {}
         for k, v in data.items():
             k_str = str(k).lower()
-            if _SECRET_DICT_KEY_PATTERN.match(k_str):
+            if _is_secret_key(k_str):
                 cleaned[k] = REDACTED_VALUE
             else:
                 cleaned[k] = scrub_payload(v, max_depth=max_depth - 1)

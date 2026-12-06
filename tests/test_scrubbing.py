@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -104,3 +105,79 @@ def test_hybrid_cache_does_not_import_proxy() -> None:
     for module, _ in _imported_modules(PACKAGE_ROOT / "hybrid_cache.py"):
         assert module != "holon_coherence.proxy"
         assert not module.startswith("holon_coherence.proxy.")
+
+
+def test_scrub_payload_redacts_x_api_key_and_header_secret_names() -> None:
+    payload = {
+        "x-api-key": "secret-1",
+        "X-API-KEY": "secret-2",
+        "x_api_key": "secret-3",
+        "holon-agent-key": "secret-4",
+        "model": "gpt-4o",
+    }
+    scrubbed_payload = scrub_payload(payload)
+    scrubbed_headers = scrub_headers(payload)
+    for key in ("x-api-key", "X-API-KEY", "x_api_key", "holon-agent-key"):
+        assert scrubbed_payload[key] == REDACTED_VALUE
+        assert scrubbed_headers[key.lower()] == REDACTED_VALUE
+    assert scrubbed_payload["model"] == "gpt-4o"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "openai_api_key",
+        "openai-api-key",
+        "x-anthropic-api-key",
+        "x-goog-api-key",
+        "custom_provider_api_key",
+    ],
+)
+def test_scrub_payload_redacts_provider_prefixed_api_keys(key: str) -> None:
+    payload = {
+        key: "secret-val",
+        "max_tokens": 1024,
+        "input_tokens": 42,
+        "output_tokens": 17,
+    }
+    scrubbed = scrub_payload(payload)
+    assert scrubbed[key] == REDACTED_VALUE
+    assert scrubbed["max_tokens"] == 1024
+    assert scrubbed["input_tokens"] == 42
+    assert scrubbed["output_tokens"] == 17
+
+
+@pytest.mark.parametrize(
+    "param",
+    [
+        "client_secret",
+        "client-secret",
+        "password",
+        "passwd",
+        "CLIENT_SECRET",
+        "PASSWORD",
+    ],
+)
+def test_scrub_string_redacts_client_secret_and_password_query_params(param: str) -> None:
+    first_pos = f"https://auth.example.com/cb?{param}=hunter2&state=ok"
+    second_pos = f"https://auth.example.com/cb?state=ok&{param}=hunter2&scope=read"
+    cleaned_first = scrub_string(first_pos)
+    cleaned_second = scrub_string(second_pos)
+    assert f"?{param}={REDACTED_VALUE}" in cleaned_first
+    assert "hunter2" not in cleaned_first
+    assert "state=ok" in cleaned_first
+    assert f"&{param}={REDACTED_VALUE}" in cleaned_second
+    assert "hunter2" not in cleaned_second
+    assert "state=ok" in cleaned_second
+    assert "scope=read" in cleaned_second
+
+
+def test_scrub_payload_fails_closed_at_max_depth() -> None:
+    assert scrub_payload({"password": "p"}, max_depth=0) == REDACTED_VALUE
+    assert scrub_payload({"a": "b"}, max_depth=-1) == REDACTED_VALUE
+    deep: dict[str, object] = {"password": "p"}
+    for _ in range(51):
+        deep = {"nest": deep}
+    rendered = json.dumps(scrub_payload(deep))
+    assert '"p"' not in rendered
+    assert REDACTED_VALUE in rendered
