@@ -365,6 +365,7 @@ class TestMitmproxyServerConnectHook:
         assert data.server.address == (GATEWAY, 8081)
         assert logged and "localhost:8081" in logged[0] and GATEWAY in logged[0]
 
+    # why: 8081 is a common model-server port, so assuming the proxy owns it would block it
     def test_only_the_listen_port_counts_as_self(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
         monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
@@ -429,14 +430,13 @@ class TestMitmproxyServerConnectHook:
         assert data.server.address == ("localhost", 8080)
         assert data.server.error == "Connection to proxy's own port blocked"
 
-    # why: in container mode only HOLON_PROXY_PORT is a self-loop hazard
     def test_proxy_own_port_from_env_avoids_loop(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9090")
         addon = self._addon()
         ports = addon._proxy_own_ports()
         assert 9090 in ports
 
-    # why: 8081 is a common model-server port, so assuming the proxy owns it would block it
+    # why: in container mode only HOLON_PROXY_PORT is a self-loop hazard
     def test_proxy_own_port_in_container_does_not_treat_listen_port_as_published(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
