@@ -6,13 +6,13 @@ import json
 import logging
 import os
 import subprocess
-import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 import holon_coherence.commands.endpoints as _endpoints
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.endpoints import (
     WEB_PASSWORD_ENV_VAR,
     ExposedEndpoints,
@@ -64,8 +64,7 @@ def handle_build(args: Any) -> int:
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     dockerfile = os.path.join(repo_root, "Dockerfile")
     if not os.path.exists(dockerfile):
-        print(f"Error: Dockerfile not found at {dockerfile}.", file=sys.stderr)
-        sys.exit(1)
+        raise CommandExit(1, f"Error: Dockerfile not found at {dockerfile}.")
     print(f"🐳 Building Docker image {args.tag}...")
     subprocess.run(["docker", "build", "-t", args.tag, repo_root], check=True)
     print(f"✅ Docker image '{args.tag}' built successfully.")

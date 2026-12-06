@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field
 from typing import NamedTuple, NoReturn
+
+from holon_coherence.command_errors import CommandExit
 
 MIN_TCP_PORT = 1
 MAX_TCP_PORT = 65535
@@ -41,8 +42,7 @@ _LOCAL_LLM_FLAGS = ("--local-llm-base", "--local-llm-endpoint")
 
 
 def _usage_error(message: str) -> NoReturn:
-    print(message, file=sys.stderr)
-    sys.exit(1)
+    raise CommandExit(1, message)
 
 
 def _parse_flag_value(argv: list[str], idx: int, flag_name: str, error: str) -> tuple[str, int]:

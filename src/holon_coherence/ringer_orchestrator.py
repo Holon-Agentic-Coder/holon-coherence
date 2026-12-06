@@ -23,7 +23,7 @@ def get_default_executor_model() -> str:
 
 
 class SubtaskResult:
-    def __init__(self, task_id: str, success: bool, raw_output: str, summary: str | None = None):
+    def __init__(self, task_id: str, success: bool, raw_output: str, summary: str | None = None) -> None:
         self.task_id = task_id
         self.success = success
         self.raw_output = raw_output
@@ -48,7 +48,7 @@ class RingerOrchestrator:
         self,
         architect_model: str | None = None,
         executor_model: str | None = None,
-    ):
+    ) -> None:
         self.architect_model = architect_model or get_default_architect_model()
         self.executor_model = executor_model or get_default_executor_model()
         self.subtasks: list[dict[str, Any]] = []

@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
 from holon_coherence.host_local import parse_no_proxy
@@ -132,14 +133,12 @@ def handle_run(
     env_builder = env_builder_fn or build_proxy_env
     exec_proc = exec_proc_fn or execute_interactive_process
     if not args.cmd:
-        print("Error: No command specified to run.", file=sys.stderr)
-        sys.exit(1)
+        raise CommandExit(1, "Error: No command specified to run.")
     raw_cmd = args.cmd
     if raw_cmd[0] == "--":
         raw_cmd = raw_cmd[1:]
     if not raw_cmd:
-        print("Error: No command specified after '--'.", file=sys.stderr)
-        sys.exit(1)
+        raise CommandExit(1, "Error: No command specified after '--'.")
 
     env = os.environ.copy()
     env.update(env_builder(args.proxy_url, args.ca_cert))

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.docker_ops import (
     check_docker_daemon,
     is_container_bound_to_port,
@@ -74,9 +75,9 @@ class TestDockerDiagnosticsAndPortConflicts:
 
     def test_port_conflict_detection_when_container_not_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_lifecycle(monkeypatch, port_in_use=True, running=False)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080)
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
 
     def test_reuse_existing_healthy_container(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run = Recorder()
@@ -98,34 +99,28 @@ class TestDockerDiagnosticsAndPortConflicts:
         docker_cmd = run.calls[2][0][0]
         assert "--init" in docker_cmd
 
-    def test_container_already_running_on_different_port_error(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_container_already_running_on_different_port_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_lifecycle(monkeypatch, port_in_use=False, running=True)
         monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(False))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=9090)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "Error: A holon-coherence proxy container is already running on a different port." in captured.err
-        assert "Stop it first using 'holon-coherence stop' before launching on port 9090." in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "Error: A holon-coherence proxy container is already running on a different port." in message
+        assert "Stop it first using 'holon-coherence stop' before launching on port 9090." in message
 
-    def test_container_unresponsive_diagnostic(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_container_unresponsive_diagnostic(self, monkeypatch: pytest.MonkeyPatch) -> None:
         wait = Recorder.returning(False)
         _stub_lifecycle(monkeypatch, port_in_use=False, running=True)
         monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", wait)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=9090)
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
         assert wait.calls == [((), {})]
-        captured = capsys.readouterr()
-        assert (
-            "Error: A holon-coherence proxy container is running for port 9090, but is not responding." in captured.err
-        )
-        assert "Please restart it using 'holon-coherence stop' and retry." in captured.err
+        message = exc_info.value.message or ""
+        assert "Error: A holon-coherence proxy container is running for port 9090, but is not responding." in message
+        assert "Please restart it using 'holon-coherence stop' and retry." in message
 
     def test_ensure_proxy_running_bound_container_becomes_ready(self, monkeypatch: pytest.MonkeyPatch) -> None:
         wait = Recorder.returning(True)
@@ -139,9 +134,9 @@ class TestDockerDiagnosticsAndPortConflicts:
     def test_port_conflict_when_container_running_on_different_port(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_lifecycle(monkeypatch, port_in_use=True, running=True)
         monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(False))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080)
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
 
     def test_is_container_bound_to_port_direct_match(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(subprocess, "run", Recorder.returning(_proc(0, stdout="127.0.0.1:8080\n")))
@@ -193,35 +188,32 @@ class TestDockerDiagnosticsAndPortConflicts:
         monkeypatch.setattr(subprocess, "run", Recorder(_proc(0), _proc(0), _proc(0), logs_res))
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(False))
         monkeypatch.setattr(ProxyLifecycle, "stop", stop)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080)
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
+        assert exc_info.value.message is None
         assert len(stop.calls) == 1
         captured = capsys.readouterr()
         assert "out msg" in captured.err
         assert "err traceback" in captured.err
 
-    def test_ensure_proxy_running_build_failure(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_ensure_proxy_running_build_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_lifecycle(monkeypatch, port_in_use=False, running=False)
         _stub_ca_dirs(monkeypatch)
         monkeypatch.setattr(subprocess, "run", Recorder(_proc(1), _proc(1)))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "Failed to build Docker image" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "Failed to build Docker image" in message
 
-    def test_ensure_proxy_running_ghcr_pull_failure(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_ensure_proxy_running_ghcr_pull_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_lifecycle(monkeypatch, port_in_use=False, running=False)
         monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
         monkeypatch.setattr(os.path, "exists", lambda p: not str(p).endswith("Dockerfile"))
         monkeypatch.setattr(subprocess, "run", Recorder(_proc(1), _proc(1), _proc(1)))
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "Could not find or pull Docker image" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "Could not find or pull Docker image" in message
