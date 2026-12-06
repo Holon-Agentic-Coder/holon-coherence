@@ -15,6 +15,7 @@ PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
 COMPLEXITY_RULES = frozenset({"C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"})
 
+# why: this ratchet ceiling must never increase; lower it when legacy functions are refactored
 BASELINE_CEILING = 5
 
 COMPLEXITY_NOQA_PATTERN = re.compile(r"#\s*noqa(?::|\s).*?\b(C901|PLR0911|PLR0912|PLR0913|PLR0915)\b")

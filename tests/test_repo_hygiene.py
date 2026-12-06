@@ -8,9 +8,12 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# why: pattern fragments are joined so this file never matches its own patterns
 FORBIDDEN_DIRS = frozenset({"to" + "do", "." + "sub" + "agent", "." + "be" + "ans"})
 NESTED_FORBIDDEN_DIRS = frozenset({"." + "sub" + "agent", "." + "be" + "ans"})
 PROVENANCE_PREFIXES = ("holon-knowledge/ledger/", "plans/", "executions/", "intents/")
+# why: calls nest up to five levels inside a path-call argument because that is the repository's own deepest idiom
+# why: (four nested dirname calls around abspath)
 CALL_NESTING = 5
 
 
@@ -21,6 +24,7 @@ def call_arguments(depth: int) -> str:
     return inner
 
 
+# why: a plain str.join (os.pathsep.join included) is not a path-building call
 PATH_CALL = r"""(?:(?<![\w.])join|path\.join|(?:os|path)\.sep\.join|["'](?:/|\\{1,2})["']\.join|joinpath|Path)\("""
 PATH_ORIGIN = r"""(?:(?<![\w.])\.{1,2}|~|\$\w+|\$\{[^{}\n]*\}|\$\([^()\n]*\)|`[^`\n]*`)["']?(?:/|\\{1,2})"""
 CONTENT_PATTERNS = (
@@ -29,6 +33,8 @@ CONTENT_PATTERNS = (
         "(?:"
         + PATH_CALL
         + call_arguments(CALL_NESTING)
+        # why: a tuple opener must not follow a name or closing bracket, so a literal passed to an inner call is
+        # why: not a path segment
         + r"""(?:\*?\s*(?<![\w)\]])\([^()]*)?|/\s*)[rRbBuUfF]{0,2}["']"""
         + "to"
         + r"""do["']|["']"""
@@ -36,11 +42,13 @@ CONTENT_PATTERNS = (
         + r"""do["']\s*/"""
     ),
     re.compile(r"""["'`][^"'`\s]*/""" + "to" + r"""do["'`]"""),
+    # why: a longer name or a file is not the directory
     re.compile(PATH_ORIGIN + "to" + r"do(?![\w-]|\.\w)"),
     re.compile(r"(?<![\w-])\." + "sub" + r"agent/"),
     re.compile(r"(?<![\w-])\." + "be" + r"ans(?![\w-])"),
     re.compile(r"/(?:Users|home)/[^/\s]+/git/"),
     re.compile("holon-agentic-" + "coder-ref"),
+    # why: any-case tracker ids need a non-letter before them
     re.compile(r"(?:(?i:(?<![a-z])" + "be" + r"ans?)|" + "Be" + r"ans?)[ _:#-]*\d{4}(?!\d)"),
 )
 
@@ -54,6 +62,8 @@ def tracked_files() -> list[str]:
 
 def forbidden_dir(path: str) -> bool:
     parts = path.split("/")
+    # why: the dotted harness directories are never legitimate at any depth, while the bare tracker name is rejected
+    # why: only at the root
     return parts[0] in FORBIDDEN_DIRS or any(part in NESTED_FORBIDDEN_DIRS for part in parts)
 
 
