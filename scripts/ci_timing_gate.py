@@ -7,215 +7,93 @@ import io
 import json
 import math
 import os
-import statistics
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Any
 
-SCHEMA = 1
-RECORD_FILE = "timing.json"
-ACCEPT_LABEL = "timing-regression-accepted"
+try:
+    from scripts.ci_timing_record import (
+        RECORD_FILE,
+        TimingRecord,
+        annotation,
+        artefact_name,
+        build_record,
+        notice,
+        parse_junit,
+        read_junit,
+        write_record,
+    )
+    from scripts.ci_timing_verdict import (
+        ACCEPT_LABEL,
+        Offender,
+        Skip,
+        Verdict,
+        check_ceiling,
+        check_relative,
+        count_new_tests,
+        decide,
+        format_offenders,
+        rolling_median,
+        test_offenders,
+    )
+except ModuleNotFoundError:
+    _scripts_dir = str(Path(__file__).resolve().parent)
+    if _scripts_dir not in sys.path:
+        # why: python3 -I omits the script directory from sys.path
+        sys.path.insert(0, _scripts_dir)
+    from ci_timing_record import (  # type: ignore[no-redef]
+        RECORD_FILE,
+        TimingRecord,
+        annotation,
+        artefact_name,
+        build_record,
+        notice,
+        parse_junit,
+        read_junit,
+        write_record,
+    )
+    from ci_timing_verdict import (  # type: ignore[no-redef]
+        ACCEPT_LABEL,
+        Offender,
+        Skip,
+        Verdict,
+        check_ceiling,
+        check_relative,
+        count_new_tests,
+        decide,
+        format_offenders,
+        rolling_median,
+        test_offenders,
+    )
+
+__all__ = [
+    "ACCEPT_LABEL",
+    "Offender",
+    "Skip",
+    "TimingRecord",
+    "artefact_name",
+    "check_ceiling",
+    "check_relative",
+    "count_new_tests",
+    "decide",
+    "format_offenders",
+    "parse_junit",
+    "read_junit",
+    "rolling_median",
+    "test_offenders",
+]
+
 HTTP_TIMEOUT_S = 20
 REDIRECT_CODES = (301, 302, 303, 307, 308)
 MAX_DOWNLOAD_ATTEMPTS_MULTIPLIER = 2
 FETCH_ERRORS = (OSError, http.client.HTTPException, KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile)
-
-
-def notice(message: str) -> None:
-    print(annotation("notice", message))
-
-
-def annotation(level: str, message: str) -> str:
-    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    return f"::{level}::{escaped}"
-
-
-@dataclass
-class TimingRecord:
-    workflow: str
-    job: str
-    os: str
-    duration_s: float
-    started_at: float
-    finished_at: float
-    sha: str = ""
-    run_id: str = ""
-    tests: dict[str, float] = field(default_factory=dict)
-    schema: int = SCHEMA
-
-    def to_json(self) -> str:
-        return json.dumps(asdict(self), indent=2, sort_keys=True)
-
-    @classmethod
-    def from_json(cls, text: str) -> TimingRecord | None:
-        data = json.loads(text)
-        if not isinstance(data, dict):
-            notice("ignoring timing record that is not a JSON object")
-            return None
-        if data.get("schema") != SCHEMA:
-            notice(f"ignoring timing record with unknown schema {data.get('schema')!r}")
-            return None
-        if not _valid_values(data):
-            notice("ignoring timing record with a non-numeric duration or test time")
-            return None
-        known = {f.name for f in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
-
-
-def _finite_number(value: object) -> TypeGuard[float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _valid_values(data: Mapping) -> bool:
-    duration, tests = data.get("duration_s"), data.get("tests", {})
-    if not (_finite_number(duration) and duration > 0 and isinstance(tests, dict)):
-        return False
-    return all(isinstance(name, str) and _finite_number(seconds) for name, seconds in tests.items())
-
-
-def artefact_name(job: str, os_name: str) -> str:
-    return f"ci-timing-{job}-{os_name}"
-
-
-@dataclass(frozen=True)
-class Skip:
-    message: str
-
-
-@dataclass
-class Verdict:
-    status: Literal["pass", "warn", "fail"]
-    messages: list[str] = field(default_factory=list)
-    notices: list[str] = field(default_factory=list)
-
-
-def rolling_median(values: list[float]) -> float:
-    return statistics.median(values)
-
-
-def check_ceiling(duration: float, ceiling: float) -> str | None:
-    if duration <= ceiling:
-        return None
-    return f"duration {duration:.0f} s exceeds the absolute ceiling of {ceiling:.0f} s"
-
-
-def check_relative(
-    duration: float, baseline: list[float], count: int, tolerance: float, min_delta: float
-) -> str | Skip | None:
-    if len(baseline) < count:
-        return Skip(f"relative check skipped: only {len(baseline)} of {count} main records; ceiling only")
-    median = rolling_median(baseline[:count])
-    delta = duration - median
-    if duration <= median * (1 + tolerance) or delta <= min_delta:
-        return None
-    return (
-        f"duration {duration:.0f} s is {delta / median:+.0%} ({delta:+.0f} s) over the rolling median {median:.0f} s"
-        f" of the last {count} main records; fails when more than {tolerance:.0%} and more than {min_delta:.0f} s"
-    )
-
-
-def _relative_verdict(relative: str | Skip | None, accepted: bool, accept_label: str) -> Verdict:
-    if relative is None:
-        return Verdict("pass")
-    if isinstance(relative, Skip):
-        return Verdict("pass", notices=[relative.message])
-    if accepted:
-        return Verdict("warn", [f"{relative}; accepted by the pull-request label '{accept_label}'"])
-    return Verdict("fail", [relative])
-
-
-def decide(  # noqa: PLR0913
-    duration: float,
-    baseline: list[float],
-    *,
-    count: int,
-    tolerance: float,
-    min_delta: float,
-    ceiling: float,
-    accepted: bool,
-    accept_label: str = ACCEPT_LABEL,
-) -> Verdict:
-    verdict = _relative_verdict(check_relative(duration, baseline, count, tolerance, min_delta), accepted, accept_label)
-    ceiling_failure = check_ceiling(duration, ceiling)
-    if ceiling_failure:
-        verdict = Verdict("fail", [ceiling_failure, *verdict.messages], verdict.notices)
-    return verdict
-
-
-def parse_junit(text: str) -> dict[str, float]:
-    times: dict[str, float] = {}
-    for case in ET.fromstring(text).iter("testcase"):
-        key = f"{case.get('classname', '')}::{case.get('name', '')}"
-        times[key] = times.get(key, 0.0) + float(case.get("time") or 0)
-    return times
-
-
-def read_junit(path: Path | None) -> dict[str, float]:
-    if path is None:
-        return {}
-    try:
-        return parse_junit(path.read_text(encoding="utf-8"))
-    except (OSError, ET.ParseError, ValueError) as exc:
-        notice(f"JUnit report {path} could not be read ({exc}); per-test times omitted")
-        return {}
-
-
-@dataclass(frozen=True)
-class Offender:
-    test: str
-    baseline: float
-    current: float
-
-    @property
-    def delta(self) -> float:
-        return self.current - self.baseline
-
-
-def _test_median(test: str, records: list[TimingRecord]) -> float | None:
-    times = [record.tests[test] for record in records if test in record.tests]
-    return rolling_median(times) if times else None
-
-
-def test_offenders(
-    current: Mapping[str, float],
-    baseline_records: list[TimingRecord],
-    *,
-    tolerance: float = 0.5,
-    min_delta: float = 5.0,
-    limit: int = 10,
-) -> list[Offender]:
-    offenders = []
-    for test, seconds in current.items():
-        median = _test_median(test, baseline_records)
-        if median is not None and seconds > median * (1 + tolerance) and seconds - median > min_delta:
-            offenders.append(Offender(test, median, seconds))
-    return sorted(offenders, key=lambda offender: offender.delta, reverse=True)[:limit]
-
-
-test_offenders.__test__ = False  # type: ignore[attr-defined]
-
-
-def count_new_tests(current: Mapping[str, float], baseline_records: list[TimingRecord]) -> int:
-    return sum(1 for test in current if _test_median(test, baseline_records) is None)
-
-
-def format_offenders(offenders: list[Offender], tolerance: float = 0.5, min_delta: float = 5.0) -> list[str]:
-    if not offenders:
-        return [f"no test grew by more than {tolerance:.0%} and {min_delta:.0f} s"]
-    width = max(len(offender.test) for offender in offenders)
-    lines = [f"{'test':<{width}}  {'median':>8}  {'current':>8}  {'delta':>8}  {'change':>7}"]
-    for o in offenders:
-        change = f"{o.delta / o.baseline:+.0%}" if o.baseline else "n/a"
-        lines.append(f"{o.test:<{width}}  {o.baseline:>7.1f}s  {o.current:>7.1f}s  {o.delta:>+7.1f}s  {change:>7}")
-    return lines
 
 
 def is_main_artifact(artifact: Mapping) -> bool:
@@ -354,27 +232,6 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--test-min-delta", type=float, default=5)
     compare.add_argument("--test-limit", type=_positive_int, default=10)
     return parser
-
-
-def build_record(args: argparse.Namespace, now: float, env: Mapping[str, str]) -> TimingRecord:
-    return TimingRecord(
-        workflow=args.workflow,
-        job=args.job,
-        os=args.os_name,
-        duration_s=round(now - args.started_at, 1),
-        started_at=args.started_at,
-        finished_at=now,
-        sha=env.get("GITHUB_SHA", ""),
-        run_id=env.get("GITHUB_RUN_ID", ""),
-        tests=read_junit(args.junit),
-    )
-
-
-def write_record(record: TimingRecord, out: Path) -> Path:
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / RECORD_FILE
-    path.write_text(record.to_json() + "\n", encoding="utf-8")
-    return path
 
 
 def _summarise(lines: list[str], env: Mapping[str, str]) -> None:
