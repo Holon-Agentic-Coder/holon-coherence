@@ -13,6 +13,7 @@ from holon_coherence.cli import (
     main,
     run_agent,
 )
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets
 from tests.recorder import Recorder
@@ -442,6 +443,36 @@ class TestEndToEndDispatch:
         captured = capsys.readouterr()
         assert "not found on PATH" in captured.err
 
+    def test_main_maps_command_exit_to_stderr_and_code(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.runner.handle_run", Recorder(CommandExit(7, "boom")))
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "echo"])
+        assert exc_info.value.code == 7
+        assert capsys.readouterr().err == "boom\n"
+
+    def test_main_maps_messageless_command_exit_to_code_only(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.runner.handle_run", Recorder(CommandExit(3)))
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "echo"])
+        assert exc_info.value.code == 3
+        assert capsys.readouterr().err == ""
+
+    def test_main_run_without_command_exits_one(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run"])
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err == "Error: No command specified to run.\n"
+
+    def test_main_agent_flag_usage_error_exits_one(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            main(["pi", "--port"])
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err == "Error: Option --port requires an argument.\n"
+
 
 class TestLocalLlmRunnerFlag:
     HOST_IPS = ("192.168.2.13",)
@@ -475,23 +506,23 @@ class TestLocalLlmRunnerFlag:
         flags = extract_runner_flags(["--local-llm-base=http://localhost:11434/v1"])
         assert flags.local_llm_base == "http://localhost:11434/v1"
 
-    def test_missing_argument_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc_info:
+    def test_missing_argument_exits(self) -> None:
+        with pytest.raises(CommandExit) as exc_info:
             extract_runner_flags(["--local-llm-base"])
-        assert exc_info.value.code == 1
-        assert "--local-llm-base requires an argument" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "--local-llm-base requires an argument" in (exc_info.value.message or "")
 
-    def test_missing_argument_before_delimiter_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc_info:
+    def test_missing_argument_before_delimiter_exits(self) -> None:
+        with pytest.raises(CommandExit) as exc_info:
             extract_runner_flags(["--local-llm-base", "--", "-p", "hi"])
-        assert exc_info.value.code == 1
-        assert "--local-llm-base requires an argument" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "--local-llm-base requires an argument" in (exc_info.value.message or "")
 
-    def test_empty_equals_argument_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc_info:
+    def test_empty_equals_argument_exits(self) -> None:
+        with pytest.raises(CommandExit) as exc_info:
             extract_runner_flags(["--local-llm-base="])
-        assert exc_info.value.code == 1
-        assert "--local-llm-base requires an argument" in capsys.readouterr().err
+        assert exc_info.value.exit_code == 1
+        assert "--local-llm-base requires an argument" in (exc_info.value.message or "")
 
     def test_main_dispatch_passes_flag_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run_agent_stub = Recorder.returning(0)

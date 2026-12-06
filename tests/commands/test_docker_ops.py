@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.docker_ops import (
     DOCKER_BUILD_TIMEOUT_SECONDS,
     check_docker_daemon,
@@ -309,6 +310,18 @@ class TestDockerOpsRegistrationAndDispatch:
         assert handle(argparse.Namespace(command="logs")) == 0
         assert len(logs.calls) == 1
 
+    def test_handle_build_without_dockerfile_raises_command_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder()
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(False))
+        monkeypatch.setattr(subprocess, "run", run)
+        with pytest.raises(CommandExit) as exc_info:
+            handle(argparse.Namespace(command="build", tag="holon-coherence:latest"))
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert message.startswith("Error: Dockerfile not found at ")
+        assert message.endswith(f"{os.sep}Dockerfile.")
+        assert run.calls == []
+
 
 class TestEnsureDockerImage:
     def test_image_already_exists(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -346,29 +359,25 @@ class TestEnsureDockerImage:
         run = Recorder(_proc(1), _proc(1))
         monkeypatch.setattr(subprocess, "run", run)
         monkeypatch.setattr(os.path, "exists", _not_dockerfile)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_docker_image("custom-org/custom-img:latest", rebuild=False)
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
         assert len(run.calls) == 2
 
-    def test_docker_build_timeout_exits(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_docker_build_timeout_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(
             subprocess,
             "run",
             Recorder(subprocess.TimeoutExpired(cmd=["docker", "build"], timeout=DOCKER_BUILD_TIMEOUT_SECONDS)),
         )
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_docker_image("holon-coherence:latest", rebuild=True)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert f"timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert f"timed out after {DOCKER_BUILD_TIMEOUT_SECONDS}s" in message
 
-    def test_docker_pull_timeout_exits(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_docker_pull_timeout_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(os.path, "exists", _not_dockerfile)
         monkeypatch.setattr(
             subprocess,
@@ -378,15 +387,13 @@ class TestEnsureDockerImage:
                 subprocess.TimeoutExpired(cmd=["docker", "pull"], timeout=DOCKER_BUILD_TIMEOUT_SECONDS),
             ),
         )
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_docker_image("holon-coherence:latest", rebuild=False)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "timed out" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "timed out" in message
 
-    def test_docker_ghcr_pull_timeout_exits(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_docker_ghcr_pull_timeout_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(os.path, "exists", _not_dockerfile)
         monkeypatch.setattr(
             subprocess,
@@ -397,15 +404,13 @@ class TestEnsureDockerImage:
                 subprocess.TimeoutExpired(cmd=["docker", "pull"], timeout=DOCKER_BUILD_TIMEOUT_SECONDS),
             ),
         )
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_docker_image("holon-coherence:latest", rebuild=False)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "timed out" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "timed out" in message
 
-    def test_docker_tag_timeout_exits(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_docker_tag_timeout_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(os.path, "exists", _not_dockerfile)
         monkeypatch.setattr(
             subprocess,
@@ -417,8 +422,8 @@ class TestEnsureDockerImage:
                 subprocess.TimeoutExpired(cmd=["docker", "tag"], timeout=30),
             ),
         )
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_docker_image("holon-coherence:latest", rebuild=False)
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "timed out" in captured.err
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert "timed out" in message

@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 class RAGCodebaseIndexer:
-    def __init__(self, root_dir: str):
+    def __init__(self, root_dir: str) -> None:
         self.root_dir = os.path.abspath(root_dir)
         self.symbol_map: dict[str, list[dict[str, Any]]] = {}
         self.file_index: dict[str, list[str]] = {}

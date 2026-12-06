@@ -18,7 +18,7 @@ import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Literal, TypeGuard
+from typing import Any, Literal, TypeGuard
 
 SCHEMA = 1
 RECORD_FILE = "timing.json"
@@ -237,7 +237,7 @@ class Fetchers:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
 
 
@@ -248,7 +248,7 @@ def _request(url: str, token: str) -> urllib.request.Request:
     return urllib.request.Request(url, headers=headers)
 
 
-def _get_json(url: str, token: str):
+def _get_json(url: str, token: str) -> Any:
     with urllib.request.urlopen(_request(url, token), timeout=HTTP_TIMEOUT_S) as response:
         return json.load(response)
 

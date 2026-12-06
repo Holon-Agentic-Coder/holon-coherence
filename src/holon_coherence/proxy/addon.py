@@ -66,7 +66,7 @@ def _is_streaming_request(endpoint: str, request_json: dict[str, Any]) -> bool:
 
 
 class MITMProxyInterceptor:
-    def __init__(self, cache_dir: str | None = None, enable_caching: bool = True):
+    def __init__(self, cache_dir: str | None = None, enable_caching: bool = True) -> None:
         self.cleaner = JSONContextCleaner()
         self.cache_dir = cache_dir or str(CoherenceSettings.from_env().cache_dir)
         self.enable_caching = enable_caching
@@ -151,7 +151,7 @@ class MITMProxyInterceptor:
 
 
 class MitmproxyAddon:
-    def __init__(self, cache_dir: str | None = None, wire_log_dir: str | None = None):
+    def __init__(self, cache_dir: str | None = None, wire_log_dir: str | None = None) -> None:
         self.interceptor = MITMProxyInterceptor(cache_dir=cache_dir)
         self.wire_log_dir = wire_log_dir or CoherenceSettings.from_env().wire_log_dir_override or WIRE_LOG_DIR
         self.total_requests = 0

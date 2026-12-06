@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from holon_coherence.cli import main
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agents import build_agent_env
 from holon_coherence.commands.docker_ops import (
     CONTAINER_NAME,
@@ -143,9 +144,7 @@ class TestHostLocalContainerWiring:
         assert {"github.com", "169.254.169.254"} <= entries
         assert env["NO_PROXY"] == env["no_proxy"]
 
-    def test_unfit_running_container_fails_if_port_cannot_be_freed(
-        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_unfit_running_container_fails_if_port_cannot_be_freed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stop = Recorder.returning(None)
         monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
         monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder.returning(True))
@@ -154,13 +153,13 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(f"{_LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
         monkeypatch.setattr(ProxyLifecycle, "stop", stop)
         monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080, host_local_spec="localhost:8081")
 
-        assert exc_info.value.code == 1
+        assert exc_info.value.exit_code == 1
         assert len(stop.calls) == 1
-        captured = capsys.readouterr()
-        assert "could not be freed after stopping container" in captured.err
+        message = exc_info.value.message or ""
+        assert "could not be freed after stopping container" in message
 
     def test_build_agent_env_forwards_pruning(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("NO_PROXY", raising=False)
