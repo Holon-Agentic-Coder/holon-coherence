@@ -43,18 +43,8 @@ def estimate_chars(data: Any, max_depth: int = DEFAULT_MAX_ESTIMATE_DEPTH) -> in
     if isinstance(data, list):
         return sum(estimate_chars(x, max_depth - 1) for x in data)
     if isinstance(data, dict):
-        total = 0
-        found_target = False
-        if "system" in data:
-            total += estimate_chars(data["system"], max_depth - 1)
-            found_target = True
-        for key in PAYLOAD_TEXT_CONTAINER_KEYS:
-            if key in data:
-                total += estimate_chars(data[key], max_depth - 1)
-                found_target = True
-        if found_target:
-            return total
-        return sum(estimate_chars(v, max_depth - 1) for v in data.values())
+        targets = [data[k] for k in ("system", *PAYLOAD_TEXT_CONTAINER_KEYS) if k in data]
+        return sum(estimate_chars(v, max_depth - 1) for v in (targets or data.values()))
     return 0
 
 
@@ -90,20 +80,32 @@ def _to_content_blocks(content: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _merge_two_messages(prev: dict[str, Any], curr: dict[str, Any]) -> None:
-    if "content" in prev or "content" in curr:
-        prev_content = prev.get("content")
-        curr_content = curr.get("content")
-        if isinstance(prev_content, list) or isinstance(curr_content, list):
-            prev["content"] = _to_content_blocks(prev_content) + _to_content_blocks(curr_content)
-        else:
-            prev["content"] = f"{prev_content}\n\n{curr_content}"
+def _merge_content(prev: dict[str, Any], curr: dict[str, Any]) -> None:
+    if "content" not in prev and "content" not in curr:
+        return
+    prev_content, curr_content = prev.get("content"), curr.get("content")
+    if isinstance(prev_content, list) or isinstance(curr_content, list):
+        prev["content"] = _to_content_blocks(prev_content) + _to_content_blocks(curr_content)
+    elif prev_content is None or curr_content is None:
+        prev["content"] = curr_content if prev_content is None else prev_content
+    else:
+        prev["content"] = f"{prev_content}\n\n{curr_content}"
 
+
+def _merge_tool_calls(prev: dict[str, Any], curr: dict[str, Any]) -> None:
+    lists = [c for c in (prev.get("tool_calls"), curr.get("tool_calls")) if isinstance(c, list)]
+    if lists:
+        prev["tool_calls"] = [dict(call) if isinstance(call, dict) else call for calls in lists for call in calls]
+
+
+def _merge_two_messages(prev: dict[str, Any], curr: dict[str, Any]) -> None:
+    _merge_content(prev, curr)
     if "parts" in prev or "parts" in curr:
         prev_parts = prev.get("parts", [])
         curr_parts = curr.get("parts", [])
         if isinstance(prev_parts, list) and isinstance(curr_parts, list):
             prev["parts"] = [dict(p) if isinstance(p, dict) else p for p in (*prev_parts, *curr_parts)]
+    _merge_tool_calls(prev, curr)
 
 
 def merge_consecutive_roles(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
