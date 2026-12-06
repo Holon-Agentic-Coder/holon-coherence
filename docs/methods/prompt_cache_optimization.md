@@ -30,11 +30,11 @@ However, upstream prompt caching fails completely if:
 
 ## 🏛️ Codebase Architecture & Source Locations
 
-| Component                     | Repository Path                                                 | Core Function / Class                                  |
-| :---------------------------- | :-------------------------------------------------------------- | :----------------------------------------------------- |
-| **Cache Control Injector**    | `src/holon_coherence/payload_cleaner.py`                        | `JSONContextCleaner._inject_anthropic_cache_control()` |
-| **MITM Telemetry Normaliser** | `src/holon_coherence/mitm_addon.py`                             | Normalisation of `cache_read_input_tokens`             |
-| **Unified Benchmark Harness** | A/B measurement on captured wire logs (see [README](README.md)) | Multi-turn cache read measurement                      |
+| Component                     | Repository Path                                                 | Core Function / Class                      |
+| :---------------------------- | :-------------------------------------------------------------- | :----------------------------------------- |
+| **Cache Control Injector**    | `src/holon_coherence/providers/anthropic_cache_inject.py`       | `inject_anthropic_cache_control()`         |
+| **MITM Telemetry Normaliser** | `src/holon_coherence/mitm_addon.py`                             | Normalisation of `cache_read_input_tokens` |
+| **Unified Benchmark Harness** | A/B measurement on captured wire logs (see [README](README.md)) | Multi-turn cache read measurement          |
 
 ---
 

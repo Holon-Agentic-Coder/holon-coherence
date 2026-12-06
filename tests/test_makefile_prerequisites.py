@@ -25,6 +25,8 @@ exit 0
 """
 
 PROBE_PATH_TOOLS = ("docker", "openssl", "npx", "uv")
+# why: cat is listed because the conda stub reads its env list with it; it used to come implicitly from /bin on PATH,
+# why: which is how host openssl leaked
 PREREQUISITES_SYSTEM_TOOLS = ("awk", "cat", "grep", "make", "printf", "sed", "sleep", "tr", "uname")
 INSTALLING_TARGETS = ("install-homebrew", "install-docker", "install-miniforge", "check-docker")
 
@@ -76,6 +78,8 @@ def _assert_stub_path_isolation(
     path_tools: tuple[str, ...],
 ) -> None:
     sandbox = os.path.realpath(tmp_path)
+    # why: iterating the same probe tuple means a tool added to the probe is also checked for leaks;
+    # why: a separate list would leave it unchecked
     for tool in PROBE_PATH_TOOLS:
         resolved = shutil.which(tool, path=probe_path)
         if tool in path_tools:
@@ -94,6 +98,8 @@ def _prerequisites_run_env(tmp_path, *, path_tools=(), uv_prefix="default", env_
     run_env, _ = _stub_conda_run_env(tmp_path, existing_envs=("holon",))
     bin_dir = tmp_path / "bin"
     system_dir = _link_prerequisite_system_tools(bin_dir)
+    # why: never add /bin or /usr/bin here; on Debian and Ubuntu /bin links to /usr/bin, so host openssl, npx and uv
+    # why: resolve and a missing-tool assertion passes for the wrong reason (it did on ubuntu-latest)
     isolated_stub_and_allowlist_path = os.pathsep.join([str(bin_dir), str(system_dir)])
     run_env["PATH"] = isolated_stub_and_allowlist_path
     run_env.pop("CI", None)
@@ -112,6 +118,7 @@ def _prerequisites_run_env(tmp_path, *, path_tools=(), uv_prefix="default", env_
         uv.chmod(0o755)
     if env_list_line is not None:
         pathlib.Path(run_env["CONDA_STUB_ENV_LIST"]).write_text(env_list_line)
+    # why: isolation is asserted, not assumed, so a future PATH widening fails here instead of in CI on one OS
     _assert_stub_path_isolation(run_env["PATH"], tmp_path, path_tools)
     return run_env
 
@@ -143,6 +150,8 @@ def _makefile_recipe_lines(target):
             if not following.startswith("\t"):
                 break
             recipe.append(following.lstrip("\t@"))
+        # why: a target may be named twice in the Makefile, so every occurrence is scanned and the recipe-carrying
+        # why: one wins
         if len(recipe) > len(best):
             best = recipe
     assert best, f"no recipe found for {target}"
@@ -172,6 +181,7 @@ def test_check_prerequisites_fails_when_uv_is_missing_from_env_and_path(tmp_path
     assert "Missing: uv not found on PATH or in conda env 'holon'" in result.stdout
 
 
+# why: npx is documentation hygiene only, so its absence warns and must still exit 0
 def test_check_prerequisites_advisory_npx_warning_exits_zero(tmp_path):
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "openssl"), uv_prefix=tmp_path / "envs" / "holon")
     assert result.returncode == 0, result.stdout
@@ -206,6 +216,10 @@ def test_check_prerequisites_accepts_an_env_prefix_containing_whitespace(tmp_pat
     assert "uv inside conda env holon" in result.stdout
 
 
+# why: a recipe line embedding $(MAKE) runs even under make -n; earlier guards skipped the probe on non-dry runs
+# why: or executed every probe under GNU make 3.81
+# why: cases assert on executed output only, never Makefile text, so rewording the guard cannot make them vacuous;
+# why: they run on the host make (3.81 on macOS, 4.x on Linux)
 @pytest.mark.parametrize(
     "flags",
     [
@@ -236,6 +250,8 @@ def test_check_prerequisites_stays_inert_under_every_dry_run_spelling(tmp_path, 
     [
         ["--no-print-directory"],
         ["--warn-undefined-variables"],
+        # why: make -I n reaches MAKEFLAGS as -In under GNU make 4.x and as two words under 3.81;
+        # why: --no-print-directory alone is the spelling whose non-dry-run half was once missed
         ["-I", "n"],
         ["--no-print-directory", "-I", "n"],
     ],
@@ -255,6 +271,8 @@ def test_check_prerequisites_probes_when_no_dry_run_was_asked_for(tmp_path, flag
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+# why: installing targets express the recursion as a prerequisite, so the dry-run guarantee does not depend on the
+# why: detector
 def test_installing_recipes_never_reference_make():
     for target in INSTALLING_TARGETS:
         offenders = [command for command in _makefile_recipe_lines(target) if "$(MAKE)" in command]
@@ -280,6 +298,8 @@ def test_check_prerequisites_openssl_hint_names_the_host_package_manager(tmp_pat
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "npx"), uv_prefix=tmp_path / "envs" / "holon")
     assert "openssl not found" in result.stdout
     assert "ca_generator.py" in result.stdout
+    # why: assert the hint on the branch this host takes; the CI matrix gated the linux hint to one job, so a garbled
+    # why: Darwin hint would ship silently
     if os.uname().sysname == "Darwin":
         assert "brew install openssl" in result.stdout
         assert "sudo apt install openssl" not in result.stdout

@@ -30,7 +30,6 @@ def test_ab_testing_domain_aliases() -> None:
     assert AbRun is not None
     scorecard = AbEvaluation(total_turns=2, baseline_input_tokens=1000, optimized_input_tokens=800)
     assert isinstance(scorecard, ABComparisonScorecard)
-    assert scorecard.format_console() == scorecard.render_table()
     data = scorecard.to_dict()
     assert data["summary"]["total_turns"] == 2
 

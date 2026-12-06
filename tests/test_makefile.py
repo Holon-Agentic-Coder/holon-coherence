@@ -24,11 +24,14 @@ fi
 exit 0
 """
 
+# why: the guard literal is substituted at make time, so the compared text differs per CONDA_PRUNE value
 PRUNE_GUARD_RE = re.compile(r'CONDA_PRUNE_FLAG="";\s*if \[ "([^"]*)" = "1" \] \|\| \[ "([^"]*)" = "true" \]')
 
 
 def _shell_supports_timed_read():
     probe = subprocess.run(
+        # why: feed a complete line, because bash's read also exits non-zero on an empty EOF;
+        # why: only an unsupported -t may fail this probe
         ["/bin/sh", "-c", "printf 'y\\n' | read -r -t 1 _holon_probe >/dev/null 2>&1"],
         capture_output=True,
         timeout=15,
@@ -37,6 +40,8 @@ def _shell_supports_timed_read():
 
 
 SHELL_HAS_TIMED_READ = _shell_supports_timed_read()
+# why: without read -t a pty-backed automation run blocks forever, since the prompt is offered exactly when stdin is
+# why: a terminal
 requires_timed_read = pytest.mark.skipif(
     not SHELL_HAS_TIMED_READ,
     reason="/bin/sh read has no -t timeout support (dash), so the timed prompt is skipped by design",
@@ -48,10 +53,13 @@ def _minimal_env(**overrides):
         "PATH": "/bin:/usr/bin:/usr/local/bin",
         "HOME": os.environ.get("HOME", "/"),
         "NO_COLOR": "1",
+        # why: CI and NONINTERACTIVE are pinned so captured recipes are the non-interactive text
         "CI": "true",
         "NONINTERACTIVE": "1",
     }
     for key, value in overrides.items():
+        # why: None removes the key, because make expands CI/NONINTERACTIVE into the prompt condition and tty tests
+        # why: need them absent
         if value is None:
             env.pop(key, None)
         else:
@@ -105,6 +113,8 @@ def _stub_conda_run_env(tmp_path, existing_envs=(), env_extra=None):
     env_list.write_text("".join(f"{name} {tmp_path / 'envs' / name}\n" for name in existing_envs))
 
     run_env = {
+        # why: PATH and HOME point only at the temp dir, so the recording stub is what the recipe resolves even on a
+        # why: host with conda
         "PATH": os.pathsep.join([str(bin_dir), "/bin", "/usr/bin"]),
         "HOME": str(tmp_path),
         "CONDA_EXE": str(stub),
@@ -160,6 +170,7 @@ def _run_recipe_on_tty(  # noqa: PLR0913
             text=True,
             env=run_env,
             stdin=slave,
+            # why: this timeout is the hang detector: an unbounded read fails the test instead of blocking forever
             timeout=timeout,
         )
     finally:
@@ -168,6 +179,9 @@ def _run_recipe_on_tty(  # noqa: PLR0913
     return result, _recorded_calls(call_log)
 
 
+# why: under dash the prompt cannot be bounded (no read -t); quietly provisioning would be an implicit yes, against
+# why: the README and Makefile promise that an unanswered prompt is a refusal
+# why: dash is invoked explicitly because macOS /bin/sh is bash
 @pytest.mark.skipif(shutil.which("/bin/dash") is None, reason="dash is not available on this host")
 def test_create_conda_env_refuses_on_a_shell_whose_read_cannot_time_out(tmp_path):
     stdout, recipe = _create_conda_env_recipe(
@@ -189,6 +203,8 @@ def _emitted_prune_guard_is_enabled(stdout):
     emitted = " ".join(_join_continuation_lines(stdout))
     match = PRUNE_GUARD_RE.search(emitted)
     assert match is not None, "CONDA_PRUNE guard missing from the emitted recipe"
+    # why: update takes the guarded shell variable, never a literal --prune, which would prune an environment this
+    # why: target did not create
     assert 'env update -n "$CHOSEN_ENV" -f environment.yml $CONDA_PRUNE_FLAG' in emitted
     return match.group(1) in {"1", "true"}
 
@@ -276,6 +292,8 @@ def test_create_conda_env_dry_run():
 @pytest.mark.parametrize("env_name", CONDA_WRITE_TARGETS)
 def test_create_conda_env_dry_run_targets_only_the_requested_env(env_name):
     stdout = _create_conda_env_dry_run(make_vars={"CONDA_ENV": env_name}).stdout
+    # why: every branch's text appears in make -n output for any CONDA_ENV, so only make-time values (CHOSEN_ENV,
+    # why: BASE_CONSENT, prune guard) are exclusive; the branch that runs is pinned by the stub-conda tests
     assert f"CHOSEN_ENV='{env_name}'" in stdout
     for other in CONDA_WRITE_TARGETS:
         if other != env_name:
@@ -360,6 +378,7 @@ def test_create_conda_env_non_interactive_base_request_installs_into_base(tmp_pa
 
     _, calls = _run_recipe_against_stub_conda(tmp_path, recipe, existing_envs=("base", "holon"))
 
+    # why: the exact call list proves the base route does not also create or update an environment
     assert calls == ["install -y -n base -c conda-forge uv python=3.13"]
 
 
@@ -390,6 +409,8 @@ def test_create_conda_env_non_interactive_prune_tracks_conda_prune(tmp_path, pru
     assert ("--prune" in updates[0]) is prune_expected
 
 
+# why: an inherited CONDA_ENV=base or exported CONDA_ALLOW_BASE=1 is shell state, not consent; only CONDA_ALLOW_BASE
+# why: on the make command line is a deliberate act, and BASE_CONSENT is the last line of defence
 def test_create_conda_env_inherited_base_env_is_refused_without_installing(tmp_path):
     stdout, recipe = _create_conda_env_recipe(env_vars={"CONDA_ENV": "base"})
     assert "CHOSEN_ENV='base'" in stdout
@@ -450,6 +471,7 @@ def test_create_conda_env_tty_timeout_refuses_and_installs_nothing(tmp_path):
     assert "Enter target environment name" in result.stdout
     assert "No answer within 1 s" in result.stdout
     assert "nothing was installed" in result.stdout
+    # why: a prompt timeout treated as yes would record an install
     assert calls == []
 
 
@@ -575,6 +597,8 @@ def test_install_miniforge_checksum_dry_run():
     assert "sha256sum" in result.stdout
 
 
+# why: --prune needs an act in this invocation, because an exported CONDA_PRUNE would strip packages from an
+# why: environment this target did not create; the asymmetry with CONDA_ENV is deliberate
 def test_create_conda_env_prune_ignores_a_shell_exported_value(tmp_path):
     exported = _create_conda_env_dry_run(make_vars={"CONDA_ENV": "holon"}, env_vars={"CONDA_PRUNE": "1"}).stdout
     assert _emitted_prune_guard_is_enabled(exported) is False
@@ -596,6 +620,7 @@ def test_create_conda_env_allow_base_does_not_bless_an_inherited_base_name(tmp_p
     assert calls == []
 
 
+# why: a name given as CONDA_ENV=... is itself the answer and is deliberately not prompted
 @pytest.mark.skipif(shutil.which("/bin/dash") is None, reason="dash is not available on this host")
 def test_create_conda_env_explicit_name_is_honoured_under_dash(tmp_path):
     stdout, recipe = _create_conda_env_recipe(

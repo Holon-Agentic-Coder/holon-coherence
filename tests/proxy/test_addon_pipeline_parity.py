@@ -127,6 +127,8 @@ def _response_of(flow: Any) -> dict[str, Any] | None:
     except Exception as exc:
         body = f"<get_text raised {type(exc).__name__}>"
     headers = _headers_of(resp)
+    # why: content-length tracks a body that may embed the per-run tmp path, so consistency is pinned instead of the
+    # why: value
     if headers is not None and "content-length" in headers:
         content_length_matches_utf8_body = int(headers["content-length"]) == len(body.encode("utf-8"))
         headers["content-length"] = "<body length>" if content_length_matches_utf8_body else headers["content-length"]
