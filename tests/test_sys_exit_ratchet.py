@@ -8,7 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCAN_ROOTS = (REPO_ROOT / "src", REPO_ROOT / "scripts")
 
 ALLOWED_ENTRY_POINTS = frozenset({"holon_coherence.cli:main"})
-SYS_EXIT_ALLOWANCE: dict[str, int] = {"holon_coherence.commands.start:_resolve_start_local_llm": 2}
+SYS_EXIT_ALLOWANCE: dict[str, int] = {}
 
 
 def _is_main_guard(node: ast.If) -> bool:

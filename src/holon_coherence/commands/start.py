@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
     _CONTAINER_GATEWAY_PROBE,
@@ -146,19 +147,17 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
         return initial_spec, None
     route = plan_local_llm_route(raw_base)
     if route is None:
-        print(
+        raise CommandExit(
+            1,
             f"Error: --local-llm-base '{raw_base}' is not a usable endpoint.\n"
             "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
             "192.168.2.13:8081, http://localhost:11434/v1.",
-            file=sys.stderr,
         )
-        sys.exit(1)
     if route.target.port == args.port:
-        print(
+        raise CommandExit(
+            1,
             f"Error: --local-llm-base port ({route.target.port}) cannot be the same as proxy port ({args.port}).",
-            file=sys.stderr,
         )
-        sys.exit(1)
     return encode_targets((*decode_targets(initial_spec), *route.targets)), route
 
 
