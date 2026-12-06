@@ -17,6 +17,8 @@ def _is_main_guard(node: ast.If) -> bool:
         isinstance(test, ast.Compare)
         and isinstance(test.left, ast.Name)
         and test.left.id == "__name__"
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
         and len(test.comparators) == 1
         and isinstance(test.comparators[0], ast.Constant)
         and test.comparators[0].value == "__main__"
@@ -186,6 +188,14 @@ def test_scripts_main_guard_is_allowed() -> None:
 def test_package_main_module_guard_is_allowed() -> None:
     source = "def main() -> int:\n    return 0\nif __name__ == '__main__':\n    raise SystemExit(main())\n"
     assert _scan_exits("holon_coherence.benchmark.__main__", source) == {}
+
+
+def test_non_equality_main_guard_is_not_exempted() -> None:
+    source = "import sys\nif __name__ != '__main__':\n    sys.exit(1)\n"
+    assert _scan_exits("scripts.tool", source) == {"scripts.tool:<module>": 1}
+    assert _scan_exits("holon_coherence.benchmark.__main__", source) == {
+        "holon_coherence.benchmark.__main__:<module>": 1
+    }
 
 
 def test_string_literal_is_not_counted() -> None:
