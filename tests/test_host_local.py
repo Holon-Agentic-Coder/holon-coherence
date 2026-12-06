@@ -172,6 +172,8 @@ class TestEquivalenceClass:
 class TestRewriteDecision:
     TARGETS = decode_targets("localhost:8081,127.0.0.1:8081,[::1]:8081,192.168.2.13:8081")
 
+    # why: inside the container loopback is never where the agent's model server lives, so any loopback authority
+    # why: goes to the host
     def test_loopback_is_rewritten_even_on_undeclared_ports(self) -> None:
         for host in ("localhost", "127.0.0.1", "::1"):
             decision = decide_rewrite(host, 8081, self.TARGETS, GATEWAY)
@@ -191,6 +193,7 @@ class TestRewriteDecision:
     def test_allow_listed_host_on_other_port_is_not_rewritten(self) -> None:
         assert decide_rewrite("192.168.2.13", 9999, self.TARGETS, GATEWAY).address is None
 
+    # why: an undeclared LAN host may be a real remote inference box
     def test_genuine_lan_peer_is_never_rewritten(self) -> None:
         decision = decide_rewrite("192.168.2.99", 8081, self.TARGETS, GATEWAY)
         assert decision.address is None
@@ -211,6 +214,7 @@ class TestRewriteDecision:
     def test_gateway_already_correct(self) -> None:
         assert decide_rewrite(GATEWAY_HOSTNAME, 8081, self.TARGETS, GATEWAY).reason == "already-gateway"
 
+    # why: rewriting the proxy's own published port would dial back into itself
     def test_proxy_own_port_never_loops(self) -> None:
         decision = decide_rewrite("localhost", 8080, self.TARGETS, GATEWAY, proxy_ports=(8080,))
         assert decision.address is None
@@ -268,6 +272,7 @@ class TestRewriteConnection:
 
 
 class TestNoProxyPruning:
+    # why: a loopback entry left in NO_PROXY means the agent never asks the proxy at all
     def test_loopback_declaration_removes_the_whole_loopback_class(self) -> None:
         plan = plan_no_proxy_pruning(DEFAULT_NO_PROXY, LocalTarget("localhost", 8081))
         assert set(plan.remove) == {"localhost", "127.0.0.1", "::1"}
@@ -337,6 +342,7 @@ class TestMitmproxyServerConnectHook:
         monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
         data: Any = _FakeConnectData(("localhost", 8081))
         self._addon().server_connect(data)
+        # why: on the host localhost genuinely is the target, so rewriting there would be wrong
         assert data.server.address == ("localhost", 8081)
 
     def test_without_allow_list_the_hook_is_inert(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +365,7 @@ class TestMitmproxyServerConnectHook:
         assert data.server.address == (GATEWAY, 8081)
         assert logged and "localhost:8081" in logged[0] and GATEWAY in logged[0]
 
+    # why: 8081 is a common model-server port, so assuming the proxy owns it would block it
     def test_only_the_listen_port_counts_as_self(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
         monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
@@ -429,6 +436,7 @@ class TestMitmproxyServerConnectHook:
         ports = addon._proxy_own_ports()
         assert 9090 in ports
 
+    # why: in container mode only HOLON_PROXY_PORT is a self-loop hazard
     def test_proxy_own_port_in_container_does_not_treat_listen_port_as_published(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -486,6 +494,7 @@ class TestDetectHostAddresses:
 
         monkeypatch.setattr("socket.socket", _FailingSocket)
         loopback_ip = "127.0.0.1"
+        # why: the docker0 bridge and Tailscale (RFC 6598) ranges are not reachable LAN addresses and must be excluded
         docker_bridge_ip = "172.17.0.1"
         cgnat_tailscale_ip = "100.64.1.2"
         valid_lan_ip = "192.168.1.100"

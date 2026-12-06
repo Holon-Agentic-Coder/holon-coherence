@@ -43,6 +43,8 @@ def test_semantic_miss_does_not_deserialize_candidates(tmp_path, monkeypatch: py
     assert store.get(_payload("completely different question zeta eta theta"), provider="openai") is None
     monkeypatch.undo()
 
+    # why: a miss used to re-parse and re-tokenize up to candidate_limit stored payloads; the extractor must run once
+    # why: for the incoming payload however many rows are stored
     assert len(calls) == 1, f"semantic scan re-derived {len(calls) - 1} stored payloads; expected 0"
 
 
@@ -70,6 +72,7 @@ CREATE TABLE prompt_cache (
 """
 
 
+# why: a pre-shingles file is written so the store's own migration runs against an existing file, not only a fresh one
 def _write_legacy_database(cache_dir, rows: list[tuple[str, str, str, str]]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(cache_dir / "llm_cache.db")) as conn:
@@ -138,6 +141,7 @@ def test_concurrent_writers_and_readers_do_not_error(tmp_path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM prompt_cache").fetchone()[0] == 120
 
 
+# why: WAL plus an explicit busy_timeout absorb parallel agent workloads without OperationalError
 def test_sqlite_pragmas_applied_on_every_connection(tmp_path) -> None:
     expected_busy_timeout_ms = 5000
     expected_synchronous_normal = 1
@@ -216,6 +220,7 @@ def test_malformed_payload_normalization_does_not_corrupt_cache(tmp_path) -> Non
     assert store.get({"messages": [{"role": "user", "content": "completely different"}]}, provider="openai") is None
 
 
+# why: sqlite3.connect as a context manager commits but never closes, and a leaked handle pins a WAL snapshot
 def test_connections_are_closed_after_each_operation(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     opened: list[sqlite3.Connection] = []
     real_connect = sqlite3.connect
@@ -236,12 +241,14 @@ def test_connections_are_closed_after_each_operation(tmp_path, monkeypatch: pyte
             conn.execute("SELECT 1")
 
 
+# why: rows are backdated so TTL is tested without sleeping
 def _age_entries(store: HybridCacheStore, seconds: float) -> None:
     with sqlite3.connect(store.db_path) as conn:
         conn.execute("UPDATE prompt_cache SET created_at = created_at - ?", (seconds,))
         conn.commit()
 
 
+# why: a TTL only the sweeper honours is a suggestion, not a bound
 def test_expired_entry_is_not_served_even_before_a_sweep(tmp_path) -> None:
     store = HybridCacheStore(cache_dir=str(tmp_path), ttl_seconds=60, prune_interval_seconds=10_000)
     store.put(_payload("refactor the parser"), {"content": "stale"}, provider="openai")
@@ -269,6 +276,7 @@ def test_sweep_is_time_gated_rather_than_per_write(tmp_path) -> None:
     for i in range(10):
         store.put(_payload(f"prompt {i} shared words"), {"content": str(i)}, provider="openai")
 
+    # why: ten writes must not cost ten table scans
     assert store._sweep_count == 1, f"expected one gated sweep across 10 writes, saw {store._sweep_count}"
 
 
@@ -292,6 +300,7 @@ def test_ttl_zero_disables_expiry_entirely(tmp_path) -> None:
     assert store._prune_expired(force=True) == 0
 
 
+# why: the sweep interval is a duration, so a forward wall-clock jump must not trigger extra sweeps
 def test_sweep_gate_ignores_wall_clock_steps(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     forward_wall_clock_jump_seconds = 86_400.0
     store = HybridCacheStore(cache_dir=str(tmp_path), ttl_seconds=60, prune_interval_seconds=600)

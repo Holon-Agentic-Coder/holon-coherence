@@ -54,6 +54,7 @@ def test_mask_secret():
 
 
 def test_check_content_detects_secrets():
+    # why: secret-shaped strings are assembled at run time so the repository's own scanners do not flag this file
     google_key = "AIza" + "SyD1234567890abcdefghijklmnopqrstuvw"
     github_classic = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
     github_pat = "github_pat_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
