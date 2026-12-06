@@ -56,10 +56,10 @@ SHALLOW_WRAPPER_ALLOWANCE: frozenset[str] = frozenset(
         "scripts.check_ci_runtime_budget:escape_annotation",
         "scripts.check_module_budget_label_actor:has_budget_instruction",
         "scripts.check_module_budgets:count_lines",
-        "scripts.ci_timing_gate:TimingRecord.to_json",
-        "scripts.ci_timing_gate:count_new_tests",
-        "scripts.ci_timing_gate:notice",
-        "scripts.ci_timing_gate:rolling_median",
+        "scripts.ci_timing_record:TimingRecord.to_json",
+        "scripts.ci_timing_record:notice",
+        "scripts.ci_timing_verdict:count_new_tests",
+        "scripts.ci_timing_verdict:rolling_median",
         "scripts.module_budget_base:_run_git",
     }
 )
