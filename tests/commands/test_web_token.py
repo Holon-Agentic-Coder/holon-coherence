@@ -41,6 +41,7 @@ class TestWebTokenHelpers:
         assert target_path.read_text().strip() == "super-secret-token"
 
         mode = target_path.stat().st_mode
+        # why: token files hold the mitmweb secret and must stay 0600 so other local users cannot read them
         assert (mode & 0o777) == (stat.S_IRUSR | stat.S_IWUSR)
         assert (mode & 0o077) == 0
 
@@ -89,6 +90,7 @@ class TestWebTokenHelpers:
             m.setattr("builtins.open", tracking_open)
             write_private_file(str(target), "fresh-secret")
 
+        # why: fchmod must tighten a preexisting permissive file to 0600 before writing so the secret is never exposed
         assert events == [("fchmod", 0o600), ("write", 0o600)]
         assert (target.stat().st_mode & 0o777) == 0o600
         assert target.read_text(encoding="utf-8") == "fresh-secret"
@@ -237,6 +239,7 @@ class TestWebTokenAndDashboardAuth:
         assert target_path.read_text().strip() == "super-secret-token"
 
         mode = target_path.stat().st_mode
+        # why: token files hold the mitmweb secret and must stay 0600 so other local users cannot read them
         assert (mode & 0o777) == (stat.S_IRUSR | stat.S_IWUSR)
         assert (mode & 0o077) == 0
 
@@ -281,6 +284,7 @@ class TestWebTokenAndDashboardAuth:
 
         assert len(launched) == 1
         cmd = launched[0]
+        # why: passing the password via a 0600 config file keeps it out of argv and process listings
         assert "web_password=container-pwd" not in cmd
         assert not any("container-pwd" in arg for arg in cmd)
         assert observed["mode"] == 0o600
@@ -321,6 +325,7 @@ class TestWebTokenAndDashboardAuth:
             env_path = observed["env_path"]
             assert isinstance(env_path, Path)
             assert not env_path.exists()
+            # why: keeping the plaintext password out of container CLI args prevents leaking it via docker inspect
             tail_args = docker_cmd[docker_cmd.index("holon-coherence:latest") :]
             assert "--web-password" not in tail_args
 

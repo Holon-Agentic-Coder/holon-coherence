@@ -87,6 +87,7 @@ def test_rolling_median_odd_and_even():
 def test_only_most_recent_count_records_form_the_baseline():
     recent_five_durations = [60, 60, 60, 60, 60]
     stale_outlier_duration = 1000
+    # why: only the five most recent records form the median (60 s), so a stale 1000 s outlier is excluded
     assert check_relative(85, [*recent_five_durations, stale_outlier_duration], 5, 0.5, 30) is None
     assert check_relative(100, [*recent_five_durations, 10], 5, 0.5, 30) is not None
 
@@ -236,6 +237,7 @@ def test_download_zip_follows_redirect_without_the_token(monkeypatch):
     monkeypatch.setattr(ci_timing_gate.urllib.request, "urlopen", urlopen)
     assert ci_timing_gate._download_zip("https://example.invalid/zip", "t") == b"archive"
     assert [type(handler) for handler in handlers] == [ci_timing_gate._NoRedirect]
+    # why: passing a bare URL string to urlopen guarantees the Authorization header is not sent to blob storage
     assert followed == ["https://blob.invalid/x"]
 
 
@@ -503,6 +505,7 @@ def test_request_omits_authorisation_without_token():
     assert _request("https://example.invalid", "t").get_header("Authorization") == "Bearer t"
 
 
+# why: replayed wall-clock durations from real main runs pin the relative gate against historical CI variance
 CONSECUTIVE_MAIN_RUNS = [
     ("unit ubuntu", 62, 53),
     ("unit macOS", 102, 115),

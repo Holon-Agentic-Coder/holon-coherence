@@ -398,6 +398,7 @@ class TestLocalLlmRunnerFlagsAndEnvs:
         monkeypatch.delenv("USER", raising=False)
         env = build_agent_env("agy", port=8080, model="gemini-flash", local_llm_base="localhost:11434")
         assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+        # why: local agy routing uses AGY_GATEWAY_URL with a non-loopback alias rather than GOOGLE_GEMINI_BASE_URL
         assert "GOOGLE_GEMINI_BASE_URL" not in env
         assert env["AGY_MODEL"] == "gemini-flash"
         assert env["GEMINI_API_KEY"] == "test-agy-key"
@@ -416,6 +417,7 @@ class TestLocalLlmRunnerFlagsAndEnvs:
     def test_build_agent_env_cloud_preservation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
         monkeypatch.setenv("HOLON_AGENT_KEY", "test-key")
+        # why: when local_llm_base is None, local override env vars must stay absent so cloud routing is untouched
         claude_env = build_agent_env("claude", port=8080)
         assert "ANTHROPIC_BASE_URL" not in claude_env
         assert "CLAUDE_SUPPRESS_FALLBACK" not in claude_env

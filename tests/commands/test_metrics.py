@@ -418,9 +418,11 @@ class TestOfflineTelemetryThroughput:
         data = _read_offline_metrics(log_dir)
 
         assert data is not None
+        # why: a 1.5 ms total-minus-ttft window is socket parse time, not decode, so windows below the floor are dropped
         assert data["decode_samples"] == 0
         assert data["avg_decode_throughput_tps"] == 0.0
         assert data["latest_decode_throughput_tps"] == 0.0
+        # why: filtering the short decode window still preserves prefill throughput derived from the genuine 0.5 s TTFT
         assert data["avg_prefill_throughput_tps"] == 2_400_000.0
         assert data["avg_ttft_ms"] == 500.0
 
@@ -448,6 +450,7 @@ class TestOfflineTelemetryThroughput:
         data = _read_offline_metrics(log_dir)
 
         assert data is not None
+        # why: only the 1.0 s window clears the floor (50 tok/s), filtering out the 1 ms short-window artefact
         assert data["decode_samples"] == 1
         assert data["avg_decode_throughput_tps"] == 50.0
 
@@ -555,6 +558,7 @@ class TestOfflineTelemetryThroughput:
         data = _read_offline_metrics(log_dir)
 
         assert data is not None
+        # why: a stored 0.0 rate is unmeasured and contributes timing only, so the average is 5000 t/s alone
         assert data["avg_prefill_throughput_tps"] == 5000.0
         assert data["avg_tail_prefill_tps"] == 5000.0
         assert data["latest_prefill_tps"] == 5000.0

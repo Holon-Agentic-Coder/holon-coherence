@@ -33,6 +33,7 @@ def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict
     return messages
 
 
+# why: Anthropic rejects requests if deduplication drops tool_use_id or breaks tool_result block structure
 def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict]) -> None:
     for msg in cleaned_messages:
         if isinstance(msg.get("content"), list):
@@ -42,6 +43,7 @@ def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict]) ->
                     assert block["tool_use_id"].startswith("tool_use_")
 
 
+# why: Gemini requires each functionResponse to retain its tool name even after body deduplication
 def _assert_gemini_function_response_names_preserved(
     cleaned_contents: list[dict],
     expected_name: str,
@@ -277,6 +279,7 @@ def test_secret_redaction() -> None:
     assert scrubbed["Client_Secret"] == "[REDACTED]"
     assert scrubbed["REFRESH_TOKEN"] == "[REDACTED]"
     assert scrubbed["AUTH"] == "[REDACTED]"
+    # why: non-credential keys that merely share a prefix with auth terms must not be redacted
     assert scrubbed["author"] == "John Doe"
     assert scrubbed["authenticity"] == "high"
     assert scrubbed["nested"][1]["auth"] == "[REDACTED]"
@@ -359,6 +362,7 @@ def test_session_wide_tool_deduplication_openai() -> None:
 
     cleaned_msgs = res.payload["messages"]
     for msg in cleaned_msgs:
+        # why: OpenAI rejects orphaned tool turns if deduplication strips tool_call_id
         if msg.get("role") == "tool":
             assert "tool_call_id" in msg
             assert msg["tool_call_id"].startswith("call_")

@@ -34,10 +34,12 @@ def _require_proxy_image_or_dockerfile() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    # why: skip only when neither a prebuilt image nor a local Dockerfile exists to build the proxy image
     if res.returncode != 0 and not (Path(__file__).resolve().parents[1] / "Dockerfile").exists():
         pytest.skip(f"Docker image {PROXY_IMAGE_NAME} not available and no Dockerfile to build")
 
 
+# why: provide a minimal stub binary when the real agent CLI is absent so proxy cold-start still runs
 def _ensure_agent_binary_on_path(
     agent_name: str,
     tmp_path: Path,
