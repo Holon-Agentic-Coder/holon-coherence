@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "scan_roots": ["src", "scripts"],
+  "ratchet_files": [
+    "scripts/check_module_budgets.py",
+    "tests/test_broad_except_ratchet.py",
+    "tests/test_complexity_baseline.py",
+    "tests/test_function_complexity_ratchet.py",
+    "tests/test_import_cycle_ratchet.py",
+    "tests/test_module_budgets.py",
+    "tests/test_return_annotation_ratchet.py",
+    "tests/test_shallow_wrapper_ratchet.py",
+    "tests/test_sys_exit_ratchet.py",
+    "tests/test_typecheck_gate.py"
+  ]
+}
