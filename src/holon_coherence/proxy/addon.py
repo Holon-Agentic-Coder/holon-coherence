@@ -6,7 +6,18 @@ import sqlite3
 import time
 from typing import Any
 
-from holon_coherence.host_local import GATEWAY_HOSTNAME, rewrite_connection, targets_from_env
+try:
+    from mitmproxy import ctx
+except ImportError:
+    ctx = None  # type: ignore[assignment]
+
+from holon_coherence.host_local import (
+    GATEWAY_HOSTNAME,
+    in_container,
+    resolve_gateway_address,
+    rewrite_connection,
+    targets_from_env,
+)
 from holon_coherence.hybrid_cache import HybridCacheStore
 from holon_coherence.payload_cleaner import CleaningResult, JSONContextCleaner
 from holon_coherence.providers.registry import UNKNOWN_PROVIDER_NAME, detect_provider_name
@@ -26,12 +37,6 @@ from holon_coherence.proxy.steps import (
     run_guarded,
     run_steps,
 )
-from holon_coherence.proxy.steps._compat import (
-    _get_ctx,
-    _get_in_container,
-    _get_log_telemetry,
-    _get_resolve_gateway_address,
-)
 from holon_coherence.proxy.steps.sse_tap import _MAX_SSE_BUFFER_BYTES, install_sse_tap, response_content_type
 from holon_coherence.proxy.steps.wire_record import WireTransaction, build_wire_record
 from holon_coherence.proxy.wire_log import (
@@ -39,6 +44,7 @@ from holon_coherence.proxy.wire_log import (
     dump_wire_transaction,
     is_passive_monitoring,
     is_wire_logging_enabled,
+    log_telemetry,
     shutdown_wire_logs,
 )
 from holon_coherence.settings import CoherenceSettings
@@ -170,10 +176,10 @@ class MitmproxyAddon:
         if env_port is not None:
             ports.append(env_port)
 
-        if _get_in_container()():
+        if in_container():
             return tuple(dict.fromkeys(ports)) or (DEFAULT_PROXY_LISTEN_PORT,)
 
-        active_ctx = _get_ctx()
+        active_ctx = ctx
         with contextlib.suppress(Exception):
             if active_ctx is not None and getattr(active_ctx, "options", None) is not None:
                 for name in ("listen_port", "web_port"):
@@ -185,13 +191,13 @@ class MitmproxyAddon:
     def _resolve_gateway(self) -> str | None:
         if self._gateway_ip is not None:
             return self._gateway_ip
-        ip = _get_resolve_gateway_address()()
+        ip = resolve_gateway_address()
         if ip is not None:
             self._gateway_ip = ip
         return ip
 
     def server_connect(self, data: Any) -> None:
-        if not _get_in_container()():
+        if not in_container():
             return
         targets = targets_from_env()
         if not targets:
@@ -203,7 +209,7 @@ class MitmproxyAddon:
 
         decision = rewrite_connection(data, targets, self._resolve_gateway(), self._proxy_own_ports())
         if decision.should_rewrite and decision.address is not None and original:
-            _get_log_telemetry()(
+            log_telemetry(
                 f"holon: host-local endpoint {original[0]}:{original[1]} -> "
                 f"{decision.address[0]}:{decision.address[1]} ({GATEWAY_HOSTNAME}, {decision.reason})"
             )
@@ -211,7 +217,7 @@ class MitmproxyAddon:
 
         if decision.reason == "proxy-own-port":
             if original:
-                _get_log_telemetry()(
+                log_telemetry(
                     f"holon: BLOCKED connection to proxy's own port {original[0]}:{original[1]} "
                     "to prevent self-loop dialing"
                 )
@@ -222,7 +228,7 @@ class MitmproxyAddon:
 
         if decision.reason == "gateway-unresolved" and not self._warned_gateway:
             self._warned_gateway = True
-            _get_log_telemetry()(
+            log_telemetry(
                 "holon: WARNING host-local LLM traffic needs the Docker host gateway, but "
                 f"'{GATEWAY_HOSTNAME}' does not resolve inside this container. Restart the proxy so it is "
                 "created with --add-host=host.docker.internal:host-gateway (Linux), or bind the model "

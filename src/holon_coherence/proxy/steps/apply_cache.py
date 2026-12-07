@@ -3,9 +3,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from holon_coherence.proxy.steps._compat import _get_log_telemetry, resolve_response_cls
+try:
+    from mitmproxy import http
+except ImportError:
+    http = None  # type: ignore[assignment]
+
 from holon_coherence.proxy.steps._headers import writable_headers
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, ResponseContext, hit_rate
+from holon_coherence.proxy.wire_log import log_telemetry
 
 __all__ = ["serve_cached", "store_response"]
 
@@ -37,7 +42,7 @@ def serve_cached(ctx: RequestContext) -> Outcome:
     flow.is_cached = True
 
     headers = {"Content-Type": "application/json"}
-    response_cls = resolve_response_cls(flow)
+    response_cls = getattr(http, "Response", None) or getattr(flow, "Response", None)
     if response_cls and hasattr(response_cls, "make"):
         flow.response = response_cls.make(200, json.dumps(cached_resp).encode("utf-8"), headers)
 
@@ -50,7 +55,7 @@ def serve_cached(ctx: RequestContext) -> Outcome:
         f"TTFT: 0.00ms | Prefill: 0.00 t/s | Output: 0.00 t/s | "
         f"Total: 0.00ms"
     )
-    _get_log_telemetry()(log_msg)
+    log_telemetry(log_msg)
 
     addon._dump_flow_transaction(flow, resp_data=cached_resp, status_code=200, is_hit=True)
     return Outcome.HALT

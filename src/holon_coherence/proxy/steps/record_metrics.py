@@ -13,10 +13,10 @@ from holon_coherence.metrics_math import (
     format_rate,
 )
 from holon_coherence.parsers import extract_token_counts
-from holon_coherence.proxy.steps._compat import _get_log_telemetry
 from holon_coherence.proxy.steps._headers import writable_headers
 from holon_coherence.proxy.steps.base import Outcome, ResponseContext, hit_rate, logger
 from holon_coherence.proxy.timing import FlowTiming, resolve_flow_timing
+from holon_coherence.proxy.wire_log import log_telemetry
 
 __all__ = [
     "Telemetry",
@@ -117,7 +117,7 @@ def log_miss_telemetry(ctx: ResponseContext) -> Outcome:
         f"Output: {_output_label(t)} | "
         f"Total: {_ms_label(t.total_time)}"
     )
-    _get_log_telemetry()(log_msg)
+    log_telemetry(log_msg)
     return Outcome.CONTINUE
 
 
@@ -163,7 +163,7 @@ def log_failure(ctx: ResponseContext) -> None:
     log_msg = (
         f"⚠️ [TELEMETRY] Provider: {ctx.provider.upper()} | Status: {ctx.status_code} | Total: {ctx.elapsed_ms:.1f}ms"
     )
-    _get_log_telemetry()(log_msg)
+    log_telemetry(log_msg)
 
 
 def _best_effort_json(text: str) -> Any:

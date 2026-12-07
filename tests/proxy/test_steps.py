@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 from types import SimpleNamespace
@@ -44,6 +45,11 @@ from holon_coherence.proxy.steps.wire_record import (
     build_wire_record,
 )
 
+_APPLY_CACHE_MOD = importlib.import_module("holon_coherence.proxy.steps.apply_cache")
+_CLEAN_PAYLOAD_MOD = importlib.import_module("holon_coherence.proxy.steps.clean_payload")
+_RECORD_METRICS_MOD = importlib.import_module("holon_coherence.proxy.steps.record_metrics")
+_ROUTE_LOCAL_TARGET_MOD = importlib.import_module("holon_coherence.proxy.steps.route_local_target")
+
 
 class _Req:
     def __init__(self, url: str = "https://api.openai.com/v1/chat/completions", text: str = "", **attrs: Any):
@@ -75,7 +81,8 @@ def addon(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddon:
         "HOLON_WIRE_LOG_BASE_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", lambda _msg: None)
+    for mod in (_CLEAN_PAYLOAD_MOD, _APPLY_CACHE_MOD, _RECORD_METRICS_MOD):
+        monkeypatch.setattr(mod, "log_telemetry", lambda _msg: None)
     return MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(tmp_path / "wire"))
 
 
@@ -246,8 +253,9 @@ def test_serve_mode_falls_through_for_put(addon: MitmproxyAddon) -> None:
 
 
 def test_route_local_target_without_targets_is_noop(addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.ctx", None)
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
+    monkeypatch.setattr(_ROUTE_LOCAL_TARGET_MOD, "in_container", lambda: False)
+    monkeypatch.setattr("holon_coherence.proxy.addon.ctx", None)
     flow = _flow(url="http://localhost:8080/v1/chat/completions", host="localhost", port=8080, scheme="http")
     ctx = _req_ctx(addon, flow)
     assert route_local_target(ctx) is Outcome.CONTINUE

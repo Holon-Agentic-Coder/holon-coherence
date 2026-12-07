@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
@@ -14,6 +15,11 @@ import pytest
 from holon_coherence.mitm_addon import MitmproxyAddon, MITMProxyInterceptor, flush_wire_logs
 
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "addon_parity_golden.json"
+
+_APPLY_CACHE_MOD = importlib.import_module("holon_coherence.proxy.steps.apply_cache")
+_CLEAN_PAYLOAD_MOD = importlib.import_module("holon_coherence.proxy.steps.clean_payload")
+_RECORD_METRICS_MOD = importlib.import_module("holon_coherence.proxy.steps.record_metrics")
+_ROUTE_LOCAL_TARGET_MOD = importlib.import_module("holon_coherence.proxy.steps.route_local_target")
 
 _FLOAT_RE = re.compile(r"^-?\d+\.(\d+)$")
 _TIMING_HEADERS = frozenset(
@@ -211,7 +217,9 @@ class Harness:
         self.wire_dir = tmp_path / "wire"
         self.telemetry: list[str] = []
         self.caplog = caplog
-        monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", self.telemetry.append)
+        monkeypatch.setattr("holon_coherence.proxy.addon.log_telemetry", self.telemetry.append)
+        for mod in (_CLEAN_PAYLOAD_MOD, _APPLY_CACHE_MOD, _RECORD_METRICS_MOD):
+            monkeypatch.setattr(mod, "log_telemetry", self.telemetry.append)
         self.addon = MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(self.wire_dir))
         caplog.set_level(logging.DEBUG, logger="holon_coherence")
         caplog.clear()
@@ -250,8 +258,9 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogC
     for name in _ENV_TO_CLEAR:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
-    monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.ctx", None)
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
+    monkeypatch.setattr(_ROUTE_LOCAL_TARGET_MOD, "in_container", lambda: False)
+    monkeypatch.setattr("holon_coherence.proxy.addon.ctx", None)
     return Harness(tmp_path, monkeypatch, caplog)
 
 
@@ -397,7 +406,8 @@ def sc_own_port_with_target_host(h: Harness, monkeypatch: pytest.MonkeyPatch) ->
 def sc_own_port_with_target_container(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "192.168.1.50:8081")
     monkeypatch.setenv("HOLON_PROXY_PORT", "18080")
-    monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr(_ROUTE_LOCAL_TARGET_MOD, "in_container", lambda: True)
     flow = _post("http://localhost:18080/v1/chat/completions", OPENAI_REQ)
     _roundtrip(h, flow, OPENAI_RESP)
     return h.observe(flow)

@@ -79,7 +79,7 @@ def _make_addon(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddo
         "HOLON_WIRE_LOG_BASE_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", lambda _msg: None)
+    monkeypatch.setattr(clean_payload_mod, "log_telemetry", lambda _msg: None)
     return MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(tmp_path / "wire"))
 
 

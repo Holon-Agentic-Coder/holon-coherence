@@ -5,9 +5,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.host_local import GATEWAY_HOSTNAME, targets_from_env
+from holon_coherence.host_local import GATEWAY_HOSTNAME, in_container, targets_from_env
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.steps._compat import _get_in_container
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.translation.gemini_openai import translate_gemini_to_openai_request
 from holon_coherence.settings import CoherenceSettings
@@ -27,7 +26,7 @@ def route_local_target(ctx: RequestContext) -> Outcome:
     if not targets:
         return Outcome.CONTINUE
     target = targets[0]
-    if _get_in_container()():
+    if in_container():
         request.host = GATEWAY_HOSTNAME
     else:
         request.host = target.host
