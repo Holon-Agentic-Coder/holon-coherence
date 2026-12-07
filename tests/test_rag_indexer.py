@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from holon_coherence.rag_indexer import RAGCodebaseIndexer
+from holon_coherence.experimental.rag_indexer import RAGCodebaseIndexer
 
 EXCLUDED_DIRS = (".git", ".venv", "__pycache__", "node_modules", "build", ".idea")
 INDEXED_SUFFIXES = (".py", ".md", ".json", ".yml", ".yaml", ".toml", ".sh", ".hcl")
@@ -64,11 +64,11 @@ def test_read_failure_is_logged_and_skipped(
         return real_open(file, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", flaky_open)
-    with caplog.at_level(logging.DEBUG, logger="holon_coherence.rag_indexer"):
+    with caplog.at_level(logging.DEBUG, logger="holon_coherence.experimental.rag_indexer"):
         indexer = RAGCodebaseIndexer(str(tmp_path))
     assert list(indexer.file_index) == ["good.py"]
     assert list(indexer.symbol_map) == ["good"]
-    records = [r for r in caplog.records if r.name == "holon_coherence.rag_indexer"]
+    records = [r for r in caplog.records if r.name == "holon_coherence.experimental.rag_indexer"]
     assert [r.levelno for r in records] == [logging.DEBUG]
     assert records[0].msg == "Failed to index file %s: %s"
     assert records[0].args == ("bad.py", error)

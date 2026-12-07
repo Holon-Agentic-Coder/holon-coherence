@@ -16,6 +16,7 @@ import pytest
 import holon_coherence.payload_cleaner as payload_cleaner
 from holon_coherence.commands import ab_test, ca
 from holon_coherence.commands import metrics as metrics_command
+from holon_coherence.experimental.rag_indexer import RAGCodebaseIndexer
 from holon_coherence.hybrid_cache import HybridCacheStore, scrub_sensitive_data
 from holon_coherence.metrics import aggregation
 from holon_coherence.providers import registry, translation_response, translation_sse
@@ -23,7 +24,6 @@ from holon_coherence.providers.anthropic import AnthropicProvider
 from holon_coherence.providers.gemini import GeminiProvider
 from holon_coherence.providers.openai import OpenAIProvider
 from holon_coherence.proxy.steps import record_metrics, wire_record
-from holon_coherence.rag_indexer import RAGCodebaseIndexer
 
 
 def _raise_runtime_error(*_args: Any, **_kwargs: Any) -> NoReturn:

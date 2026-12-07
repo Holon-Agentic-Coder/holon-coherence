@@ -10,7 +10,7 @@ from holon_coherence.commands import endpoints as endpoints_mod
 from holon_coherence.commands.runner import build_proxy_env
 from holon_coherence.commands.web_token import resolve_web_password
 from holon_coherence.container import lifecycle as lifecycle_mod
-from holon_coherence.ringer_orchestrator import get_default_architect_model, get_default_executor_model
+from holon_coherence.experimental.ringer_orchestrator import get_default_architect_model, get_default_executor_model
 from holon_coherence.settings import (
     DEFAULT_AGENT_ID,
     DEFAULT_AGENT_ROLE,
