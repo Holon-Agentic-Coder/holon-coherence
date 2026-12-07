@@ -8,21 +8,22 @@ import holon_coherence
 
 SUBSYSTEM_MODULES = (
     "holon_coherence.ca_generator",
+    "holon_coherence.experimental",
+    "holon_coherence.experimental.openbrain_memory",
+    "holon_coherence.experimental.rag_indexer",
+    "holon_coherence.experimental.ringer_orchestrator",
     "holon_coherence.hybrid_cache",
     "holon_coherence.mitm_addon",
-    "holon_coherence.openbrain_memory",
     "holon_coherence.payload_cleaner",
-    "holon_coherence.rag_indexer",
-    "holon_coherence.ringer_orchestrator",
 )
 
 PUBLIC_NAME_MODULES = {
     "HybridCacheStore": "holon_coherence.hybrid_cache",
     "JSONContextCleaner": "holon_coherence.payload_cleaner",
     "MITMProxyInterceptor": "holon_coherence.mitm_addon",
-    "OpenBrainMemory": "holon_coherence.openbrain_memory",
-    "RAGCodebaseIndexer": "holon_coherence.rag_indexer",
-    "RingerOrchestrator": "holon_coherence.ringer_orchestrator",
+    "OpenBrainMemory": "holon_coherence.experimental.openbrain_memory",
+    "RAGCodebaseIndexer": "holon_coherence.experimental.rag_indexer",
+    "RingerOrchestrator": "holon_coherence.experimental.ringer_orchestrator",
     "generate_root_ca": "holon_coherence.ca_generator",
 }
 
