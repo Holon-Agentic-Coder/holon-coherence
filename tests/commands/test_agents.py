@@ -416,6 +416,7 @@ class TestLocalLlmRunnerFlagsAndEnvs:
     def test_build_agent_env_cloud_preservation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
         monkeypatch.setenv("HOLON_AGENT_KEY", "test-key")
+        # why: when local_llm_base is None, cloud agents must keep native endpoints instead of local-LLM override vars
         claude_env = build_agent_env("claude", port=8080)
         assert "ANTHROPIC_BASE_URL" not in claude_env
         assert "CLAUDE_SUPPRESS_FALLBACK" not in claude_env

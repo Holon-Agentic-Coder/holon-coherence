@@ -33,6 +33,7 @@ def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict
     return messages
 
 
+# why: Anthropic rejects tool_result blocks that lose their matching tool_use_id after deduplication or pruning
 def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict]) -> None:
     for msg in cleaned_messages:
         if isinstance(msg.get("content"), list):
@@ -277,6 +278,7 @@ def test_secret_redaction() -> None:
     assert scrubbed["Client_Secret"] == "[REDACTED]"
     assert scrubbed["REFRESH_TOKEN"] == "[REDACTED]"
     assert scrubbed["AUTH"] == "[REDACTED]"
+    # why: prefix-based redaction for "auth" must not over-match benign keys like "author" or "authenticity"
     assert scrubbed["author"] == "John Doe"
     assert scrubbed["authenticity"] == "high"
     assert scrubbed["nested"][1]["auth"] == "[REDACTED]"

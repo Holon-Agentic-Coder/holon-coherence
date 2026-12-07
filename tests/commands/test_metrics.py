@@ -401,6 +401,7 @@ class TestOfflineTelemetryThroughput:
                 handle.write(json.dumps(record) + "\n")
         return str(tmp_path)
 
+    # why: non-streaming responses have sub-millisecond total-ttft gaps that produce bogus decode TPS spikes if sampled
     def test_legacy_non_streaming_window_below_floor_is_not_sampled(self, tmp_path: Path) -> None:
         log_dir = self._write_records(
             tmp_path,
@@ -555,6 +556,7 @@ class TestOfflineTelemetryThroughput:
         data = _read_offline_metrics(log_dir)
 
         assert data is not None
+        # why: a stored 0.0 rate marks an unmeasured turn; it contributes to avg_ttft_ms only, not throughput averages
         assert data["avg_prefill_throughput_tps"] == 5000.0
         assert data["avg_tail_prefill_tps"] == 5000.0
         assert data["latest_prefill_tps"] == 5000.0

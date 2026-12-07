@@ -87,6 +87,7 @@ def test_rolling_median_odd_and_even():
 def test_only_most_recent_count_records_form_the_baseline():
     recent_five_durations = [60, 60, 60, 60, 60]
     stale_outlier_duration = 1000
+    # why: only the newest count runs enter the median so stale outliers beyond the window cannot skew regressions
     assert check_relative(85, [*recent_five_durations, stale_outlier_duration], 5, 0.5, 30) is None
     assert check_relative(100, [*recent_five_durations, 10], 5, 0.5, 30) is not None
 

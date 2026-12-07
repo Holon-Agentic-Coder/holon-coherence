@@ -34,6 +34,7 @@ def _require_proxy_image_or_dockerfile() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    # why: cold-start tests auto-build from the repo Dockerfile when the image is absent; skip only if neither exists
     if res.returncode != 0 and not (Path(__file__).resolve().parents[1] / "Dockerfile").exists():
         pytest.skip(f"Docker image {PROXY_IMAGE_NAME} not available and no Dockerfile to build")
 
