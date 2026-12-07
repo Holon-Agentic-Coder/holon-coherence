@@ -16,6 +16,7 @@ from holon_coherence.commands.docker_ops import (
 )
 from holon_coherence.commands.runner import build_proxy_env, merge_no_proxy_values
 from holon_coherence.commands.start import (
+    _resolve_start_local_llm,
     container_host_local_spec,
     docker_host_alias_args,
     ensure_proxy_running,
@@ -358,3 +359,23 @@ class TestPlanAndReportLocalLlmRoute:
         assert dropped == ()
         captured = capsys.readouterr()
         assert "NO_PROXY contains '*'" in captured.err
+
+
+def test_resolve_start_local_llm_rejects_unusable_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", lambda: ())
+    with pytest.raises(CommandExit) as exc_info:
+        _resolve_start_local_llm(SimpleNamespace(local_llm_base="localhost:notaport", port=8080), "")
+    assert exc_info.value.exit_code == 1
+    assert exc_info.value.message == (
+        "Error: --local-llm-base 'localhost:notaport' is not a usable endpoint.\n"
+        "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
+        "192.168.2.13:8081, http://localhost:11434/v1."
+    )
+
+
+def test_resolve_start_local_llm_rejects_port_matching_proxy_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", lambda: ())
+    with pytest.raises(CommandExit) as exc_info:
+        _resolve_start_local_llm(SimpleNamespace(local_llm_base="localhost:8080", port=8080), "")
+    assert exc_info.value.exit_code == 1
+    assert exc_info.value.message == "Error: --local-llm-base port (8080) cannot be the same as proxy port (8080)."
