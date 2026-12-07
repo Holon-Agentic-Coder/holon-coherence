@@ -25,6 +25,7 @@ from holon_coherence.mitm_addon import (
     scrub_payload,
     shutdown_wire_logs,
 )
+from holon_coherence.scrubbing import REDACTED_VALUE
 from tests.test_mitm_addon_lifecycle import MockFlow, MockRequest, MockResponse
 
 
@@ -69,7 +70,7 @@ class TestScrubPayload:
 
     def test_max_depth_guard(self) -> None:
         deep = {"a": {"b": {"c": 1}}}
-        assert scrub_payload(deep, max_depth=0) == deep
+        assert scrub_payload(deep, max_depth=0) == REDACTED_VALUE
 
     def test_primitive_and_empty_types(self) -> None:
         assert scrub_payload(123) == 123
