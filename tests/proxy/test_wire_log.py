@@ -186,7 +186,6 @@ def test_log_telemetry_logs_debug_and_falls_back_on_ctx_runtime_error(
 ) -> None:
     fake_ctx = SimpleNamespace(log=SimpleNamespace(info=_raise_runtime_error))
     monkeypatch.setattr("holon_coherence.proxy.wire_log.ctx", fake_ctx)
-    monkeypatch.setitem(sys.modules, "holon_coherence.mitm_addon", None)
     with caplog.at_level(logging.DEBUG, logger="holon_coherence.proxy.wire_log"):
         log_telemetry("telemetry fallback message")
 

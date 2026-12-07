@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 from types import SimpleNamespace
@@ -75,7 +76,13 @@ def addon(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddon:
         "HOLON_WIRE_LOG_BASE_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", lambda _msg: None)
+    for mod in (
+        "holon_coherence.proxy.addon",
+        "holon_coherence.proxy.steps.clean_payload",
+        "holon_coherence.proxy.steps.apply_cache",
+        "holon_coherence.proxy.steps.record_metrics",
+    ):
+        monkeypatch.setattr(importlib.import_module(mod), "log_telemetry", lambda _msg: None)
     return MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(tmp_path / "wire"))
 
 
@@ -246,8 +253,11 @@ def test_serve_mode_falls_through_for_put(addon: MitmproxyAddon) -> None:
 
 
 def test_route_local_target_without_targets_is_noop(addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
-    monkeypatch.setattr("holon_coherence.mitm_addon.ctx", None)
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
+    monkeypatch.setattr(
+        importlib.import_module("holon_coherence.proxy.steps.route_local_target"), "in_container", lambda: False
+    )
+    monkeypatch.setattr("holon_coherence.proxy.addon.ctx", None)
     flow = _flow(url="http://localhost:8080/v1/chat/completions", host="localhost", port=8080, scheme="http")
     ctx = _req_ctx(addon, flow)
     assert route_local_target(ctx) is Outcome.CONTINUE

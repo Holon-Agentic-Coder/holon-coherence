@@ -339,7 +339,7 @@ class TestMitmproxyServerConnectHook:
 
     def test_host_mode_is_left_untouched(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
         data: Any = _FakeConnectData(("localhost", 8081))
         self._addon().server_connect(data)
         # why: on the host localhost genuinely is the target, so rewriting there would be wrong
@@ -347,17 +347,17 @@ class TestMitmproxyServerConnectHook:
 
     def test_without_allow_list_the_hook_is_inert(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         data: Any = _FakeConnectData(("localhost", 8081))
         self._addon().server_connect(data)
         assert data.server.address == ("localhost", 8081)
 
     def test_container_rewrites_and_logs_original_authority(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: GATEWAY)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
         logged: list[str] = []
-        monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", logged.append)
+        monkeypatch.setattr("holon_coherence.proxy.addon.log_telemetry", logged.append)
 
         data: Any = _FakeConnectData(("localhost", 8081))
         self._addon().server_connect(data)
@@ -368,8 +368,8 @@ class TestMitmproxyServerConnectHook:
     # why: 8081 is a common model-server port, so assuming the proxy owns it would block it
     def test_only_the_listen_port_counts_as_self(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: GATEWAY)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
         addon = self._addon()
         assert addon._proxy_own_ports() == (8080,)
         data: Any = _FakeConnectData(("localhost", 8081))
@@ -378,8 +378,8 @@ class TestMitmproxyServerConnectHook:
 
     def test_public_hosts_are_never_rewritten(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: GATEWAY)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
         for host, port in (("api.anthropic.com", 443), ("192.168.2.99", 8081), ("169.254.169.254", 80)):
             data: Any = _FakeConnectData((host, port))
             self._addon().server_connect(data)
@@ -387,10 +387,10 @@ class TestMitmproxyServerConnectHook:
 
     def test_gateway_failure_warns_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: None)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: None)
         logged: list[str] = []
-        monkeypatch.setattr("holon_coherence.mitm_addon.log_telemetry", logged.append)
+        monkeypatch.setattr("holon_coherence.proxy.addon.log_telemetry", logged.append)
 
         addon = self._addon()
         for _ in range(3):
@@ -404,7 +404,7 @@ class TestMitmproxyServerConnectHook:
 
     def test_gateway_resolution_retries_on_failure_and_caches_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         calls: list[str | None] = [None, None, GATEWAY]
 
         def _mock_resolve() -> str | None:
@@ -412,7 +412,7 @@ class TestMitmproxyServerConnectHook:
                 return calls.pop(0)
             return GATEWAY
 
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", _mock_resolve)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", _mock_resolve)
         addon = self._addon()
         assert addon._resolve_gateway() is None
         assert addon._resolve_gateway() is None
@@ -422,8 +422,8 @@ class TestMitmproxyServerConnectHook:
 
     def test_proxy_own_port_connection_blocked(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: GATEWAY)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
         addon = self._addon()
         data: Any = _FakeConnectData(("localhost", 8080))
         addon.server_connect(data)
@@ -440,13 +440,13 @@ class TestMitmproxyServerConnectHook:
     def test_proxy_own_port_in_container_does_not_treat_listen_port_as_published(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_PROXY_PORT", "9090")
         addon = self._addon()
         assert addon._proxy_own_ports() == (9090,)
 
     def test_proxy_own_port_in_container_defaults_to_8080(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         addon = self._addon()
         assert addon._proxy_own_ports() == (8080,)

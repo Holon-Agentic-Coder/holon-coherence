@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import time
 
-from holon_coherence.proxy.steps._compat import _get_is_local_target
+from holon_coherence.proxy.routing import is_local_target
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, logger
 
 __all__ = ["identify_provider", "parse_request_body"]
@@ -29,5 +29,5 @@ def identify_provider(ctx: RequestContext) -> Outcome:
     flow.request_start_time = time.perf_counter()
     addon.total_requests += 1
     addon.metrics.record_request()
-    ctx.is_local = _get_is_local_target()(flow)
+    ctx.is_local = is_local_target(flow)
     return Outcome.CONTINUE

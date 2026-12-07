@@ -7,8 +7,8 @@ from typing import Any
 
 from holon_coherence.payload_cleaner import in_place_cleaning
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.steps._compat import _get_log_telemetry
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.wire_log import log_telemetry
 
 __all__ = ["clean_payload", "passthrough_payload", "snapshot_request"]
 
@@ -46,7 +46,7 @@ def _log_cleaner(clean_res: Any) -> None:
             f"Turns Summarized: {clean_res.turns_summarized} | "
             f"Cache Control Injected: {clean_res.cache_control_injected}"
         )
-        _get_log_telemetry()(cleaner_log)
+        log_telemetry(cleaner_log)
 
 
 def _has_isolated_snapshot(flow: Any, data: Any) -> bool:
