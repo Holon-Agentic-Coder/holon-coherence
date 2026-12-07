@@ -274,6 +274,7 @@ class TestMitmwebInspectorDefault:
         assert 'web_password: "tok123"' in config_capture["content"]
         assert not config_capture["path"].exists()
         out = capsys.readouterr().out
+        # why: container stdout is captured by docker logs, so the raw web token must never be printed there
         assert "tok123" not in out
         assert "mitmweb inspector listening on container port 8081" in out
         assert "docker exec <container> sh -c 'cat \"$HOME/.holon/web-token\"'" in out

@@ -40,6 +40,7 @@ class TestWebTokenHelpers:
         assert saved == str(target_path)
         assert target_path.read_text().strip() == "super-secret-token"
 
+        # why: the web token grants full inspector access and must stay owner-only (0600) on shared hosts
         mode = target_path.stat().st_mode
         assert (mode & 0o777) == (stat.S_IRUSR | stat.S_IWUSR)
         assert (mode & 0o077) == 0
@@ -281,6 +282,7 @@ class TestWebTokenAndDashboardAuth:
 
         assert len(launched) == 1
         cmd = launched[0]
+        # why: CLI args are visible in ps and docker inspect, so the password must pass via a 0600 config file
         assert "web_password=container-pwd" not in cmd
         assert not any("container-pwd" in arg for arg in cmd)
         assert observed["mode"] == 0o600
@@ -314,6 +316,7 @@ class TestWebTokenAndDashboardAuth:
             docker_cmd = observed["cmd"]
             assert isinstance(docker_cmd, list)
             assert "--env-file" in docker_cmd
+            # why: docker run -e values leak into ps and docker inspect; use a short-lived 0600 --env-file instead
             assert "HOLON_COHERENCE_WEB_PASSWORD=host-custom-pwd" not in docker_cmd
             assert not any("host-custom-pwd" in arg for arg in docker_cmd)
             assert observed["mode"] == 0o600
