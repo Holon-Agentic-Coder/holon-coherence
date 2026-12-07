@@ -3,7 +3,6 @@ from __future__ import annotations
 import atexit
 import concurrent.futures
 import logging
-import sys
 import threading
 from typing import Any
 
@@ -171,13 +170,9 @@ atexit.register(shutdown_wire_logs)
 
 
 def log_telemetry(msg: str) -> None:
-    active_ctx = ctx
-    mod = sys.modules.get("holon_coherence.mitm_addon")
-    if mod is not None and hasattr(mod, "ctx"):
-        active_ctx = mod.ctx
-    if active_ctx and hasattr(active_ctx, "log") and hasattr(active_ctx.log, "info"):
+    if ctx and hasattr(ctx, "log") and hasattr(ctx.log, "info"):
         try:
-            active_ctx.log.info(msg)
+            ctx.log.info(msg)
             return
         except (AttributeError, RuntimeError, TypeError, OSError) as exc:
             logger.debug("mitmproxy ctx.log.info failed, falling back to stdlib logger: %s", exc)

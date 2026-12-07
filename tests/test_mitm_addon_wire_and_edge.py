@@ -172,7 +172,7 @@ class TestWireLoggingAndUtilities:
         class FakeCtx:
             log = FakeLog()
 
-        monkeypatch.setattr("holon_coherence.mitm_addon.ctx", FakeCtx())
+        monkeypatch.setattr("holon_coherence.proxy.wire_log.ctx", FakeCtx())
         log_telemetry("ctx log test")
         assert "ctx log test" in FakeCtx.log.messages
 
@@ -243,7 +243,7 @@ class TestSSEReassemblyEdgeCases:
         class FakeCtx:
             log = ThrowingLog()
 
-        monkeypatch.setattr("holon_coherence.mitm_addon.ctx", FakeCtx())
+        monkeypatch.setattr("holon_coherence.proxy.wire_log.ctx", FakeCtx())
         log_telemetry("should fall back")
 
     def test_shutdown_wire_logs_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:

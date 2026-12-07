@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 from typing import Any
 
@@ -197,7 +198,11 @@ class TestGeminiOpenAIBridge:
             )
         )
         flow.provider = "gemini"
-        monkeypatch.setattr("holon_coherence.mitm_addon.is_local_target", lambda *a, **k: True)
+        monkeypatch.setattr(
+            importlib.import_module("holon_coherence.proxy.steps.identify_provider"),
+            "is_local_target",
+            lambda *a, **k: True,
+        )
         addon.request(flow)
         assert flow.is_gemini_bridged is True
         assert flow.request.path == "/v1/chat/completions"

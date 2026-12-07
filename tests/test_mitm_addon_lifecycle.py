@@ -120,25 +120,25 @@ class TestMitmAddonLifecycle:
 
     def test_proxy_own_ports_container_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         assert addon._proxy_own_ports() == (8080,)
 
     def test_proxy_own_ports_container_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_PROXY_PORT", "8085")
         assert addon._proxy_own_ports() == (8085,)
 
     def test_proxy_own_ports_container_invalid_env_falls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_PROXY_PORT", "invalid")
         assert addon._proxy_own_ports() == (8080,)
 
     def test_proxy_own_ports_non_container_uses_ctx_options(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
 
         class FakeOptions:
@@ -148,7 +148,7 @@ class TestMitmAddonLifecycle:
         class FakeCtx:
             options = FakeOptions()
 
-        monkeypatch.setattr("holon_coherence.mitm_addon.ctx", FakeCtx())
+        monkeypatch.setattr("holon_coherence.proxy.addon.ctx", FakeCtx())
         assert addon._proxy_own_ports() == (9090, 9091)
 
     def test_resolve_gateway(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,20 +157,20 @@ class TestMitmAddonLifecycle:
         assert addon._resolve_gateway() == "192.168.65.254"
 
         addon._gateway_ip = None
-        monkeypatch.setattr("holon_coherence.mitm_addon.resolve_gateway_address", lambda: "10.0.0.1")
+        monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "10.0.0.1")
         assert addon._resolve_gateway() == "10.0.0.1"
         assert addon._gateway_ip == "10.0.0.1"
 
     def test_server_connect_not_in_container(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: False)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
         data = _FakeHookData(("localhost", 11434))
         addon.server_connect(data)
         assert data.server.address == ("localhost", 11434)
 
     def test_server_connect_no_targets(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
         data = _FakeHookData(("localhost", 11434))
         addon.server_connect(data)
@@ -178,7 +178,7 @@ class TestMitmAddonLifecycle:
 
     def test_server_connect_in_container_rewrites(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
         monkeypatch.setattr(addon, "_resolve_gateway", lambda: "192.168.65.254")
 
@@ -188,7 +188,7 @@ class TestMitmAddonLifecycle:
 
     def test_server_connect_proxy_own_port_blocked(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:8080")
         monkeypatch.setenv("HOLON_PROXY_PORT", "8080")
         monkeypatch.setattr(addon, "_resolve_gateway", lambda: "192.168.65.254")
@@ -199,7 +199,7 @@ class TestMitmAddonLifecycle:
 
     def test_server_connect_gateway_unresolved_warns_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon()
-        monkeypatch.setattr("holon_coherence.mitm_addon.in_container", lambda: True)
+        monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
         monkeypatch.setattr(addon, "_resolve_gateway", lambda: None)
 
