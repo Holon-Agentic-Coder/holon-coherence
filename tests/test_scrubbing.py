@@ -181,3 +181,90 @@ def test_scrub_payload_fails_closed_at_max_depth() -> None:
     rendered = json.dumps(scrub_payload(deep))
     assert '"p"' not in rendered
     assert REDACTED_VALUE in rendered
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "aws_secret_access_key",
+        "AWS_SECRET_ACCESS_KEY",
+        "aws-secret-access-key",
+        "aws_secret_key",
+        "secret_access_key",
+        "github_token",
+        "GITHUB-TOKEN",
+        "bearer_token",
+        "oauth_token",
+        "db_password",
+        "DB-PASSWORD",
+    ],
+)
+def test_scrub_payload_redacts_aws_token_and_password_keys(key: str) -> None:
+    assert scrub_payload({key: "abc123"})[key] == REDACTED_VALUE
+
+
+def test_scrub_payload_preserves_usage_counts_and_benign_keys() -> None:
+    payload: dict[str, object] = {
+        "max_tokens": 1024,
+        "input_tokens": 42,
+        "output_tokens": 17,
+        "total_tokens": 59,
+        "budget_tokens": 2048,
+        "max_completion_tokens": 512,
+        "cache_read_input_tokens": 128,
+        "token_count": 10,
+        "tokens": 5,
+        "author": "alice",
+        "authenticity": "verified",
+    }
+    assert scrub_payload(payload) == payload
+
+
+def test_scrub_string_redacts_refresh_and_id_token_query_probe() -> None:
+    cleaned = scrub_string("https://h/cb?refresh_token=abc123&id_token=zzz999")
+    assert "abc123" not in cleaned
+    assert "zzz999" not in cleaned
+    assert f"?refresh_token={REDACTED_VALUE}&id_token={REDACTED_VALUE}" in cleaned
+
+
+@pytest.mark.parametrize(
+    "param",
+    [
+        "token",
+        "refresh_token",
+        "id_token",
+        "access_token",
+        "auth_token",
+        "session_token",
+        "id-token",
+    ],
+)
+def test_scrub_string_redacts_token_suffix_query_params(param: str) -> None:
+    cleaned = scrub_string(f"https://h/cb?{param}=TOPSECRET&state=ok")
+    assert "TOPSECRET" not in cleaned
+    assert f"?{param}={REDACTED_VALUE}" in cleaned
+    assert "state=ok" in cleaned
+
+
+def test_scrub_string_redacts_url_userinfo_password() -> None:
+    https_cleaned = scrub_string("https://user:hunter2@host/path")
+    assert "hunter2" not in https_cleaned
+    assert https_cleaned == f"https://user:{REDACTED_VALUE}@host/path"
+
+    pg_cleaned = scrub_string("postgresql://admin:TOPSECRET@db.internal:5432/app?refresh_token=abc123")
+    assert "TOPSECRET" not in pg_cleaned
+    assert "abc123" not in pg_cleaned
+    assert pg_cleaned == f"postgresql://admin:{REDACTED_VALUE}@db.internal:5432/app?refresh_token={REDACTED_VALUE}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://host:8080/a@b",
+        "a:b@c.com",
+        "git@github.com:o/r.git",
+        "https://user@host/p",
+    ],
+)
+def test_scrub_string_preserves_non_userinfo_urls_and_text(text: str) -> None:
+    assert scrub_string(text) == text
