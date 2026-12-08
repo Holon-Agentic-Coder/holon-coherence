@@ -31,6 +31,7 @@ class PassAtOneReport:
     created_at: str
     total: int
     passed: int
+    open_tasks: int
     pass_at_1: float
     results: tuple[TaskResult, ...]
 
@@ -53,6 +54,7 @@ def run_pass_at_1(
         created_at=clock().isoformat(),
         total=total,
         passed=passed,
+        open_tasks=total - passed,
         pass_at_1=round(passed / total, PASS_AT_1_DIGITS) if total else 0.0,
         results=results,
     )
@@ -66,6 +68,7 @@ def report_to_json(report: PassAtOneReport) -> str:
         "created_at": report.created_at,
         "total": report.total,
         "passed": report.passed,
+        "open_tasks": report.open_tasks,
         "pass_at_1": report.pass_at_1,
         "results": [{"task_id": result.task_id, "passed": result.passed} for result in report.results],
     }

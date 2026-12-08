@@ -47,4 +47,36 @@ DEFECT_TASKS: tuple[BenchmarkTask, ...] = (
         "defect_safe_int_overflows_on_infinity",
         "defect: safe_int raises OverflowError on float infinity instead of returning default",
     ),
+    BenchmarkTask(
+        "defect_scrub_payload_webhook_secret",
+        "defect: scrub_payload leaves a webhook_secret body value that scrub_headers redacts",
+    ),
+    BenchmarkTask(
+        "defect_scrub_payload_camel_case_token",
+        "defect: scrub_payload leaves a camelCase githubToken body value that scrub_headers redacts",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_fragment_access_token",
+        "defect: scrub_string leaves an access_token fragment value in a URL unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_leading_form_password",
+        "defect: scrub_string leaves a leading password form field unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_empty_user_url_password",
+        "defect: scrub_string leaves a URL password with an empty username unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_headers_bytes_authorization",
+        "defect: scrub_headers leaves a bytes authorization header value unredacted",
+    ),
+    BenchmarkTask(
+        "defect_merge_roles_drops_dict_content",
+        "defect: merge_consecutive_roles drops dict content when merging consecutive same-role messages",
+    ),
+    BenchmarkTask(
+        "defect_host_address_accepts_mapped_bridge",
+        "defect: is_usable_host_address accepts an IPv4-mapped Docker bridge address",
+    ),
 )
