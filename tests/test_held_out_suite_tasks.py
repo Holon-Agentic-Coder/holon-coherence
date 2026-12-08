@@ -28,7 +28,15 @@ PROMPT_TEMPLATES = ("planner.template.md", "executor.template.md")
 REGRESSION_PROVENANCE = re.compile(r"#\d+ [0-9a-f]{7}")
 MIN_REGRESSION_TASKS = 20
 MAX_REGRESSION_TASKS = 30
-MIN_DEFECT_TASKS = 5
+MIN_DEFECT_TASKS = 11
+OPEN_DEFECT_TASK_IDS = (
+    "defect_scrub_payload_aws_secret_access_key",
+    "defect_scrub_payload_github_token",
+    "defect_scrub_string_refresh_token_query",
+    "defect_scrub_string_url_userinfo_password",
+    "defect_merge_roles_merges_tool_results",
+    "defect_safe_int_overflows_on_infinity",
+)
 
 
 def fixed_clock() -> datetime:
@@ -60,6 +68,15 @@ def test_every_task_has_exactly_one_handler() -> None:
     handler_ids = [task_id for handler_map in HANDLER_MAPS for task_id in handler_map]
     assert sorted(handler_ids) == sorted(task.task_id for task in HELD_OUT_TASKS)
     assert set(build_suite()) == {task.task_id for task in HELD_OUT_TASKS}
+
+
+def test_new_open_defect_tasks_are_registered_with_handlers() -> None:
+    defect_ids = {task.task_id for task in DEFECT_TASKS}
+    suite = build_suite()
+    for task_id in OPEN_DEFECT_TASK_IDS:
+        assert task_id in defect_ids
+        assert sum(task_id in handler_map for handler_map in HANDLER_MAPS) == 1
+        assert task_id in suite
 
 
 def test_merge_handlers_refuses_a_duplicate_handler() -> None:
