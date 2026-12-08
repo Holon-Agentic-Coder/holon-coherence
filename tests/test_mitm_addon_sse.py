@@ -164,10 +164,25 @@ class TestTokenCountsAndHelpers:
 
     @pytest.mark.parametrize(
         ("value", "expected"),
-        [(None, 0), ("", 0), ("12", 12), ("bad", 0), (7.9, 7), ([], 0)],
+        [
+            (None, 0),
+            ("", 0),
+            ("12", 12),
+            ("bad", 0),
+            (7.9, 7),
+            ([], 0),
+            (float("inf"), 0),
+            (float("-inf"), 0),
+            (float("nan"), 0),
+        ],
     )
     def test_safe_int_never_raises(self, value: object, expected: int) -> None:
         assert safe_int(value, 0) == expected
+
+    def test_safe_int_returns_nonzero_default(self) -> None:
+        assert safe_int(float("inf"), default=7) == 7
+        assert safe_int(float("-inf"), default=7) == 7
+        assert safe_int(None, 5) == 5
 
 
 class TestSSETokenCountsAnthropic:
