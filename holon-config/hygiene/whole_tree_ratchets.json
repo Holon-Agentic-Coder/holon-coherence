@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "scan_roots": ["src", "scripts"],
-  "ratchet_files": [
+  "scan_roots": ["src/", "scripts/"],
+  "ratchet_paths": [
     "scripts/check_module_budgets.py",
     "tests/test_broad_except_ratchet.py",
     "tests/test_complexity_baseline.py",
