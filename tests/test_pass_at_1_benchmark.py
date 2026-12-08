@@ -23,7 +23,17 @@ from holon_coherence.benchmark.pass_at_1 import (
 )
 
 FIXED_TIME = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
-REPORT_KEYS = {"metric", "schema_version", "commit_sha", "created_at", "total", "passed", "pass_at_1", "results"}
+REPORT_KEYS = {
+    "metric",
+    "schema_version",
+    "commit_sha",
+    "created_at",
+    "total",
+    "passed",
+    "open_tasks",
+    "pass_at_1",
+    "results",
+}
 
 
 def fixed_clock() -> datetime:
@@ -42,7 +52,7 @@ def test_report_json_has_contract_keys_and_sorted_results() -> None:
     assert document["metric"] == METRIC == "held_out_pass_at_1"
     assert document["schema_version"] == SCHEMA_VERSION == 1
     assert document["created_at"] == FIXED_TIME.isoformat()
-    assert (document["total"], document["passed"]) == (3, 2)
+    assert (document["total"], document["passed"], document["open_tasks"]) == (3, 2, 1)
     assert document["results"] == [
         {"task_id": "a", "passed": True},
         {"task_id": "b", "passed": True},
@@ -58,7 +68,14 @@ def test_pass_at_1_is_rounded_to_six_places() -> None:
 
 def test_zero_task_report_scores_zero() -> None:
     report = run_pass_at_1("abcdef1", [], lambda task: True, fixed_clock)
-    assert (report.total, report.passed, report.pass_at_1, report.results) == (0, 0, 0.0, ())
+    assert (report.total, report.passed, report.open_tasks, report.pass_at_1, report.results) == (0, 0, 0, 0.0, ())
+
+
+def test_full_suite_report_open_tasks_matches_failed_results() -> None:
+    report = run_held_out_suite("abcdef1", fixed_clock)
+    document = json.loads(report_to_json(report))
+    assert report.open_tasks == sum(1 for result in report.results if not result.passed)
+    assert document["open_tasks"] == sum(1 for item in document["results"] if not item["passed"])
 
 
 def test_write_report_creates_parent_directories(tmp_path: Path) -> None:

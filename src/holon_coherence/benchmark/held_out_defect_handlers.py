@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from holon_coherence.host_addresses import is_usable_host_address
 from holon_coherence.providers._common import merge_consecutive_roles, safe_int
-from holon_coherence.scrubbing import scrub_payload, scrub_string
+from holon_coherence.scrubbing import scrub_headers, scrub_payload, scrub_string
 
 REDACTED = "[REDACTED]"
 NESTING_PAST_DEPTH_LIMIT = 51
@@ -87,6 +89,52 @@ def safe_int_handles_infinity() -> bool:
     return result == 7
 
 
+def scrub_payload_redacts_webhook_secret() -> bool:
+    scrubbed = scrub_payload({"webhook_secret": "abc123"})
+    return bool(scrubbed["webhook_secret"] == REDACTED)
+
+
+def scrub_payload_redacts_camel_case_token() -> bool:
+    scrubbed = scrub_payload({"githubToken": "abc123"})
+    return bool(scrubbed["githubToken"] == REDACTED)
+
+
+def scrub_string_redacts_fragment_access_token() -> bool:
+    scrubbed = scrub_string("https://h/cb#access_token=abc123&token_type=bearer")
+    return "abc123" not in scrubbed
+
+
+def scrub_string_redacts_leading_form_password() -> bool:
+    scrubbed = scrub_string("password=hunter2&user=bob")
+    return "hunter2" not in scrubbed
+
+
+def scrub_string_redacts_empty_user_url_password() -> bool:
+    scrubbed = scrub_string("https://:hunter2@host/path")
+    return "hunter2" not in scrubbed
+
+
+def scrub_headers_redacts_bytes_authorization() -> bool:
+    scrubbed = scrub_headers([(b"authorization", b"Bearer abc123")])
+    return "abc123" not in json.dumps(scrubbed)
+
+
+def merge_roles_keeps_dict_content() -> bool:
+    merged = merge_consecutive_roles(
+        [
+            {"role": "user", "content": {"type": "text", "text": "zzz999"}},
+            {"role": "user", "content": [{"type": "text", "text": "abc123"}]},
+        ]
+    )
+    rendered = json.dumps(merged)
+    return "zzz999" in rendered and "abc123" in rendered
+
+
+def host_address_rejects_mapped_bridge() -> bool:
+    address = ipaddress.ip_address("::ffff:172.17.0.1")
+    return is_usable_host_address(address) is False
+
+
 DEFECT_HANDLERS: dict[str, Callable[[], bool]] = {
     "defect_scrub_payload_x_api_key": scrub_payload_redacts_x_api_key,
     "defect_scrub_payload_openai_api_key": scrub_payload_redacts_openai_api_key,
@@ -99,4 +147,12 @@ DEFECT_HANDLERS: dict[str, Callable[[], bool]] = {
     "defect_scrub_string_url_userinfo_password": scrub_string_redacts_url_userinfo_password,
     "defect_merge_roles_merges_tool_results": merge_roles_keeps_tool_results,
     "defect_safe_int_overflows_on_infinity": safe_int_handles_infinity,
+    "defect_scrub_payload_webhook_secret": scrub_payload_redacts_webhook_secret,
+    "defect_scrub_payload_camel_case_token": scrub_payload_redacts_camel_case_token,
+    "defect_scrub_string_fragment_access_token": scrub_string_redacts_fragment_access_token,
+    "defect_scrub_string_leading_form_password": scrub_string_redacts_leading_form_password,
+    "defect_scrub_string_empty_user_url_password": scrub_string_redacts_empty_user_url_password,
+    "defect_scrub_headers_bytes_authorization": scrub_headers_redacts_bytes_authorization,
+    "defect_merge_roles_drops_dict_content": merge_roles_keeps_dict_content,
+    "defect_host_address_accepts_mapped_bridge": host_address_rejects_mapped_bridge,
 }
