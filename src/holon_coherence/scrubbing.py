@@ -38,8 +38,10 @@ _SECRET_HEADER_NAMES = {
 }
 
 _URL_QUERY_SECRET_PATTERN = re.compile(
-    r'(?i)([?&](?:key|api_key|apiKey|api-key|apikey|token|access_token|auth_token|secret|client_secret|client-secret|password|passwd)=)[^&\s"\'`<>#]+'
+    r'(?i)([?&](?:key|api_key|apiKey|api-key|apikey|(?:[a-z0-9_-]+[-_])?token|secret|client_secret|client-secret|password|passwd)=)[^&\s"\'`<>#]+'
 )
+
+_URL_USERINFO_PASSWORD_PATTERN = re.compile(r'([a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\s"\'`<>@:]+:)([^/?#\s"\'`<>@]+)(@)')
 
 _ANTHROPIC_KEY_PATTERN = re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")
 _OPENAI_KEY_PATTERN = re.compile(r"\bsk-(?:proj-|admin-|svcacct-)?[a-zA-Z0-9_\-]{20,}\b")
@@ -73,7 +75,7 @@ _BODY_SECRET_PATTERNS = [
 ]
 
 _SECRET_DICT_KEY_PATTERN = re.compile(
-    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|(?:[a-z0-9_-]+[-_])?api[-_]?key|(?:[a-z0-9_-]+[-_])?apikey|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
+    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|(?:[a-z0-9_-]+[-_])?api[-_]?key|(?:[a-z0-9_-]+[-_])?apikey|(?:aws[-_])?secret[-_](?:access[-_])?key|[a-z0-9_-]+[-_]token|[a-z0-9_-]+[-_]password|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
 )
 
 
@@ -90,6 +92,7 @@ def _is_secret_key(key: str) -> bool:
 def scrub_string(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
+    text = _URL_USERINFO_PASSWORD_PATTERN.sub(rf"\1{REDACTED_VALUE}\3", text)
     text = _URL_QUERY_SECRET_PATTERN.sub(rf"\1{REDACTED_VALUE}", text)
     for pattern in _BODY_SECRET_PATTERNS:
         text = pattern.sub(REDACTED_SECRET_VALUE, text)
