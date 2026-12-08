@@ -40,6 +40,9 @@ def hostname_addresses() -> set[str]:
 
 
 def is_usable_host_address(parsed: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if parsed.is_loopback or parsed.is_link_local or parsed.is_multicast or parsed.is_unspecified:
+    # why: an IPv4-mapped IPv6 address reaches the same interface as its embedded IPv4 address
+    mapped = parsed.ipv4_mapped if isinstance(parsed, ipaddress.IPv6Address) else None
+    resolved = parsed if mapped is None else mapped
+    if resolved.is_loopback or resolved.is_link_local or resolved.is_multicast or resolved.is_unspecified:
         return False
-    return not any(parsed.version == net.version and parsed in net for net in _EXCLUDED_HOST_NETWORKS)
+    return not any(resolved.version == net.version and resolved in net for net in _EXCLUDED_HOST_NETWORKS)

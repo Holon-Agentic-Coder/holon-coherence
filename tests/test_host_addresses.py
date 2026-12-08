@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import socket
 
 import pytest
 
-from holon_coherence.host_addresses import hostname_addresses
+from holon_coherence.host_addresses import hostname_addresses, is_usable_host_address
 
 
 def test_hostname_addresses_returns_resolved_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -57,3 +58,19 @@ def test_hostname_addresses_logs_lookup_failure_and_returns_empty(
     assert len(records) == 1
     assert "hostname lookup failed" in records[0].getMessage()
     assert expected_text in records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("address", "usable"),
+    [
+        ("::ffff:172.17.0.1", False),
+        ("::ffff:100.64.0.1", False),
+        ("172.17.0.1", False),
+        ("100.64.0.1", False),
+        ("::ffff:192.168.1.5", True),
+        ("192.168.1.5", True),
+        ("2001:db8::1", True),
+    ],
+)
+def test_is_usable_host_address_judges_mapped_ipv6_by_embedded_ipv4(address: str, usable: bool) -> None:
+    assert is_usable_host_address(ipaddress.ip_address(address)) is usable
