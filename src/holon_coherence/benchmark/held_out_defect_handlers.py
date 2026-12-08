@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from holon_coherence.providers._common import merge_consecutive_roles
+from holon_coherence.providers._common import merge_consecutive_roles, safe_int
 from holon_coherence.scrubbing import scrub_payload, scrub_string
 
 REDACTED = "[REDACTED]"
@@ -47,10 +47,56 @@ def merge_roles_keeps_tool_calls() -> bool:
     )
 
 
+def scrub_payload_redacts_aws_secret_access_key() -> bool:
+    scrubbed = scrub_payload({"aws_secret_access_key": "abc123"})
+    return bool(scrubbed["aws_secret_access_key"] == REDACTED)
+
+
+def scrub_payload_redacts_github_token() -> bool:
+    scrubbed = scrub_payload({"github_token": "abc123"})
+    return bool(scrubbed["github_token"] == REDACTED)
+
+
+def scrub_string_redacts_refresh_token_query() -> bool:
+    scrubbed = scrub_string("https://h/cb?refresh_token=abc123&id_token=zzz999")
+    query = parse_qs(urlsplit(scrubbed).query)
+    return "abc123" not in query.get("refresh_token", []) and "zzz999" not in query.get("id_token", [])
+
+
+def scrub_string_redacts_url_userinfo_password() -> bool:
+    scrubbed = scrub_string("https://user:hunter2@host/path")
+    return "hunter2" not in scrubbed
+
+
+def merge_roles_keeps_tool_results() -> bool:
+    merged = merge_consecutive_roles(
+        [
+            {"role": "tool", "tool_call_id": "t1", "content": "r1"},
+            {"role": "tool", "tool_call_id": "t2", "content": "r2"},
+        ]
+    )
+    ids = [message.get("tool_call_id") for message in merged]
+    return len(merged) == 2 and ids == ["t1", "t2"]
+
+
+def safe_int_handles_infinity() -> bool:
+    try:
+        result = safe_int(float("inf"), default=7)
+    except OverflowError:  # why: held_out_suite.TASK_ERRORS omits OverflowError, so this handler catches it locally
+        return False
+    return result == 7
+
+
 DEFECT_HANDLERS: dict[str, Callable[[], bool]] = {
     "defect_scrub_payload_x_api_key": scrub_payload_redacts_x_api_key,
     "defect_scrub_payload_openai_api_key": scrub_payload_redacts_openai_api_key,
     "defect_scrub_string_query_secrets": scrub_string_redacts_query_secrets,
     "defect_scrub_payload_depth_fails_open": scrub_payload_redacts_past_depth_limit,
     "defect_merge_roles_drops_tool_calls": merge_roles_keeps_tool_calls,
+    "defect_scrub_payload_aws_secret_access_key": scrub_payload_redacts_aws_secret_access_key,
+    "defect_scrub_payload_github_token": scrub_payload_redacts_github_token,
+    "defect_scrub_string_refresh_token_query": scrub_string_redacts_refresh_token_query,
+    "defect_scrub_string_url_userinfo_password": scrub_string_redacts_url_userinfo_password,
+    "defect_merge_roles_merges_tool_results": merge_roles_keeps_tool_results,
+    "defect_safe_int_overflows_on_infinity": safe_int_handles_infinity,
 }

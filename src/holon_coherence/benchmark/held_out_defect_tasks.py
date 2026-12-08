@@ -23,4 +23,28 @@ DEFECT_TASKS: tuple[BenchmarkTask, ...] = (
         "defect_merge_roles_drops_tool_calls",
         "defect: merge_consecutive_roles drops tool_calls and writes a literal None into content",
     ),
+    BenchmarkTask(
+        "defect_scrub_payload_aws_secret_access_key",
+        "defect: scrub_payload leaves an aws_secret_access_key body value unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_payload_github_token",
+        "defect: scrub_payload leaves a github_token body value that scrub_headers redacts",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_refresh_token_query",
+        "defect: scrub_string leaves refresh_token and id_token query values in a URL",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_url_userinfo_password",
+        "defect: scrub_string leaves a URL userinfo password unredacted",
+    ),
+    BenchmarkTask(
+        "defect_merge_roles_merges_tool_results",
+        "defect: merge_consecutive_roles merges consecutive tool result messages and drops tool_call_id",
+    ),
+    BenchmarkTask(
+        "defect_safe_int_overflows_on_infinity",
+        "defect: safe_int raises OverflowError on float infinity instead of returning default",
+    ),
 )
