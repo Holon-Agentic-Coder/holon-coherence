@@ -16,6 +16,7 @@ from holon_coherence.metrics_math import (
     format_rate,
     positive_rate,
     positive_seconds,
+    to_int,
 )
 from holon_coherence.mitm_addon import (
     CumulativeMetrics,
@@ -280,3 +281,22 @@ class TestTelemetryThroughput:
         assert positive_rate(None) is None
         assert format_rate(None) == UNMEASURED
         assert format_rate(12.3456, 2) == "12.35"
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (float("inf"), 0),
+            (float("-inf"), 0),
+            (float("nan"), 0),
+            (None, 0),
+            (True, 0),
+            (False, 0),
+            (-3, 0),
+            (0, 0),
+            ("12", 12),
+            (7.9, 7),
+            ("bad", 0),
+        ],
+    )
+    def test_to_int_coerces_values_and_clamps(self, value: object, expected: int) -> None:
+        assert to_int(value) == expected
