@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from holon_coherence.providers._common import merge_consecutive_roles
 
 
@@ -187,3 +189,39 @@ def test_merge_list_and_none_content_preserves_blocks_without_mutating_caller() 
     assert merged_none_list[0]["content"] == [{"type": "text", "text": "beta"}]
     merged_none_list[0]["content"][0]["text"] = "changed"
     assert block_2["text"] == "beta"
+
+
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [
+        (
+            [
+                {"role": "tool", "tool_call_id": "t1", "content": "r1"},
+                {"role": "tool", "tool_call_id": "t2", "content": "r2"},
+            ],
+            [
+                {"role": "tool", "tool_call_id": "t1", "content": "r1"},
+                {"role": "tool", "tool_call_id": "t2", "content": "r2"},
+            ],
+        ),
+        (
+            [
+                {"role": "tool", "tool_call_id": "t1", "content": "r1"},
+                {"role": "tool", "tool_call_id": "t1", "content": "r2"},
+            ],
+            [{"role": "tool", "tool_call_id": "t1", "content": "r1\n\nr2"}],
+        ),
+        (
+            [
+                {"role": "assistant", "content": "a1"},
+                {"role": "assistant", "content": "a2"},
+            ],
+            [{"role": "assistant", "content": "a1\n\na2"}],
+        ),
+    ],
+)
+def test_merge_consecutive_roles_tool_call_id_handling(
+    messages: list[dict[str, Any]],
+    expected: list[dict[str, Any]],
+) -> None:
+    assert merge_consecutive_roles(messages) == expected

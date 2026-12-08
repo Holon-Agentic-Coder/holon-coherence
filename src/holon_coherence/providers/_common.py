@@ -109,17 +109,17 @@ def _merge_two_messages(prev: dict[str, Any], curr: dict[str, Any]) -> None:
 
 
 def merge_consecutive_roles(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not messages:
-        return []
     merged: list[dict[str, Any]] = []
     for msg in messages:
         if not isinstance(msg, dict):
             merged.append(list(msg) if isinstance(msg, list) else msg)
             continue
-        if not merged or not isinstance(merged[-1], dict) or merged[-1].get("role") != msg.get("role"):
-            merged.append(dict(msg))
+        prev = merged[-1] if merged else None
+        key = (msg.get("role"), msg.get("tool_call_id"))
+        if isinstance(prev, dict) and (prev.get("role"), prev.get("tool_call_id")) == key:
+            _merge_two_messages(prev, msg)
         else:
-            _merge_two_messages(merged[-1], msg)
+            merged.append(dict(msg))
     return merged
 
 
