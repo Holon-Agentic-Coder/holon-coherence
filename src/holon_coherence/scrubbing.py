@@ -75,8 +75,11 @@ _BODY_SECRET_PATTERNS = [
 ]
 
 _SECRET_DICT_KEY_PATTERN = re.compile(
-    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|(?:[a-z0-9_-]+[-_])?api[-_]?key|(?:[a-z0-9_-]+[-_])?apikey|(?:aws[-_])?secret[-_](?:access[-_])?key|[a-z0-9_-]+[-_]token|[a-z0-9_-]+[-_]password|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
+    r"(?i)^(?:auth|authorization|credential|credentials|password|passwd|token|(?:[a-z0-9_-]+[-_])?api[-_]?key|(?:[a-z0-9_-]+[-_])?apikey|(?:aws[-_])?secret[-_](?:access[-_])?key|[a-z0-9_-]+[-_]token|[a-z0-9_-]+[-_]password|[a-z0-9_-]+[-_]secret|api[-_]?token|auth[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|secret|private[-_]?key|client[-_]?secret|session[-_]?token)$"
 )
+
+# why: matched on the original spelling; lowercasing erases the capital that marks the last word of a camelCase key
+_CAMEL_CASE_SECRET_KEY_PATTERN = re.compile(r"[a-z0-9](?:Token|Secret|Password)$")
 
 
 def _is_secret_key(key: str) -> bool:
@@ -86,6 +89,7 @@ def _is_secret_key(key: str) -> bool:
         normalized in _SECRET_HEADER_NAMES
         or hyphenated in _SECRET_HEADER_NAMES
         or bool(_SECRET_DICT_KEY_PATTERN.match(normalized))
+        or bool(_CAMEL_CASE_SECRET_KEY_PATTERN.search(key))
     )
 
 
@@ -126,8 +130,7 @@ def scrub_payload(data: Any, max_depth: int = 50) -> Any:
     if isinstance(data, dict):
         cleaned: dict[str, Any] = {}
         for k, v in data.items():
-            k_str = str(k).lower()
-            if _is_secret_key(k_str):
+            if _is_secret_key(str(k)):
                 cleaned[k] = REDACTED_VALUE
             else:
                 cleaned[k] = scrub_payload(v, max_depth=max_depth - 1)

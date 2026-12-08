@@ -220,6 +220,50 @@ def test_scrub_payload_preserves_usage_counts_and_benign_keys() -> None:
     assert scrub_payload(payload) == payload
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "webhook_secret",
+        "WEBHOOK_SECRET",
+        "signing-secret",
+        "githubToken",
+        "webhookSecret",
+        "dbPassword",
+        "nextPageToken",
+    ],
+)
+def test_scrub_payload_redacts_prefixed_secret_and_camel_case_keys(key: str) -> None:
+    assert scrub_payload({key: "abc123"}) == {key: REDACTED_VALUE}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "maxTokens",
+        "inputTokens",
+        "outputTokens",
+        "max_tokens",
+        "input_tokens",
+        "token_count",
+        "tokens",
+        "secrets",
+        "secretary",
+        "isSecretary",
+        "author",
+        "authenticity",
+    ],
+)
+def test_scrub_payload_preserves_plural_and_benign_key_values(key: str) -> None:
+    assert scrub_payload({key: "abc123"}) == {key: "abc123"}
+
+
+def test_scrub_headers_still_redacts_webhook_secret_and_camel_case_token() -> None:
+    assert scrub_headers({"webhook_secret": "abc123", "githubToken": "abc123"}) == {
+        "webhook_secret": REDACTED_VALUE,
+        "githubtoken": REDACTED_VALUE,
+    }
+
+
 def test_scrub_string_redacts_refresh_and_id_token_query_probe() -> None:
     cleaned = scrub_string("https://h/cb?refresh_token=abc123&id_token=zzz999")
     assert "abc123" not in cleaned
