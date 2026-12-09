@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import ast
 import copy
+from pathlib import Path
 from typing import Any
 
+from holon_coherence.providers import openai_history
 from holon_coherence.providers.openai_history import (
     RECENT_UNTOUCHED_TURNS,
     deduplicate_openai_messages,
@@ -119,3 +122,16 @@ def test_summarize_returns_input_unchanged_without_suffix_start() -> None:
 
     assert result is messages
     assert stats == {"tool_outputs_omitted": 0, "turns_summarized": 0}
+
+
+def test_openai_history_module_contains_no_copy_import_or_deepcopy_references() -> None:
+    tree = ast.parse(Path(openai_history.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(alias.name != "copy" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module != "copy"
+        elif isinstance(node, ast.Attribute):
+            assert node.attr != "deepcopy"
+        elif isinstance(node, ast.Name):
+            assert node.id != "deepcopy"
