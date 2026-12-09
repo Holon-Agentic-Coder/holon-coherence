@@ -3,6 +3,8 @@ name: Test - No Harness References
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -20,8 +22,8 @@ jobs:
       - name: Check diff and PR body for harness references
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           python3 scripts/check_no_harness_references.py diff \
