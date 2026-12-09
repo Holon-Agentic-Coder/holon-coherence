@@ -79,4 +79,24 @@ DEFECT_TASKS: tuple[BenchmarkTask, ...] = (
         "defect_host_address_accepts_mapped_bridge",
         "defect: is_usable_host_address accepts an IPv4-mapped Docker bridge address",
     ),
+    BenchmarkTask(
+        "defect_scrub_string_json_aws_secret_access_key",
+        "defect: scrub_string leaves a JSON-quoted aws_secret_access_key value unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_bearer_header_line",
+        "defect: scrub_string leaves an opaque bearer token in an Authorization header line unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_payload_json_string_api_key",
+        "defect: scrub_payload leaves an api_key inside a JSON-encoded string value unredacted",
+    ),
+    BenchmarkTask(
+        "defect_scrub_string_private_key_query",
+        "defect: scrub_string leaves a private_key query value that scrub_payload redacts as a key",
+    ),
+    BenchmarkTask(
+        "defect_cache_scrub_header_pair_list",
+        "defect: scrub_sensitive_data leaves headers given as name and value pairs unredacted",
+    ),
 )

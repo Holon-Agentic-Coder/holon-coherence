@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from holon_coherence.host_addresses import is_usable_host_address
+from holon_coherence.hybrid_cache import scrub_sensitive_data
 from holon_coherence.providers._common import merge_consecutive_roles, safe_int
 from holon_coherence.scrubbing import scrub_headers, scrub_payload, scrub_string
 
@@ -135,6 +136,28 @@ def host_address_rejects_mapped_bridge() -> bool:
     return is_usable_host_address(address) is False
 
 
+def scrub_string_redacts_json_aws_secret_access_key() -> bool:
+    line = '"aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"'
+    return "bPxRfiCY" not in scrub_string(line)
+
+
+def scrub_string_redacts_bearer_header_line() -> bool:
+    return "abc123opaque" not in scrub_string('curl -H "Authorization: Bearer abc123opaque" https://h/v1')
+
+
+def scrub_payload_redacts_json_string_api_key() -> bool:
+    return "abc123" not in json.dumps(scrub_payload({"arguments": '{"api_key": "abc123"}'}))
+
+
+def scrub_string_redacts_private_key_query() -> bool:
+    return "abc123" not in scrub_string("https://h/cb?private_key=abc123&state=ok")
+
+
+def cache_scrub_redacts_header_pair_list() -> bool:
+    entry = {"request": {"headers": [["authorization", "Bearer abc123"]]}}
+    return "abc123" not in json.dumps(scrub_sensitive_data(entry))
+
+
 DEFECT_HANDLERS: dict[str, Callable[[], bool]] = {
     "defect_scrub_payload_x_api_key": scrub_payload_redacts_x_api_key,
     "defect_scrub_payload_openai_api_key": scrub_payload_redacts_openai_api_key,
@@ -155,4 +178,9 @@ DEFECT_HANDLERS: dict[str, Callable[[], bool]] = {
     "defect_scrub_headers_bytes_authorization": scrub_headers_redacts_bytes_authorization,
     "defect_merge_roles_drops_dict_content": merge_roles_keeps_dict_content,
     "defect_host_address_accepts_mapped_bridge": host_address_rejects_mapped_bridge,
+    "defect_scrub_string_json_aws_secret_access_key": scrub_string_redacts_json_aws_secret_access_key,
+    "defect_scrub_string_bearer_header_line": scrub_string_redacts_bearer_header_line,
+    "defect_scrub_payload_json_string_api_key": scrub_payload_redacts_json_string_api_key,
+    "defect_scrub_string_private_key_query": scrub_string_redacts_private_key_query,
+    "defect_cache_scrub_header_pair_list": cache_scrub_redacts_header_pair_list,
 }
