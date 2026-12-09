@@ -57,14 +57,16 @@ class _FakeOpener:
 class TestWaitForProxyReadySuite:
     def test_wait_for_proxy_ready_immediate_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
         mock_resp = SimpleNamespace(status=200)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", Recorder.returning(mock_resp))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.container.proxy_readiness._urlopen_no_proxy", Recorder.returning(mock_resp)
+        )
         assert wait_for_proxy_ready(8080) is True
 
     def test_wait_for_proxy_ready_fail_fast_when_container_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         refused = urllib.error.URLError(ConnectionRefusedError())
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder(True, False))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", _Raising(refused))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder(True, False))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", _Raising(refused))
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert wait_for_proxy_ready(8080, timeout=15.0) is False
 
@@ -74,8 +76,8 @@ class TestWaitForProxyReady:
         mock_resp = SimpleNamespace(status=200)
         urlopen = Recorder.returning(mock_resp)
         sleep = Recorder()
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(time, "sleep", sleep)
         assert wait_for_proxy_ready(8080) is True
         assert len(urlopen.calls) == 1
@@ -89,8 +91,8 @@ class TestWaitForProxyReady:
             mock_resp,
         )
         sleep = Recorder.returning(None)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(time, "sleep", sleep)
         assert wait_for_proxy_ready(8080) is True
         assert len(urlopen.calls) == 3
@@ -106,8 +108,8 @@ class TestWaitForProxyReady:
             fp=None,
         )
         urlopen = Recorder(http_404, mock_resp)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert wait_for_proxy_ready(8080) is True
         assert len(urlopen.calls) == 2
@@ -118,17 +120,17 @@ class TestWaitForProxyReady:
 
     def test_wait_for_proxy_ready_fail_fast_when_container_exits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         refused = urllib.error.URLError(ConnectionRefusedError())
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder(True, False))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", _Raising(refused))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder(True, False))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", _Raising(refused))
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert wait_for_proxy_ready(8080, timeout=15.0) is False
 
     def test_wait_for_proxy_ready_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
         fake_time = _FakeTime(wall_step=0.0, sleep_step=1.0)
         urlopen = _Raising(urllib.error.URLError(ConnectionRefusedError()))
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.time", fake_time)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.time", fake_time)
         assert wait_for_proxy_ready(8080, timeout=3.0) is False
         assert len(urlopen.calls) == 3
         assert len(fake_time.sleep_calls) == 3
@@ -146,8 +148,8 @@ class TestWaitForProxyReady:
         mock_resp = SimpleNamespace(status=200)
         urlopen = Recorder(http_503, mock_resp)
         sleep = Recorder.returning(None)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(time, "sleep", sleep)
         assert wait_for_proxy_ready(8080) is True
         assert len(urlopen.calls) == 2
@@ -157,7 +159,7 @@ class TestWaitForProxyReady:
     def test_wait_for_proxy_ready_ignores_env_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         mock_resp = SimpleNamespace(status=200)
         build = Recorder.returning(_FakeOpener(mock_resp))
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
         monkeypatch.setattr(urllib.request, "build_opener", build)
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert wait_for_proxy_ready(8080) is True
@@ -172,9 +174,9 @@ class TestWaitForProxyReady:
     def test_wait_for_proxy_ready_backwards_wall_step_does_not_extend(self, monkeypatch: pytest.MonkeyPatch) -> None:
         fake_time = self._stepping_clock(-3600.0)
         urlopen = _Raising(urllib.error.URLError(ConnectionRefusedError()))
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.time", fake_time)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.time", fake_time)
         assert wait_for_proxy_ready(8080, timeout=1.0) is False
         assert len(urlopen.calls) == 4
         assert len(fake_time.time_calls) == 0
@@ -184,9 +186,9 @@ class TestWaitForProxyReady:
     ) -> None:
         fake_time = self._stepping_clock(+3600.0)
         urlopen = _Raising(urllib.error.URLError(ConnectionRefusedError()))
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", urlopen)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.time", fake_time)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.time", fake_time)
         assert wait_for_proxy_ready(8080, timeout=1.0) is False
         assert len(urlopen.calls) == 4
         assert len(fake_time.time_calls) == 0
@@ -207,9 +209,9 @@ class TestWaitForProxyReady:
                 raise refused
             return mock_resp
 
-        monkeypatch.setattr("holon_coherence.container.lifecycle.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr("holon_coherence.container.lifecycle._urlopen_no_proxy", flaky_open)
-        monkeypatch.setattr("holon_coherence.container.lifecycle.time", fake_time)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness._urlopen_no_proxy", flaky_open)
+        monkeypatch.setattr("holon_coherence.container.proxy_readiness.time", fake_time)
         assert wait_for_proxy_ready(8080, timeout=15.0) is True
         assert len(attempts) == 3
         assert len(fake_time.sleep_calls) == 2

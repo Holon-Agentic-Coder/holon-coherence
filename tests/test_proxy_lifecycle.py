@@ -30,6 +30,7 @@ from holon_coherence.settings import CoherenceSettings
 from tests.recorder import Recorder
 
 LIFECYCLE = "holon_coherence.container.lifecycle"
+READINESS = "holon_coherence.container.proxy_readiness"
 
 
 def _config(tmp_path: Path, **overrides: object) -> ProxyLifecycleConfig:
@@ -143,8 +144,8 @@ class TestProxyLifecycleWaitUntilReady:
     def test_immediate_200(self, monkeypatch: pytest.MonkeyPatch) -> None:
         urlopen = Recorder.returning(SimpleNamespace(status=200))
         sleep = Recorder.returning(None)
-        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr(f"{READINESS}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{READINESS}._urlopen_no_proxy", urlopen)
         monkeypatch.setattr(time, "sleep", sleep)
         assert ProxyLifecycle(ProxyLifecycleConfig(port=9191)).wait_until_ready() is True
         assert urlopen.calls[-1][0][0].full_url == "http://127.0.0.1:9191/holon/api/metrics"
@@ -152,9 +153,9 @@ class TestProxyLifecycleWaitUntilReady:
 
     def test_fails_fast_when_container_stops(self, monkeypatch: pytest.MonkeyPatch) -> None:
         running = Recorder(True, False)
-        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", running)
+        monkeypatch.setattr(f"{READINESS}.is_container_running", running)
         monkeypatch.setattr(
-            f"{LIFECYCLE}._urlopen_no_proxy", _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
+            f"{READINESS}._urlopen_no_proxy", _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
         )
         monkeypatch.setattr(time, "sleep", Recorder.returning(None))
         assert ProxyLifecycle(ProxyLifecycleConfig(container_name="box")).wait_until_ready() is False
@@ -170,9 +171,9 @@ class TestProxyLifecycleWaitUntilReady:
 
         fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=fake_sleep)
         urlopen = _AlwaysRaises(urllib.error.URLError(ConnectionRefusedError()))
-        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", urlopen)
-        monkeypatch.setattr(f"{LIFECYCLE}.time", fake_time)
+        monkeypatch.setattr(f"{READINESS}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{READINESS}._urlopen_no_proxy", urlopen)
+        monkeypatch.setattr(f"{READINESS}.time", fake_time)
         assert ProxyLifecycle().wait_until_ready(timeout_seconds=1.0, poll_interval=0.25) is False
         assert len(urlopen.calls) == 4
         assert len(sleeps) == 4
@@ -180,8 +181,8 @@ class TestProxyLifecycleWaitUntilReady:
     def test_retry_then_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
         responses = [urllib.error.URLError(ConnectionRefusedError()), SimpleNamespace(status=200)]
         sleep = Recorder.returning(None)
-        monkeypatch.setattr(f"{LIFECYCLE}.is_container_running", Recorder.returning(True))
-        monkeypatch.setattr(f"{LIFECYCLE}._urlopen_no_proxy", Recorder(*responses))
+        monkeypatch.setattr(f"{READINESS}.is_container_running", Recorder.returning(True))
+        monkeypatch.setattr(f"{READINESS}._urlopen_no_proxy", Recorder(*responses))
         monkeypatch.setattr(time, "sleep", sleep)
         assert ProxyLifecycle().wait_until_ready() is True
         assert len(sleep.calls) == 1
