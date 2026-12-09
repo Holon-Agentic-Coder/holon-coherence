@@ -312,3 +312,22 @@ def test_scrub_string_redacts_url_userinfo_password() -> None:
 )
 def test_scrub_string_preserves_non_userinfo_urls_and_text(text: str) -> None:
     assert scrub_string(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://h/cb#access_token=abc123&token_type=bearer",
+        "password=hunter2&user=bob",
+        "https://:hunter2@host/path",
+    ],
+)
+def test_scrub_string_redacts_fragment_leading_form_and_empty_user_secrets(text: str) -> None:
+    cleaned = scrub_string(text)
+    assert "abc123" not in cleaned
+    assert "hunter2" not in cleaned
+
+
+def test_scrub_headers_decodes_bytes_pairs() -> None:
+    headers = [(b"authorization", b"Bearer abc123"), (b"content-type", b"application/json")]
+    assert scrub_headers(headers) == {"authorization": REDACTED_VALUE, "content-type": "application/json"}

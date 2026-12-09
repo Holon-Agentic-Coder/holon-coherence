@@ -38,10 +38,10 @@ _SECRET_HEADER_NAMES = {
 }
 
 _URL_QUERY_SECRET_PATTERN = re.compile(
-    r'(?i)([?&](?:key|api_key|apiKey|api-key|apikey|(?:[a-z0-9_-]+[-_])?token|secret|client_secret|client-secret|password|passwd)=)[^&\s"\'`<>#]+'
+    r'(?i)((?:^|[?&#])(?:key|api_key|apiKey|api-key|apikey|(?:[a-z0-9_-]+[-_])?token|secret|client_secret|client-secret|password|passwd)=)[^&\s"\'`<>#]+'
 )
 
-_URL_USERINFO_PASSWORD_PATTERN = re.compile(r'([a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\s"\'`<>@:]+:)([^/?#\s"\'`<>@]+)(@)')
+_URL_USERINFO_PASSWORD_PATTERN = re.compile(r'([a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\s"\'`<>@:]*:)([^/?#\s"\'`<>@]+)(@)')
 
 _ANTHROPIC_KEY_PATTERN = re.compile(r"\bsk-ant-[a-zA-Z0-9_\-]{20,}\b")
 _OPENAI_KEY_PATTERN = re.compile(r"\bsk-(?:proj-|admin-|svcacct-)?[a-zA-Z0-9_\-]{20,}\b")
@@ -103,6 +103,10 @@ def scrub_string(text: str) -> str:
     return text
 
 
+def _header_text(value: Any) -> str:
+    return value.decode("latin-1") if isinstance(value, bytes) else str(value)
+
+
 def scrub_headers(headers: Any) -> dict[str, str]:
     cleaned: dict[str, str] = {}
     if hasattr(headers, "items"):
@@ -115,11 +119,11 @@ def scrub_headers(headers: Any) -> dict[str, str]:
         return {}
 
     for k, v in items:
-        k_str = str(k).lower()
+        k_str = _header_text(k).lower()
         if _is_secret_key(k_str) or "token" in k_str or "secret" in k_str:
             cleaned[k_str] = REDACTED_VALUE
         else:
-            cleaned[k_str] = scrub_string(str(v))
+            cleaned[k_str] = scrub_string(_header_text(v))
     return cleaned
 
 
