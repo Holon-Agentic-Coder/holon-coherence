@@ -44,6 +44,10 @@ class TestParseLocalTarget:
             ("localhost", LocalTarget("localhost", None)),
             ("ollama.local", LocalTarget("ollama.local", None)),
             ("fe80::1", LocalTarget("fe80::1", None)),
+            ("[::1]", LocalTarget("::1", None)),
+            ("[fe80::1%en0]:9", LocalTarget("fe80::1", 9)),
+            ("localhost:1", LocalTarget("localhost", 1)),
+            ("localhost:65535", LocalTarget("localhost", 65535)),
         ],
     )
     def test_authority_forms(self, raw: str, expected: LocalTarget) -> None:
@@ -84,6 +88,12 @@ class TestParseLocalTarget:
             "::",
             "[::]:80",
             ":::11434",
+            "[::1",
+            "[::1]x",
+            "[]:80",
+            "localhost:65536",
+            "host:notaport",
+            "a:b:c",
         ],
     )
     def test_invalid_forms(self, raw: str | None) -> None:
