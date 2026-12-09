@@ -28,7 +28,7 @@ PROMPT_TEMPLATES = ("planner.template.md", "executor.template.md")
 REGRESSION_PROVENANCE = re.compile(r"#\d+ [0-9a-f]{7}")
 MIN_REGRESSION_TASKS = 20
 MAX_REGRESSION_TASKS = 30
-MIN_DEFECT_TASKS = 19
+MIN_DEFECT_TASKS = 24
 OPEN_DEFECT_TASK_IDS = (
     "defect_scrub_payload_aws_secret_access_key",
     "defect_scrub_payload_github_token",
@@ -44,6 +44,11 @@ OPEN_DEFECT_TASK_IDS = (
     "defect_scrub_headers_bytes_authorization",
     "defect_merge_roles_drops_dict_content",
     "defect_host_address_accepts_mapped_bridge",
+    "defect_scrub_string_json_aws_secret_access_key",
+    "defect_scrub_string_bearer_header_line",
+    "defect_scrub_payload_json_string_api_key",
+    "defect_scrub_string_private_key_query",
+    "defect_cache_scrub_header_pair_list",
 )
 
 
