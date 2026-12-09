@@ -2,6 +2,8 @@ name: Test - Commit Trailers
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -17,4 +19,6 @@ jobs:
           fetch-depth: 0
 
       - name: Check commit trailers
+        # why: the queue commit message is written by GitHub; the pull request's own commits were checked on the pull request
+        if: github.event_name == 'pull_request'
         run: python3 scripts/check_commit_trailers.py --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
