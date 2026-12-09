@@ -225,3 +225,23 @@ def test_merge_consecutive_roles_tool_call_id_handling(
     expected: list[dict[str, Any]],
 ) -> None:
     assert merge_consecutive_roles(messages) == expected
+
+
+ALPHA_BLOCK: dict[str, Any] = {"type": "text", "text": "alpha"}
+BETA_BLOCK: dict[str, Any] = {"type": "text", "text": "beta"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (dict(ALPHA_BLOCK), [dict(BETA_BLOCK)]),
+        ([dict(ALPHA_BLOCK)], dict(BETA_BLOCK)),
+        ("alpha", dict(BETA_BLOCK)),
+        (dict(ALPHA_BLOCK), "beta"),
+    ],
+    ids=["dict+list", "list+dict", "str+dict", "dict+str"],
+)
+def test_merge_keeps_dict_content_as_block(first: Any, second: Any) -> None:
+    merged = merge_consecutive_roles([{"role": "user", "content": first}, {"role": "user", "content": second}])
+
+    assert merged == [{"role": "user", "content": [ALPHA_BLOCK, BETA_BLOCK]}]

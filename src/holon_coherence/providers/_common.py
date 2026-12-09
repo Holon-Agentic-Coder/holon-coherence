@@ -73,6 +73,8 @@ class TokenCounts(tuple):
 
 
 def _to_content_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, dict):
+        return [dict(content)]
     if isinstance(content, list):
         return [dict(item) if isinstance(item, dict) else item for item in content]
     if isinstance(content, str):
@@ -84,7 +86,7 @@ def _merge_content(prev: dict[str, Any], curr: dict[str, Any]) -> None:
     if "content" not in prev and "content" not in curr:
         return
     prev_content, curr_content = prev.get("content"), curr.get("content")
-    if isinstance(prev_content, list) or isinstance(curr_content, list):
+    if isinstance(prev_content, list | dict) or isinstance(curr_content, list | dict):
         prev["content"] = _to_content_blocks(prev_content) + _to_content_blocks(curr_content)
     elif prev_content is None or curr_content is None:
         prev["content"] = curr_content if prev_content is None else prev_content
@@ -165,14 +167,7 @@ def extract_single_message_user_text(msg: dict[str, Any]) -> list[str]:
     if isinstance(content, str):
         return [content]
     if isinstance(content, list):
-        out: list[str] = []
-        for item in content:
-            extracted = extract_item_text(item)
-            if extracted:
-                out.extend(extracted)
-            elif isinstance(item, str):
-                out.append(item)
-        return out
+        return [text for item in content for text in extract_item_text(item)]
     if isinstance(content, dict):
         return extract_item_text(content)
     if content is not None:
