@@ -73,46 +73,48 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def _split_authority(value: str) -> tuple[str | None, int | None]:  # noqa: C901, PLR0911, PLR0912
-    value = value.strip()
-    if not value:
+def _split_bracketed(value: str) -> tuple[str | None, str | None]:
+    match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", value)
+    if not match:
         return None, None
+    return match.group(1), match.group(2)
 
-    if value.startswith("["):
-        match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", value)
-        if not match:
-            return None, None
-        host, port = match.group(1), match.group(2)
-    else:
-        # why: in an unbracketed IPv6 literal such as fe80::1 the last group is an address part, not a port
-        if value.count(":") > 1:
-            try:
-                ipaddress.IPv6Address(value)
-            except ValueError:
-                return None, None  # why: reject malformed strings like ':::11434' instead of guessing a port
-            host, port = value, None
-        else:
-            head, sep, tail = value.rpartition(":")
-            if tail.isdigit():
-                host, port = head, tail
-            elif sep:  # why: 'host:notaport' or 'host:' is a mistake, not a portless host or unbracketed IPv6
-                return None, None
-            else:
-                host, port = value, None
 
-    host = normalize_host(host)
-    if not host or not _HOST_CHARS_RE.match(host):
+def _split_unbracketed(value: str) -> tuple[str | None, str | None]:
+    # why: in an unbracketed IPv6 literal such as fe80::1 the last group is an address part, not a port
+    if value.count(":") > 1:
+        try:
+            ipaddress.IPv6Address(value)
+        except ValueError:
+            return None, None  # why: reject malformed strings like ':::11434' instead of guessing a port
+        return value, None
+    head, sep, tail = value.rpartition(":")
+    if tail.isdigit():
+        return head, tail
+    if sep:  # why: 'host:notaport' or 'host:' is a mistake, not a portless host or unbracketed IPv6
         return None, None
+    return value, None
+
+
+def _is_dialable_host(host: str) -> bool:
     # why: 0.0.0.0 and :: are bind addresses, not endpoints anyone can dial
-    if _is_unspecified_address(host):
-        return None, None
-    if port is None:
-        return host, None
+    return bool(host) and _HOST_CHARS_RE.match(host) is not None and not _is_unspecified_address(host)
 
-    port_num = int(port)
-    if not (1 <= port_num <= 65535):
+
+def _split_authority(value: str) -> tuple[str | None, int | None]:
+    value = value.strip()
+    raw_host, port_text = _split_bracketed(value) if value.startswith("[") else _split_unbracketed(value)
+    if raw_host is None:
         return None, None
-    return host, port_num
+    host = normalize_host(raw_host)
+    if not _is_dialable_host(host):
+        return None, None
+    if port_text is None:
+        return host, None
+    port = int(port_text)
+    if not (1 <= port <= 65535):
+        return None, None
+    return host, port
 
 
 def _is_unspecified_address(host: str) -> bool:
