@@ -154,7 +154,7 @@ class TestHostLocalContainerWiring:
         assert {"github.com", "169.254.169.254"} <= entries
         assert env["NO_PROXY"] == env["no_proxy"]
 
-    def test_stop_host_proxy_waits_for_port_release_before_returning(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_unfit_running_container_fails_if_port_cannot_be_freed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stop = Recorder.returning(None)
         monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
         monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder.returning(True))
