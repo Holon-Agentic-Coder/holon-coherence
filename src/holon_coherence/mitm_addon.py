@@ -13,7 +13,7 @@ from holon_coherence.host_local import (
     targets_from_env,
 )
 from holon_coherence.metrics_math import (
-    DEFAULT_WIRE_LOG_DIR,
+    MITM_WIRE_LOG_DIR,
     UNMEASURED,
     average,
     compute_decode_tps,
@@ -94,8 +94,8 @@ def _proxy_own_ports(addon: MitmproxyAddon | None = None) -> tuple[int, ...]:
 __all__ = [
     "CACHE_DIR",
     "DEFAULT_PROXY_LISTEN_PORT",
-    "DEFAULT_WIRE_LOG_DIR",
     "GATEWAY_HOSTNAME",
+    "MITM_WIRE_LOG_DIR",
     "UNMEASURED",
     "WIRE_LOG_DIR",
     "_BODY_SECRET_PATTERNS",

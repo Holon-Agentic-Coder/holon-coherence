@@ -5,18 +5,20 @@ import os
 import sys
 from dataclasses import dataclass
 
+from holon_coherence.ca_generator import (
+    HOLON_ROOT_CA_KEY_FILENAME,
+    MITMPROXY_CA_PEM_FILENAME,
+)
 from holon_coherence.container.docker_probe import CONTAINER_PROXY_PORT, get_container_name
+from holon_coherence.file_modes import OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE
 from holon_coherence.host_local import GATEWAY_HOSTNAME, HOST_LOCAL_ENV_VAR
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
-DEFAULT_PROXY_PORT = 8080
 DEFAULT_WEB_PORT = 8081
 DEFAULT_IMAGE = "holon-coherence:latest"
-CA_CERT_FILENAME = "mitmproxy-ca-cert.pem"
-CA_PEM_FILENAME = "mitmproxy-ca.pem"
-PRIVATE_CA_KEY_FILENAMES = (CA_PEM_FILENAME, "holon-root-ca.key")
-PRIVATE_DIR_MODE = 0o700
-PRIVATE_FILE_MODE = 0o600
+PRIVATE_CA_KEY_FILENAMES = (MITMPROXY_CA_PEM_FILENAME, HOLON_ROOT_CA_KEY_FILENAME)
+PRIVATE_DIR_MODE = OWNER_ONLY_DIR_MODE
+PRIVATE_FILE_MODE = OWNER_ONLY_FILE_MODE
 CAP_DROP_ALL_ARG = "--cap-drop=ALL"
 NO_NEW_PRIVILEGES_ARG = "--security-opt=no-new-privileges"
 MEMORY_LIMIT_ARG = "--memory=1g"

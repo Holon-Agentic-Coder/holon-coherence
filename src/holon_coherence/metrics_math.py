@@ -4,10 +4,11 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from holon_coherence.providers._common import CHARS_PER_ESTIMATED_TOKEN
+
 MIN_STREAMING_WINDOW_SEC = 0.05  # why: shorter windows are socket/parse latency or a buffered burst, not real tok/s
 UNMEASURED = "unmeasured"
-DEFAULT_WIRE_LOG_DIR = ".holon/mitm_wire_logs"
-CHARS_PER_ESTIMATED_TOKEN = 4
+MITM_WIRE_LOG_DIR = ".holon/mitm_wire_logs"
 MILLISECONDS_PER_SECOND = 1000.0
 RATE_ROUND_DIGITS = 4
 METRIC_ROUND_DIGITS = 2

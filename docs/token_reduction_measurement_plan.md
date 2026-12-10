@@ -88,9 +88,9 @@ that appends full transaction details to `${WIRE_LOG_DIR}/turn_{turn_id}_{flow_i
   `mitm_addon.py` imports it:
 
   ```python
-  from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR  # ".holon/mitm_wire_logs"
+  from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR  # ".holon/mitm_wire_logs"
 
-  WIRE_LOG_DIR = os.getenv("WIRE_LOG_DIR", DEFAULT_WIRE_LOG_DIR)
+  WIRE_LOG_DIR = os.getenv("WIRE_LOG_DIR", MITM_WIRE_LOG_DIR)
   ```
 
   In local development, transactions default to `.holon/mitm_wire_logs/` (relative to the working directory). When

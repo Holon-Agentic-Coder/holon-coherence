@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_CA_CERT_FILENAME
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
@@ -31,16 +32,16 @@ def _resolve_ca_certificate_path(ca_cert_path: str | None) -> str:
         env_ca = CoherenceSettings.from_env().ca_cert
         if env_ca is not None and os.path.exists(str(env_ca)):
             return str(env_ca)
-        ca_cert = os.path.expanduser("~/.holon/proxy-ca/mitmproxy-ca-cert.pem")
+        ca_cert = os.path.expanduser(os.path.join("~/.holon/proxy-ca", MITMPROXY_CA_CERT_FILENAME))
         if not os.path.exists(ca_cert):
-            alt_ca = os.path.expanduser("~/.holon/certs/holon-root-ca.crt")
+            alt_ca = os.path.expanduser(os.path.join("~/.holon/certs", HOLON_ROOT_CA_CERT_FILENAME))
             if os.path.exists(alt_ca):
                 return alt_ca
         return ca_cert
 
     ca_cert = os.path.expanduser(ca_cert_path)
     if not os.path.exists(ca_cert):
-        alt_ca = os.path.join(os.path.dirname(ca_cert), "holon-root-ca.crt")
+        alt_ca = os.path.join(os.path.dirname(ca_cert), HOLON_ROOT_CA_CERT_FILENAME)
         if os.path.exists(alt_ca):
             return alt_ca
     return ca_cert
@@ -162,7 +163,7 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--ca-cert",
-        default=os.path.expanduser("~/.holon/proxy-ca/mitmproxy-ca-cert.pem"),
+        default=os.path.expanduser(os.path.join("~/.holon/proxy-ca", MITMPROXY_CA_CERT_FILENAME)),
         help="Path to CA certificate PEM",
     )
     run_parser.add_argument("cmd", nargs=argparse.REMAINDER, help="Command and arguments to execute")

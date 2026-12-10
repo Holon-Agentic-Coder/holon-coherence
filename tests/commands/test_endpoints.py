@@ -12,6 +12,7 @@ import pytest
 
 import holon_coherence.commands.docker_ops as docker_ops
 import holon_coherence.commands.endpoints as endpoints_mod
+import holon_coherence.container.docker_probe as docker_probe
 from holon_coherence.cli import main
 from holon_coherence.commands.docker_ops import get_container_web_token
 from holon_coherence.commands.endpoints import (
@@ -403,15 +404,21 @@ class TestEndpointsEnvSettings:
             ("  ", "holon-coherence-proxy"),
         ],
     )
-    def test_resolve_container_name_reads_settings(
+    def test_get_container_name_reads_settings(
         self, raw: str | None, expected: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         if raw is None:
             monkeypatch.delenv("HOLON_CONTAINER_NAME", raising=False)
         else:
             monkeypatch.setenv("HOLON_CONTAINER_NAME", raw)
-        assert endpoints_mod._resolve_container_name() == expected
-        assert endpoints_mod._resolve_container_name("explicit") == "explicit"
+        assert endpoints_mod.get_container_name() == expected
+        assert endpoints_mod.get_container_name("explicit") == "explicit"
+
+    def test_docker_probe_is_reused(self) -> None:
+        assert endpoints_mod.is_container_running is docker_probe.is_container_running
+        assert endpoints_mod.get_container_name is docker_probe.get_container_name
+        assert endpoints_mod.DOCKER_CMD_TIMEOUT_SECONDS is docker_probe.DOCKER_CMD_TIMEOUT_SECONDS
+        assert endpoints_mod.CONTAINER_PROXY_PORT is docker_probe.CONTAINER_PROXY_PORT
 
     def test_is_container_running_defaults_to_env_container_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_CONTAINER_NAME", "env-box")

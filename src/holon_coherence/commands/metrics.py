@@ -25,7 +25,7 @@ from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,
     read_offline_metrics,
 )
-from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
 from holon_coherence.settings import CoherenceSettings
 
 METRICS_TABLE_WIDTH = 64
@@ -80,7 +80,7 @@ def _find_and_read_offline_metrics() -> dict[str, Any] | None:
     env_wire_log = CoherenceSettings.from_env().wire_log_dir_override
     if env_wire_log:
         candidate_dirs.append(env_wire_log)
-    candidate_dirs.append(DEFAULT_WIRE_LOG_DIR)
+    candidate_dirs.append(MITM_WIRE_LOG_DIR)
     candidate_dirs.append(os.path.expanduser("~/.holon/logs"))
     candidate_dirs = list(dict.fromkeys(candidate_dirs))
 
@@ -110,7 +110,7 @@ def _render_missing_metrics_notice(is_json: bool, port: int, endpoint_url: str) 
     else:
         print(f"⚠️  Could not connect to proxy at {endpoint_url}", file=sys.stderr)
         print(
-            f"   No offline transaction logs found in WIRE_LOG_DIR, {DEFAULT_WIRE_LOG_DIR} or ~/.holon/logs.",
+            f"   No offline transaction logs found in WIRE_LOG_DIR, {MITM_WIRE_LOG_DIR} or ~/.holon/logs.",
             file=sys.stderr,
         )
         print(

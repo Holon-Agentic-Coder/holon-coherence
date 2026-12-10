@@ -4,6 +4,9 @@ import logging
 from typing import Any
 
 from holon_coherence.providers._common import (
+    DEFAULT_MAX_TURNS,
+    DEFAULT_RECENT_TURNS_TO_KEEP,
+    RECENT_UNTOUCHED_TURNS,
     TokenCounts,
     estimate_chars,
     estimate_tokens_from_chars,
@@ -18,9 +21,6 @@ from holon_coherence.providers.anthropic_cache_control import (
 from holon_coherence.providers.anthropic_cache_control import sanitize_and_normalize_cache_controls
 from holon_coherence.providers.anthropic_cache_inject import inject_anthropic_cache_control
 from holon_coherence.providers.anthropic_history import (
-    DEFAULT_MAX_TURNS,
-    DEFAULT_RECENT_TURNS_TO_KEEP,
-    RECENT_UNTOUCHED_TURNS,
     deduplicate_anthropic_tool_outputs,
     summarize_anthropic_history,
 )

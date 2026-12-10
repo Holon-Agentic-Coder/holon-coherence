@@ -4,10 +4,9 @@ import hashlib
 import json
 from typing import Any
 
-from holon_coherence.providers._common import merge_consecutive_roles
+from holon_coherence.providers._common import RECENT_UNTOUCHED_TURNS, merge_consecutive_roles
 
 MIN_PART_DEDUP_CHARS = 100
-RECENT_UNTOUCHED_TURNS = 2
 
 
 def _dedup_func_response(

@@ -13,7 +13,7 @@ import holon_coherence.commands.metrics as metrics_mod
 from holon_coherence.cli import main
 from holon_coherence.commands.endpoints import ExposedEndpoints
 from holon_coherence.commands.metrics import _read_offline_metrics, handle, handle_metrics, register
-from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
 from holon_coherence.mitm_addon import CumulativeMetrics
 from tests.recorder import Recorder
 
@@ -739,14 +739,14 @@ class TestMetricsEnvSettings:
         with monkeypatch.context() as mp:
             mp.setattr("holon_coherence.commands.metrics.read_offline_metrics", record)
             assert metrics_mod._find_and_read_offline_metrics() is None
-        assert tried[:2] == [str(tmp_path), DEFAULT_WIRE_LOG_DIR]
+        assert tried[:2] == [str(tmp_path), MITM_WIRE_LOG_DIR]
 
         tried.clear()
         monkeypatch.setenv("WIRE_LOG_DIR", "   ")
         with monkeypatch.context() as mp:
             mp.setattr("holon_coherence.commands.metrics.read_offline_metrics", record)
             assert metrics_mod._find_and_read_offline_metrics() is None
-        assert tried[0] == DEFAULT_WIRE_LOG_DIR
+        assert tried[0] == MITM_WIRE_LOG_DIR
         assert all(entry.strip() for entry in tried)
 
     def test_blank_wire_log_dir_does_not_enable_offline_lookup(

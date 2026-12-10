@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from holon_coherence.providers._common import SSE_DATA_PREFIX
 from holon_coherence.providers.translation_response import _map_finish_reason, _parse_func_args
 
 SSE_DONE_LINE = "data: [DONE]"
-SSE_DATA_PREFIX = "data:"
 
 
 def _buffer_tool_call(tc: dict[str, Any], stream_state: dict[str, Any]) -> None:

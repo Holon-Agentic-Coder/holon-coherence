@@ -4,11 +4,10 @@ import hashlib
 import json
 from typing import Any
 
+from holon_coherence.providers._common import RECENT_UNTOUCHED_TURNS
+
 MIN_BLOCK_DEDUP_CHARS = 100
 MIN_STRING_MESSAGE_DEDUP_CHARS = 200
-RECENT_UNTOUCHED_TURNS = 2
-DEFAULT_MAX_TURNS = 40
-DEFAULT_RECENT_TURNS_TO_KEEP = 10
 
 
 def _hash_content(content: str | list[Any]) -> str | None:

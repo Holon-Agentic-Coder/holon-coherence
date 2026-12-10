@@ -8,6 +8,7 @@ import re
 import uuid
 from typing import Any
 
+from holon_coherence.file_modes import OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE
 from holon_coherence.wire_log_files import (
     TRANSACTIONS_BACKUP_FILENAME,
     TRANSACTIONS_FILENAME,
@@ -25,8 +26,6 @@ logger = logging.getLogger(__name__)
 
 MAX_TURN_FILES = 500
 MAX_TRANSACTIONS_JSONL_BYTES = 5 * 1024 * 1024
-OWNER_ONLY_DIR_MODE = 0o700
-OWNER_ONLY_FILE_MODE = 0o600
 UNSAFE_FILENAME_CHARS = re.compile(r"[^a-zA-Z0-9_\-]")
 
 

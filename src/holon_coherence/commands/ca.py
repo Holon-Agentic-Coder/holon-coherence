@@ -8,7 +8,7 @@ import ssl
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_CA_CERT_FILENAME, generate_root_ca
 from holon_coherence.settings import CoherenceSettings
 
 logger = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ CA_ENV_VARS = (
 )
 
 MERGED_CA_BUNDLE_FILENAME = "holon-merged-ca-bundle.crt"
-HOLON_CA_FILENAMES = (MERGED_CA_BUNDLE_FILENAME, "mitmproxy-ca-cert.pem", "holon-root-ca.crt")
+HOLON_CA_FILENAMES = (MERGED_CA_BUNDLE_FILENAME, MITMPROXY_CA_CERT_FILENAME, HOLON_ROOT_CA_CERT_FILENAME)
 SYSTEM_CA_BUNDLE_CANDIDATE_PATHS = (
     "/etc/ssl/cert.pem",
     "/etc/ssl/certs/ca-certificates.crt",

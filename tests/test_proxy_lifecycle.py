@@ -17,8 +17,8 @@ from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.start import ensure_proxy_running, wait_for_proxy_ready
 from holon_coherence.container.lifecycle import (
-    CA_CERT_FILENAME,
-    CA_PEM_FILENAME,
+    MITMPROXY_CA_CERT_FILENAME,
+    MITMPROXY_CA_PEM_FILENAME,
     ProxyLifecycle,
     ProxyLifecycleConfig,
     get_container_name,
@@ -92,34 +92,34 @@ class TestProxyLifecycleCA:
         for directory in (ca_dir, cache_dir, logs_dir):
             directory.mkdir()
             os.chmod(directory, 0o777)
-        (ca_dir / CA_CERT_FILENAME).write_text("cert")
-        (ca_dir / CA_PEM_FILENAME).write_text("pem")
+        (ca_dir / MITMPROXY_CA_CERT_FILENAME).write_text("cert")
+        (ca_dir / MITMPROXY_CA_PEM_FILENAME).write_text("pem")
         (ca_dir / "holon-root-ca.key").write_text("key")
-        os.chmod(ca_dir / CA_PEM_FILENAME, 0o666)
+        os.chmod(ca_dir / MITMPROXY_CA_PEM_FILENAME, 0o666)
         os.chmod(ca_dir / "holon-root-ca.key", 0o666)
         lifecycle.ensure_ca()
         assert _mode(ca_dir) == 0o700
         assert _mode(cache_dir) == 0o700
         assert _mode(logs_dir) == 0o700
-        assert _mode(ca_dir / CA_PEM_FILENAME) == 0o600
+        assert _mode(ca_dir / MITMPROXY_CA_PEM_FILENAME) == 0o600
         assert _mode(ca_dir / "holon-root-ca.key") == 0o600
 
     def test_skips_generation_when_ca_files_exist(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_dir = tmp_path / "proxy-ca"
         ca_dir.mkdir()
-        (ca_dir / CA_CERT_FILENAME).write_text("cert")
-        (ca_dir / CA_PEM_FILENAME).write_text("pem")
+        (ca_dir / MITMPROXY_CA_CERT_FILENAME).write_text("cert")
+        (ca_dir / MITMPROXY_CA_PEM_FILENAME).write_text("pem")
         generate = Recorder.returning(None)
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
         cert, pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
         assert generate.calls == []
-        assert cert == str(ca_dir / CA_CERT_FILENAME)
-        assert pem == str(ca_dir / CA_PEM_FILENAME)
+        assert cert == str(ca_dir / MITMPROXY_CA_CERT_FILENAME)
+        assert pem == str(ca_dir / MITMPROXY_CA_PEM_FILENAME)
 
     def test_generates_ca_when_files_missing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ca_dir = tmp_path / "proxy-ca"
         ca_dir.mkdir()
-        cert_only_without_pem_key = ca_dir / CA_CERT_FILENAME
+        cert_only_without_pem_key = ca_dir / MITMPROXY_CA_CERT_FILENAME
         cert_only_without_pem_key.write_text("cert")
         generate = Recorder.returning(None)
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
@@ -132,12 +132,12 @@ class TestProxyLifecycleCA:
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", generate)
         cert, _pem = ProxyLifecycle(_config(tmp_path, ca_dir=str(other))).ensure_ca()
         assert generate.calls == [((), {"output_dir": str(other)})]
-        assert cert == str(other / CA_CERT_FILENAME)
+        assert cert == str(other / MITMPROXY_CA_CERT_FILENAME)
 
     def test_generation_failure_is_not_fatal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", _AlwaysRaises(RuntimeError("no openssl")))
         cert, _pem = ProxyLifecycle(_config(tmp_path)).ensure_ca()
-        assert cert.endswith(CA_CERT_FILENAME)
+        assert cert.endswith(MITMPROXY_CA_CERT_FILENAME)
 
 
 class TestProxyLifecycleWaitUntilReady:
