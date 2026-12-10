@@ -82,8 +82,8 @@ def test_hygiene_grants_budget_change_only_on_merge_group() -> None:
     assert "HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n" in actor_block
 
 
-@pytest.mark.parametrize(("workflow", "job_id"), MACOS_WORKFLOWS)
-def test_macos_legs_run_only_on_merge_group_schedule_and_dispatch(workflow: str, job_id: str) -> None:
+@pytest.mark.parametrize("workflow", [workflow for workflow, _ in MACOS_WORKFLOWS])
+def test_macos_legs_run_only_on_merge_group_schedule_and_dispatch(workflow: str) -> None:
     text = _read(workflow)
     lines = [line.strip() for line in text.splitlines()]
     condition_lines = [line for line in lines if line.startswith("if: github.event_name != 'merge_group'")]
@@ -95,8 +95,8 @@ def test_macos_legs_run_only_on_merge_group_schedule_and_dispatch(workflow: str,
     assert text.count("github.event_name != 'merge_group'") == 1
 
 
-@pytest.mark.parametrize(("workflow", "job_id"), MACOS_WORKFLOWS)
-def test_macos_workflows_run_daily_on_schedule(workflow: str, job_id: str) -> None:
+@pytest.mark.parametrize("workflow", [workflow for workflow, _ in MACOS_WORKFLOWS])
+def test_macos_workflows_run_daily_on_schedule(workflow: str) -> None:
     on_block = _on_block(_read(workflow))
     assert "\n  schedule:\n" in on_block
     schedules = CRON_LINE.findall(on_block)

@@ -69,7 +69,8 @@ system `python3` (so it works in `make` after Conda is removed and in `docker-bu
 - On pushes to `main`, `record` writes `timing.json` (workflow, job, OS, duration, SHA, run id and, for `unit` and
   `integration`, per-test times parsed from the JUnit report) and uploads it as the artefact
   `ci-timing-<job id>-<runner OS>` (for example `ci-timing-unit-Linux`) with 90-day retention. Nothing is written to the
-  repository. Manual (`workflow_dispatch`) runs only enforce the ceiling and never enter the baseline.
+  repository. Manual (`workflow_dispatch`) and scheduled (`schedule`) runs only enforce the ceiling and never enter
+  the baseline.
   macOS legs no longer run on push to `main`, so no macOS baseline is uploaded.
 
 ### How pull requests are compared
