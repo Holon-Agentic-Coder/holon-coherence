@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import argparse
+import ast
+import dataclasses
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, cast
+
+import pytest
+
+from holon_coherence.commands import agent_profiles
+from holon_coherence.commands.agent_help import _print_agent_help, _print_run_agent_help
+from holon_coherence.commands.agent_profiles import (
+    AGENT_PROFILES,
+    SUPPORTED_AGENTS,
+    AgentProfile,
+    _apply_openai_compatible_env,
+    agent_profile,
+)
+from holon_coherence.commands.agents import AGENT_BINARY_MAP, build_agent_env, register, resolve_agent_binary
+
+_COMMANDS_DIR = Path(agent_profiles.__file__).parent
+_SHARED_OPTION_DESTS = ("ephemeral", "port", "model", "local_llm_base", "local_llm_endpoint", "agent_args")
+
+
+@pytest.fixture
+def clean_agent_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    for var in ("HOLON_AGENT_KEY", "HOLON_LOCAL_LLM_BASE", "ANTHROPIC_API_KEY", "USER"):
+        monkeypatch.delenv(var, raising=False)
+    for profile in AGENT_PROFILES.values():
+        for var in profile.auth_key_env_vars:
+            monkeypatch.delenv(var, raising=False)
+    return monkeypatch
+
+
+def test_registry_lists_each_supported_agent_sorted() -> None:
+    assert SUPPORTED_AGENTS == tuple(sorted(AGENT_PROFILES)) == ("agy", "claude", "codex", "opencode", "pi")
+    assert all(profile.name == name for name, profile in AGENT_PROFILES.items())
+    assert {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()} == AGENT_BINARY_MAP
+    assert AGENT_PROFILES["agy"].binaries == ("agy", "antigravity")
+    assert AGENT_PROFILES["codex"].binaries == ("codex", "chatgpt")
+
+
+def test_registry_is_read_only() -> None:
+    with pytest.raises(TypeError):
+        cast(Any, AGENT_PROFILES)["newagent"] = AgentProfile(name="newagent", binaries=("newagent",))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        cast(Any, AGENT_PROFILES["pi"]).binaries = ("other",)
+
+
+def test_only_claude_keeps_existing_auth_key(clean_agent_env: pytest.MonkeyPatch) -> None:
+    assert [name for name, profile in AGENT_PROFILES.items() if profile.auth_key_keeps_existing] == ["claude"]
+    clean_agent_env.setenv("HOLON_AGENT_KEY", "hk")
+    clean_agent_env.setenv("ANTHROPIC_API_KEY", "pre")
+    assert build_agent_env("claude", 8080)["ANTHROPIC_API_KEY"] == "pre"
+    assert build_agent_env("claude", 8080, local_llm_base="localhost:8081")["ANTHROPIC_API_KEY"] == "hk"
+
+
+def test_openai_compatible_agents_share_one_applier(clean_agent_env: pytest.MonkeyPatch) -> None:
+    appliers = {AGENT_PROFILES[name].apply_local_llm_env for name in ("codex", "opencode", "pi")}
+    assert appliers == {_apply_openai_compatible_env}
+    for name in ("codex", "opencode", "pi"):
+        env = build_agent_env(name, 8080, model="m1", local_llm_base="localhost:8081")
+        assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:8080/v1"
+        assert env["OPENAI_MODEL"] == "m1"
+        assert "OPENAI_MODEL" not in build_agent_env(name, 8080, local_llm_base="localhost:8081")
+
+
+def test_agy_gets_gateway_and_placeholder_keys(clean_agent_env: pytest.MonkeyPatch) -> None:
+    env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+    assert env["GEMINI_API_KEY"] == env["AGY_USER_TOKEN"] == "dummy-local-key"
+
+
+def test_unknown_agent_resolves_own_binary_and_gets_no_agent_env(clean_agent_env: pytest.MonkeyPatch) -> None:
+    profile = agent_profile("zz")
+    assert profile.binaries == ("zz",)
+    env: dict[str, str] = {}
+    profile.apply_local_llm_env(env, 8080, "m1", "hk")
+    profile.apply_auth_key_env(env, "hk")
+    assert env == {}
+    clean_agent_env.setattr("holon_coherence.commands.agents.shutil.which", lambda name: f"/opt/{name}")
+    assert resolve_agent_binary("zz") == "/opt/zz"
+    clean_agent_env.setenv("HOLON_AGENT_KEY", "hk")
+    proxy_only = build_agent_env("zz", 8080)
+    local = build_agent_env("zz", 8080, model="m1", local_llm_base="localhost:8081")
+    assert local == {**proxy_only, "USER": "holon"}
+
+
+def test_added_profile_needs_no_other_edit(clean_agent_env: pytest.MonkeyPatch) -> None:
+    added = AgentProfile(
+        name="newagent",
+        binaries=("newagent-cli",),
+        apply_local_llm_env=_apply_openai_compatible_env,
+        auth_key_env_vars=("NEWAGENT_API_KEY",),
+    )
+    clean_agent_env.setattr(agent_profiles, "AGENT_PROFILES", MappingProxyType({**AGENT_PROFILES, "newagent": added}))
+    clean_agent_env.setattr("holon_coherence.commands.agents.shutil.which", {"newagent-cli": "/opt/newagent-cli"}.get)
+    assert resolve_agent_binary("newagent") == "/opt/newagent-cli"
+    clean_agent_env.setenv("HOLON_AGENT_KEY", "hk")
+    env = build_agent_env("newagent", 8080, model="m", local_llm_base="localhost:8081")
+    assert env["OPENAI_BASE_URL"] == "http://127.0.0.1:8080/v1"
+    assert env["OPENAI_MODEL"] == "m"
+    assert env["NEWAGENT_API_KEY"] == "hk"
+
+
+@pytest.mark.parametrize("module_name", ["agents.py", "agent_help.py", "agent_flags.py"])
+def test_runner_modules_hold_no_agent_name_literal(module_name: str) -> None:
+    tree = ast.parse((_COMMANDS_DIR / module_name).read_text(encoding="utf-8"))
+    literals = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert not literals & set(SUPPORTED_AGENTS)
+
+
+@pytest.mark.parametrize("agent_name", SUPPORTED_AGENTS)
+def test_help_screens_share_one_options_block(agent_name: str, capsys: pytest.CaptureFixture[str]) -> None:
+    _print_agent_help(agent_name)
+    agent_screen = capsys.readouterr().out
+    _print_run_agent_help()
+    run_agent_screen = capsys.readouterr().out
+    marker = "  agent_args"
+    assert agent_screen[agent_screen.index(marker) :] == run_agent_screen[run_agent_screen.index(marker) :]
+    assert f"Target agent ({', '.join(SUPPORTED_AGENTS)})" in run_agent_screen
+
+
+def test_register_builds_run_agent_and_one_parser_per_agent() -> None:
+    root = argparse.ArgumentParser(prog="holon-coherence")
+    parsers = register(root.add_subparsers(dest="command"))
+    assert [parser.prog.split()[-1] for parser in parsers] == ["run-agent", *SUPPORTED_AGENTS]
+    shared = [
+        [
+            (action.dest, tuple(action.option_strings))
+            for action in parser._actions
+            if action.dest in _SHARED_OPTION_DESTS
+        ]
+        for parser in parsers
+    ]
+    assert all(options == shared[0] for options in shared)
+    assert [dest for dest, _ in shared[0]] == list(_SHARED_OPTION_DESTS)
+    agent_action = next(action for action in parsers[0]._actions if action.dest == "agent")
+    assert tuple(agent_action.choices or ()) == SUPPORTED_AGENTS
