@@ -6,12 +6,15 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.container.docker_probe import (
+    CONTAINER_PROXY_PORT,
+    DOCKER_CMD_TIMEOUT_SECONDS,
+    get_container_name,
+    is_container_running,
+)
+from holon_coherence.container.web_token import WEB_PASSWORD_ENV_VAR
+from holon_coherence.settings import DEFAULT_CONTAINER_NAME as DEFAULT_CONTAINER_NAME
 
-DEFAULT_CONTAINER_NAME = "holon-coherence-proxy"
-DOCKER_CMD_TIMEOUT_SECONDS = 5.0
-WEB_PASSWORD_ENV_VAR = "HOLON_COHERENCE_WEB_PASSWORD"
-PROXY_CONTAINER_PORT = 8080
 INSPECTOR_CONTAINER_PORT = 8081
 ENDPOINT_LABEL_WIDTH = 28
 ENDPOINT_TABLE_RULE_WIDTH = 64
@@ -23,28 +26,10 @@ INSPECTOR_LABEL = "mitmweb Req/Resp Inspector"
 logger = logging.getLogger(__name__)
 
 
-def _resolve_container_name(container_name: str | None = None) -> str:
-    return container_name or CoherenceSettings.from_env().container_name
-
-
-def is_container_running(container_name: str | None = None) -> bool:
-    name = _resolve_container_name(container_name)
-    try:
-        res = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Running}}", name],
-            capture_output=True,
-            text=True,
-            timeout=DOCKER_CMD_TIMEOUT_SECONDS,
-        )
-        return res.returncode == 0 and res.stdout.strip().lower() == "true"
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-
-
 def get_container_mapped_port(
-    container_name: str | None = None, container_port: int = PROXY_CONTAINER_PORT
+    container_name: str | None = None, container_port: int = CONTAINER_PROXY_PORT
 ) -> int | None:
-    name = _resolve_container_name(container_name)
+    name = get_container_name(container_name)
     try:
         res = subprocess.run(
             ["docker", "port", name, f"{container_port}/tcp"],
@@ -63,7 +48,7 @@ def get_container_mapped_port(
 
 
 def get_container_web_token(container_name: str | None = None) -> str | None:
-    name = _resolve_container_name(container_name)
+    name = get_container_name(container_name)
     try:
         res = subprocess.run(
             ["docker", "inspect", "-f", "{{json .Config.Env}}", name],
@@ -122,7 +107,7 @@ def resolve_container_endpoints(
     if not is_running(container_name):
         return ExposedEndpoints(proxy_port=None, web_port=None, web_token=None)
 
-    proxy_port = get_mapped_port(container_name, PROXY_CONTAINER_PORT) or fallback_proxy_port
+    proxy_port = get_mapped_port(container_name, CONTAINER_PROXY_PORT) or fallback_proxy_port
     web_port = get_mapped_port(container_name, INSPECTOR_CONTAINER_PORT)
     web_token = get_token(container_name) if web_port is not None else None
     return ExposedEndpoints(proxy_port=proxy_port, web_port=web_port, web_token=web_token)

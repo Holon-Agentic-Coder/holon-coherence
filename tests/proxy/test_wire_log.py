@@ -12,7 +12,7 @@ from typing import cast
 
 import pytest
 
-from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
 from holon_coherence.proxy import wire_log
 from holon_coherence.proxy.wire_log import (
     WIRE_LOG_MAX_PENDING,
@@ -200,7 +200,7 @@ def test_wire_log_env_resolution_is_dynamic_without_import_freeze(
     env["WIRE_LOG_DIR"] = str(tmp_path / "env_before_import")
     code = "import holon_coherence.proxy.wire_log as w; print(w.WIRE_LOG_DIR)"
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
-    assert result.stdout.strip().splitlines()[-1] == DEFAULT_WIRE_LOG_DIR
+    assert result.stdout.strip().splitlines()[-1] == MITM_WIRE_LOG_DIR
 
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "false")
     assert is_wire_logging_enabled() is False

@@ -4,8 +4,8 @@ import contextlib
 from typing import Any
 
 from holon_coherence.parsers.tokens import estimate_chars, safe_int
+from holon_coherence.providers._common import CHARS_PER_ESTIMATED_TOKEN
 
-CHARS_PER_ESTIMATED_TOKEN = 4
 DEFAULT_PROVIDER = "anthropic"
 
 

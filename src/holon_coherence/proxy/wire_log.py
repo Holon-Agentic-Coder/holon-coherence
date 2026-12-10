@@ -11,7 +11,7 @@ try:
 except ImportError:
     ctx = None  # type: ignore[assignment]
 
-from holon_coherence.metrics_math import DEFAULT_WIRE_LOG_DIR
+from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
 from holon_coherence.proxy.wire_log_store import persist_transaction
 from holon_coherence.settings import DEFAULT_WIRE_LOG_MAX_PENDING, CoherenceSettings
 
@@ -36,7 +36,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-WIRE_LOG_DIR = DEFAULT_WIRE_LOG_DIR
+WIRE_LOG_DIR = MITM_WIRE_LOG_DIR
 WIRE_LOG_MAX_PENDING = DEFAULT_WIRE_LOG_MAX_PENDING
 
 

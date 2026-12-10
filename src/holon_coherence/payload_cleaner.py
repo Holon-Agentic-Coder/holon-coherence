@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
+from holon_coherence.providers._common import DEFAULT_RECENT_TURNS_TO_KEEP
 from holon_coherence.reduction_passes import (
     ReductionContext,
     ReductionPassRegistry,
@@ -17,8 +18,7 @@ from holon_coherence.reduction_passes import (
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_RECENT_TURNS_TO_KEEP = 10
-_RECENT_TURNS_TO_KEEP = _DEFAULT_RECENT_TURNS_TO_KEEP
+_RECENT_TURNS_TO_KEEP = DEFAULT_RECENT_TURNS_TO_KEEP
 _IN_PLACE_MUTATION: ContextVar[bool] = ContextVar("_in_place_mutation", default=False)
 
 
@@ -52,7 +52,7 @@ class JSONContextCleaner:
     enable_deduplication: bool = True
     enable_prompt_caching: bool = True
     max_turns: int = 50
-    recent_turns_to_keep: int = _DEFAULT_RECENT_TURNS_TO_KEEP
+    recent_turns_to_keep: int = DEFAULT_RECENT_TURNS_TO_KEEP
     pass_registry: ReductionPassRegistry | None = None
     enabled_passes: Collection[str] | None = None
     disabled_passes: Collection[str] | None = None

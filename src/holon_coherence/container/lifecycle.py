@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 from typing import NoReturn
 
-from holon_coherence.ca_generator import generate_root_ca
+from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_CA_PEM_FILENAME, generate_root_ca
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.container.docker_probe import (
     CONTAINER_PROXY_PORT,
@@ -25,8 +25,6 @@ from holon_coherence.container.docker_probe import (
     is_port_in_use,
 )
 from holon_coherence.container.docker_run_args import (
-    CA_CERT_FILENAME,
-    CA_PEM_FILENAME,
     DEFAULT_IMAGE,
     DEFAULT_PROXY_PORT,
     DEFAULT_WEB_PORT,
@@ -46,17 +44,17 @@ from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
-from holon_coherence.settings import CoherenceSettings, in_container
+from holon_coherence.settings import DEFAULT_CONTAINER_NAME, CoherenceSettings, in_container
 
 __all__ = [
-    "CA_CERT_FILENAME",
-    "CA_PEM_FILENAME",
     "CONTAINER_PROXY_PORT",
     "DEFAULT_CONTAINER_NAME",
     "DEFAULT_IMAGE",
     "DEFAULT_PROXY_PORT",
     "DEFAULT_WEB_PORT",
     "DOCKER_CMD_TIMEOUT_SECONDS",
+    "MITMPROXY_CA_CERT_FILENAME",
+    "MITMPROXY_CA_PEM_FILENAME",
     "PORT_RELEASE_TIMEOUT_SECONDS",
     "PRIVATE_CA_KEY_FILENAMES",
     "PRIVATE_DIR_MODE",
@@ -85,7 +83,6 @@ __all__ = [
     "require_docker_daemon",
 ]
 
-DEFAULT_CONTAINER_NAME = "holon-coherence-proxy"
 PROXY_READY_TIMEOUT_SECONDS = 15.0
 PROXY_POLL_INTERVAL_SECONDS = 0.2
 PORT_RELEASE_TIMEOUT_SECONDS = 10.0
@@ -142,8 +139,8 @@ class ProxyLifecycle:
         ca_path, cache_dir, logs_dir = _mount_dirs(self.config)
         _prepare_proxy_directories(ca_path, cache_dir, logs_dir)
 
-        ca_cert = os.path.join(ca_path, CA_CERT_FILENAME)
-        ca_pem = os.path.join(ca_path, CA_PEM_FILENAME)
+        ca_cert = os.path.join(ca_path, MITMPROXY_CA_CERT_FILENAME)
+        ca_pem = os.path.join(ca_path, MITMPROXY_CA_PEM_FILENAME)
         if not os.path.exists(ca_cert) or not os.path.exists(ca_pem):
             with contextlib.suppress(Exception):
                 generate_root_ca(output_dir=ca_path)

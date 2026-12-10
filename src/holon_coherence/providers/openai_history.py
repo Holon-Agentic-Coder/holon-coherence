@@ -3,11 +3,10 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from holon_coherence.providers._common import merge_consecutive_roles
+from holon_coherence.providers._common import RECENT_UNTOUCHED_TURNS, merge_consecutive_roles
 
 MIN_TOOL_OUTPUT_DEDUP_CHARS = 100
 MIN_MESSAGE_CONTENT_DEDUP_CHARS = 200
-RECENT_UNTOUCHED_TURNS = 2
 
 
 def _dedup_tool_output(

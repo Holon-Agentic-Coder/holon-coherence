@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence import file_modes
 from holon_coherence.proxy import wire_log_store
 from holon_coherence.proxy.wire_log_store import (
     MAX_TRANSACTIONS_JSONL_BYTES,
@@ -63,13 +64,18 @@ def test_retention_limits_are_the_fixed_module_constants() -> None:
     assert MAX_TRANSACTIONS_JSONL_BYTES == 5 * 1024 * 1024 == 5_242_880
 
 
+def test_owner_only_modes_come_from_file_modes() -> None:
+    assert wire_log_store.OWNER_ONLY_DIR_MODE is file_modes.OWNER_ONLY_DIR_MODE
+    assert wire_log_store.OWNER_ONLY_FILE_MODE is file_modes.OWNER_ONLY_FILE_MODE
+
+
 def test_store_never_reads_limits_from_environment_or_settings() -> None:
     tree = ast.parse(Path(wire_log_store.__file__).read_text(encoding="utf-8"))
     imported_modules = {
         node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module is not None
     }
     attribute_names = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
-    assert imported_modules == {"__future__", "typing", "holon_coherence.wire_log_files"}
+    assert imported_modules == {"__future__", "typing", "holon_coherence.file_modes", "holon_coherence.wire_log_files"}
     assert attribute_names.isdisjoint({"environ", "getenv", "environb", "putenv"})
 
 

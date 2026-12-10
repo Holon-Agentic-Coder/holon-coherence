@@ -9,6 +9,7 @@ import pytest
 from holon_coherence.commands import endpoints as endpoints_mod
 from holon_coherence.commands.runner import build_proxy_env
 from holon_coherence.commands.web_token import resolve_web_password
+from holon_coherence.container import docker_run_args as docker_run_args_mod
 from holon_coherence.container import lifecycle as lifecycle_mod
 from holon_coherence.experimental.ringer_orchestrator import get_default_architect_model, get_default_executor_model
 from holon_coherence.settings import (
@@ -328,9 +329,13 @@ def test_in_container_reads_process_env_at_call_time(tmp_path: Path, monkeypatch
     assert in_container() is False
 
 
-def test_default_literals_match_across_modules() -> None:
-    assert lifecycle_mod.DEFAULT_CONTAINER_NAME == endpoints_mod.DEFAULT_CONTAINER_NAME == DEFAULT_CONTAINER_NAME
-    assert lifecycle_mod.DEFAULT_PROXY_PORT == DEFAULT_PROXY_PORT
+def test_default_constants_come_from_settings() -> None:
+    assert lifecycle_mod.DEFAULT_CONTAINER_NAME is DEFAULT_CONTAINER_NAME
+    assert endpoints_mod.DEFAULT_CONTAINER_NAME is DEFAULT_CONTAINER_NAME
+    assert lifecycle_mod.DEFAULT_PROXY_PORT is DEFAULT_PROXY_PORT
+    assert docker_run_args_mod.DEFAULT_PROXY_PORT is DEFAULT_PROXY_PORT
+    assert DEFAULT_CONTAINER_NAME == "holon-coherence-proxy"
+    assert DEFAULT_PROXY_PORT == 8080
 
 
 @pytest.mark.parametrize("rel_path", MIGRATED_MODULES)

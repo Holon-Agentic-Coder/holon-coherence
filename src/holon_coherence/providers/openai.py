@@ -4,6 +4,9 @@ import logging
 from typing import Any
 
 from holon_coherence.providers._common import (
+    DEFAULT_MAX_TURNS,
+    DEFAULT_RECENT_TURNS_TO_KEEP,
+    RECENT_UNTOUCHED_TURNS,
     TokenCounts,
     estimate_chars,
     estimate_tokens_from_chars,
@@ -13,15 +16,12 @@ from holon_coherence.providers._common import (
 )
 from holon_coherence.providers.base import ContextCleaner, ProviderFormat
 from holon_coherence.providers.openai_history import (
-    RECENT_UNTOUCHED_TURNS,
     deduplicate_openai_messages,
     summarize_openai_history,
 )
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_TURNS = 40
-DEFAULT_RECENT_TURNS_TO_KEEP = 10
 OPENAI_URL_PATTERNS: tuple[str, ...] = (
     "openai",
     "openrouter",
