@@ -100,7 +100,8 @@ def _text_of(item: Any) -> str | None:
     if isinstance(item, str):
         return item
     if isinstance(item, dict) and isinstance(item.get("text"), str):
-        return item["text"]
+        text: str = item["text"]
+        return text
     return None
 
 

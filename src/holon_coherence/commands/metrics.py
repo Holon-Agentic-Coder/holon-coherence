@@ -48,7 +48,7 @@ def _read_offline_metrics(wire_log_dir: str) -> dict[str, Any] | None:
 
 
 def _resolve_target_port(args: Any, port: int | None, container: str) -> int:
-    target_port = getattr(args, "port", None) if args is not None else None
+    target_port: int | None = getattr(args, "port", None) if args is not None else None
     if target_port is not None:
         return target_port
     if port is not None:
@@ -244,7 +244,9 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    metrics_parser = subparsers.add_parser("metrics", help="Display cumulative optimization metrics")
+    metrics_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "metrics", help="Display cumulative optimization metrics"
+    )
     metrics_parser.add_argument(
         "--port",
         type=int,

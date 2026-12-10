@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from holon_coherence.metrics_math import (
-    CHARS_PER_ESTIMATED_TOKEN,
     MetricsAccumulator,
     TokenUsage,
 )
+from holon_coherence.providers._common import CHARS_PER_ESTIMATED_TOKEN
 
 __all__ = ["CumulativeMetrics"]
 

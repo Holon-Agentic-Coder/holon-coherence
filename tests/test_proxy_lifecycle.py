@@ -53,7 +53,7 @@ def _completed(returncode: int = 0, stdout: str = "", stderr: str = "") -> subpr
 class _AlwaysRaises:
     def __init__(self, error: BaseException) -> None:
         self.error = error
-        self.calls: list[tuple[tuple, dict]] = []
+        self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
     def __call__(self, *args: object, **kwargs: object) -> NoReturn:
         self.calls.append((args, kwargs))

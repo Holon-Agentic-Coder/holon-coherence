@@ -26,7 +26,6 @@ from holon_coherence.container.docker_probe import (
 )
 from holon_coherence.container.docker_run_args import (
     DEFAULT_IMAGE,
-    DEFAULT_PROXY_PORT,
     DEFAULT_WEB_PORT,
     PRIVATE_CA_KEY_FILENAMES,
     PRIVATE_DIR_MODE,
@@ -44,7 +43,7 @@ from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
-from holon_coherence.settings import DEFAULT_CONTAINER_NAME, CoherenceSettings, in_container
+from holon_coherence.settings import DEFAULT_CONTAINER_NAME, DEFAULT_PROXY_PORT, CoherenceSettings, in_container
 
 __all__ = [
     "CONTAINER_PROXY_PORT",
@@ -104,7 +103,8 @@ def find_available_port(start_port: int = 8080, max_attempts: int = 100, host: s
             return p
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((host, 0))
-        return s.getsockname()[1]
+        port: int = s.getsockname()[1]
+        return port
 
 
 def _fail(message: str) -> NoReturn:

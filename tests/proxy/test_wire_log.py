@@ -29,14 +29,14 @@ from holon_coherence.proxy.wire_log import (
 from holon_coherence.proxy.wire_log_store import MAX_TRANSACTIONS_JSONL_BYTES, MAX_TURN_FILES
 
 
-def test_is_wire_logging_enabled(monkeypatch) -> None:
+def test_is_wire_logging_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
     assert is_wire_logging_enabled() is True
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "0")
     assert is_wire_logging_enabled() is False
 
 
-def test_is_passive_monitoring(monkeypatch) -> None:
+def test_is_passive_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOLON_PASSIVE_MONITORING", "1")
     assert is_passive_monitoring() is True
     monkeypatch.setenv("HOLON_PASSIVE_MONITORING", "0")
@@ -52,7 +52,7 @@ def test_is_flow_passive_header_override() -> None:
     assert is_flow_passive(flow) is False
 
 
-def test_dump_wire_transaction_and_flush(tmp_path: Path, monkeypatch) -> None:
+def test_dump_wire_transaction_and_flush(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
     wire_dir = str(tmp_path / "wire_logs")
 
@@ -79,11 +79,13 @@ def test_dump_wire_transaction_and_flush(tmp_path: Path, monkeypatch) -> None:
     assert json.loads(lines[0])["turn_id"] == 42
 
 
-def test_log_telemetry_stdout(capsys) -> None:
+def test_log_telemetry_stdout(capsys: pytest.CaptureFixture[str]) -> None:
     log_telemetry("telemetry testing message")
 
 
-def test_dump_wire_transaction_prunes_completed_futures_on_submission(tmp_path: Path, monkeypatch) -> None:
+def test_dump_wire_transaction_prunes_completed_futures_on_submission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     get_dropped_wire_log_count(reset=True)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
     monkeypatch.setenv("WIRE_LOG_MAX_PENDING", "1")
@@ -107,7 +109,9 @@ def test_dump_wire_transaction_prunes_completed_futures_on_submission(tmp_path: 
         get_dropped_wire_log_count(reset=True)
 
 
-def test_dump_wire_transaction_bounds_pending_queue_and_counts_drops(tmp_path: Path, monkeypatch) -> None:
+def test_dump_wire_transaction_bounds_pending_queue_and_counts_drops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     get_dropped_wire_log_count(reset=True)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
     monkeypatch.setenv("WIRE_LOG_MAX_PENDING", "2")
@@ -138,7 +142,9 @@ def test_dump_wire_transaction_bounds_pending_queue_and_counts_drops(tmp_path: P
         get_dropped_wire_log_count(reset=True)
 
 
-def test_wire_log_max_pending_invalid_env_falls_back_to_default(tmp_path: Path, monkeypatch) -> None:
+def test_wire_log_max_pending_invalid_env_falls_back_to_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert WIRE_LOG_MAX_PENDING == 256
     get_dropped_wire_log_count(reset=True)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
@@ -229,7 +235,9 @@ def test_wire_log_env_resolution_is_dynamic_without_import_freeze(
     assert (dir_b / "turn_2_written.json").is_file()
 
 
-def test_write_transaction_sync_delegates_to_the_wire_log_store(tmp_path: Path, monkeypatch) -> None:
+def test_write_transaction_sync_delegates_to_the_wire_log_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     delegated_calls: list[tuple[dict[str, object], str]] = []
     monkeypatch.setattr(
         wire_log, "persist_transaction", lambda record, wire_dir: delegated_calls.append((record, wire_dir))
@@ -242,7 +250,9 @@ def test_write_transaction_sync_delegates_to_the_wire_log_store(tmp_path: Path, 
     assert list(tmp_path.iterdir()) == []
 
 
-def test_dump_wire_transaction_keeps_wire_log_directory_bounded(tmp_path: Path, monkeypatch) -> None:
+def test_dump_wire_transaction_keeps_wire_log_directory_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
     for idx in range(MAX_TURN_FILES + 20):
         seeded = tmp_path / f"turn_{idx:04d}_seed.json"
@@ -311,7 +321,7 @@ def _fallback_to(monkeypatch: pytest.MonkeyPatch, value: bool) -> None:
 
 def _logged_header_error(caplog: pytest.LogCaptureFixture) -> object:
     [record] = [r for r in caplog.records if r.levelno == logging.DEBUG and r.msg == DEBUG_MESSAGE]
-    return cast(tuple, record.args)[0]
+    return cast(tuple[object, ...], record.args)[0]
 
 
 PASSIVE_VALUES = ["1", "true", "yes", "baseline", "passive", " TRUE ", "Baseline", "\tYes\n", "PASSIVE "]

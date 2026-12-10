@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from holon_coherence.providers import openai_history
+from holon_coherence.providers._common import RECENT_UNTOUCHED_TURNS
 from holon_coherence.providers.openai_history import (
-    RECENT_UNTOUCHED_TURNS,
     deduplicate_openai_messages,
     summarize_openai_history,
 )

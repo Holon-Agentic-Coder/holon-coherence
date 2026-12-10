@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from holon_coherence.providers._common import RECENT_UNTOUCHED_TURNS
 from holon_coherence.providers.gemini_history import (
     MIN_PART_DEDUP_CHARS,
-    RECENT_UNTOUCHED_TURNS,
     deduplicate_gemini_contents,
     summarize_gemini_history,
 )

@@ -51,7 +51,7 @@ def estimate_chars(data: Any, max_depth: int = DEFAULT_MAX_ESTIMATE_DEPTH) -> in
     return 0
 
 
-class TokenCounts(tuple):
+class TokenCounts(tuple[int, ...]):
     input_tokens: int
     output_tokens: int
     cache_read_tokens: int
