@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.request
@@ -129,7 +130,7 @@ def evaluate(env: Mapping[str, str], fetch: Fetch) -> tuple[bool, str]:
         head_sha, branch = _event_target(env)
         url = env.get("GITHUB_GRAPHQL_URL") or DEFAULT_GRAPHQL_URL
         entries = parse_entries(fetch(url, token, owner, name, branch))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         return False, f"merge queue lookup failed: {error}"
     return decide(head_sha, entries)
 

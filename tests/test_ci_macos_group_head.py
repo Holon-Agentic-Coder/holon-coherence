@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import email.message
+import http.client
 import io
 import json
 import random
@@ -219,6 +220,7 @@ def test_graphql_error_message_reaches_the_reason() -> None:
         urllib.error.HTTPError(DEFAULT_GRAPHQL_URL, 403, "Forbidden", email.message.Message(), None),
         TimeoutError("timed out"),
         json.JSONDecodeError("Expecting value", "", 0),
+        http.client.IncompleteRead(b'{"data"', 64),
     ],
 )
 def test_transport_failures_keep_macos(tmp_path: Path, error: Exception) -> None:
