@@ -90,10 +90,6 @@ def is_excluded(rel_path: str, excludes: list[dict[str, str]]) -> bool:
     return any(fnmatch.fnmatch(rel_path, e["pattern"]) or posix.match(e["pattern"]) for e in excludes)
 
 
-def count_lines(path: Path) -> int:
-    return len(path.read_text(encoding="utf-8").splitlines())
-
-
 def _evaluate_active_module(
     rel_path: str,
     actual: int,
@@ -127,7 +123,7 @@ def evaluate_budgets(
     errors: list[str] = []
     notices: list[str] = []
     for rel_path in active:
-        actual = count_lines(repo_root / rel_path)
+        actual = len((repo_root / rel_path).read_text(encoding="utf-8").splitlines())
         err, notice = _evaluate_active_module(rel_path, actual, default_limit, overrides, fail_on_stale)
         if err is not None:
             errors.append(err)

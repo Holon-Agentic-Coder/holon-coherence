@@ -79,10 +79,6 @@ def _expires_within(ca_cert_path: str, window_seconds: int) -> bool:
     )
 
 
-def _harden_key_permissions(ca_key_path: str) -> None:
-    os.chmod(ca_key_path, _OWNER_ONLY_KEY_FILE_MODE)
-
-
 def _precreate_owner_only_key_file(ca_key_path: str) -> None:  # why: key never world-readable, even briefly, any umask
     key_fd = os.open(ca_key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _OWNER_ONLY_KEY_FILE_MODE)
     os.close(key_fd)
@@ -176,14 +172,14 @@ def _ensure_root_ca(cert_dir: str | None = None) -> tuple[str, str, bool]:
             _remove_cached_ca(ca_cert_path, ca_key_path)
         else:
             logger.info("Reusing existing Root CA certificate at %s", ca_cert_path)
-            _harden_key_permissions(ca_key_path)
+            os.chmod(ca_key_path, _OWNER_ONLY_KEY_FILE_MODE)
             _sync_mitmproxy_ca(ca_cert_path, ca_key_path, cert_dir)
             return ca_cert_path, ca_key_path, False
 
     logger.info("Generating self-signed Root CA certificate at %s", cert_dir)
     _generate(openssl_path, ca_cert_path, ca_key_path, cert_dir)
 
-    _harden_key_permissions(ca_key_path)
+    os.chmod(ca_key_path, _OWNER_ONLY_KEY_FILE_MODE)
     _assert_valid_cert(ca_cert_path)
     _sync_mitmproxy_ca(ca_cert_path, ca_key_path, cert_dir)
 

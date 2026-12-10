@@ -68,10 +68,7 @@ def compute_decode_tps(output_tokens: Any, generation_sec: Any, streaming: bool 
 
 compute_decode_throughput = compute_decode_tps
 compute_decode_speed = compute_decode_tps
-
-
-def positive_rate(value: Any) -> float | None:
-    return positive_seconds(value)
+positive_rate = positive_seconds
 
 
 def average(total: float, count: int) -> float:
