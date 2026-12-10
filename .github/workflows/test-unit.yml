@@ -77,29 +77,17 @@ jobs:
         with:
           phase: start
 
-      - name: Cache conda packages
+      - name: Set up uv
         if: steps.bookkeeping_gate.outputs.skip != 'true' && steps.macos_gate.outputs.skip != 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # why: v4
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # why: v10.4.2
         with:
-          path: ~/conda_pkgs_dir
-          key: ${{ runner.os }}-conda-${{ hashFiles('environment.yml') }}
-          restore-keys: ${{ runner.os }}-conda-
-
-      - name: Set up Miniconda
-        if: steps.bookkeeping_gate.outputs.skip != 'true' && steps.macos_gate.outputs.skip != 'true'
-        uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167 # why: v3
-        with:
-          auto-update-conda: true
-          environment-file: environment.yml
-          channels: conda-forge
-          auto-activate-base: false
-          activate-environment: holon
-          conda-remove-defaults: true
-          use-only-tar-bz2: false
+          version: "0.12.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Run unit tests
         if: steps.bookkeeping_gate.outputs.skip != 'true' && steps.macos_gate.outputs.skip != 'true'
-        shell: bash -el {0}
+        shell: bash
         run: uv sync; uv run task test --junitxml="$RUNNER_TEMP/ci-timing/junit.xml"
 
       - name: CI timing gate (record)
