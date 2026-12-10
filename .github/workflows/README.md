@@ -17,11 +17,20 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   [Module Budget Change Label](#module-budget-change-label)), checking markdown formatting with Prettier, and validating
   cleanup via `uv run task clean`.
 - `test-unit.yml`: Runs on pushes to `main` and pull requests for both `ubuntu-latest` and `macos-latest`. It executes
-  unit tests (`uv run task test`) using the Conda environment, writing a pytest JUnit report that feeds the per-test
-  timing report.
+  unit tests (`uv run task test`) with the uv toolchain from `astral-sh/setup-uv`, writing a pytest JUnit report that
+  feeds the per-test timing report.
 - `test-integration.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It builds the Docker image via
   `make build-image` and executes integration tests that require Docker services, writing a pytest JUnit report that
   feeds the per-test timing report. For why Docker runs only on Ubuntu, see [macos-docker.md](../macos-docker.md).
+
+## Toolchain Provisioning
+
+`test-unit.yml`, `test-hygiene.yml` and `test-integration.yml` install uv with `astral-sh/setup-uv` at the version
+`environment.yml` pins (`uv=`), with the uv cache keyed on `uv.lock`. `uv sync` then installs the interpreter named in
+`.python-version`, and every step runs under plain `bash`, with no Conda environment to activate.
+`tests/test_ci_toolchain_pins.py` fails when one of these workflows lacks the pinned `setup-uv` step, pins a different
+uv version, installs Conda or uses a `bash -el` login shell. Only `make.yml` installs Conda, because it verifies the
+`holon` Conda environment from `environment.yml` itself.
 
 ## macOS Bookkeeping Gate
 
@@ -141,9 +150,9 @@ freeze stricter.
 the label, push a commit or close and reopen the pull request so the budgets step sees it. On `push` and
 `workflow_dispatch` the label check does not run and the full freeze applies.
 
-## Key Configuration: Conda Package Resolution
+## Key Configuration: Conda Package Resolution in `make.yml`
 
-During the setup of the CI, packages are resolved from the `conda-forge` channel via `environment.yml`.
+When `make.yml` sets up Conda, packages are resolved from the `conda-forge` channel via `environment.yml`.
 
 ### Conda Package Format (`use-only-tar-bz2: false`)
 

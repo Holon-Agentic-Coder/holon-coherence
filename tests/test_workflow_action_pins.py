@@ -10,6 +10,7 @@ VERIFIED_PINS: dict[str, tuple[str, str]] = {
     "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7"),
     "actions/cache": ("0057852bfaa89a56745cba8c7296529d2fc39830", "v4"),
     "actions/upload-artifact": ("ea165f8d65b6e75b540449e92b4886f43607fa02", "v4"),
+    "astral-sh/setup-uv": ("36300bab3f61b84e19f32b6bd26b7897f3c7e951", "v10.4.2"),
     "conda-incubator/setup-miniconda": ("fc2d68f6413eb2d87b895e92f8584b5b94a10167", "v3"),
     "docker/setup-qemu-action": ("c7c53464625b32c7a7e944ae62b3e17d2b600130", "v3"),
     "docker/setup-buildx-action": ("f87e5991a6d7451dcb8d9637bfbc97413f497069", "v4"),

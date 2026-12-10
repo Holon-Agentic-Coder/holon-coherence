@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -26,7 +25,7 @@ from holon_coherence.commands.start import (
     probe_host_local_reachable,
     report_local_llm_route,
 )
-from holon_coherence.container.lifecycle import ProxyLifecycle
+from holon_coherence.container.lifecycle import PORT_RELEASE_TIMEOUT_SECONDS, ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
 from tests.recorder import Recorder
 
@@ -35,6 +34,16 @@ _LIFECYCLE = "holon_coherence.container.lifecycle"
 
 def _proc(returncode: int = 0, stdout: str = "", stderr: str = "") -> SimpleNamespace:
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class _FakeClock:
+    now: float = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class TestHostLocalContainerWiring:
@@ -145,7 +154,7 @@ class TestHostLocalContainerWiring:
         assert {"github.com", "169.254.169.254"} <= entries
         assert env["NO_PROXY"] == env["no_proxy"]
 
-    def test_unfit_running_container_fails_if_port_cannot_be_freed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_stop_host_proxy_waits_for_port_release_before_returning(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stop = Recorder.returning(None)
         monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
         monkeypatch.setattr(f"{_LIFECYCLE}.is_port_in_use", Recorder.returning(True))
@@ -153,7 +162,8 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(f"{_LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
         monkeypatch.setattr(f"{_LIFECYCLE}.container_host_local_spec", Recorder.returning("localhost:11434"))
         monkeypatch.setattr(ProxyLifecycle, "stop", stop)
-        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+        clock = _FakeClock()
+        monkeypatch.setattr(f"{_LIFECYCLE}.time", clock)
         with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080, host_local_spec="localhost:8081")
 
@@ -161,6 +171,7 @@ class TestHostLocalContainerWiring:
         assert len(stop.calls) == 1
         message = exc_info.value.message or ""
         assert "could not be freed after stopping container" in message
+        assert clock.now >= PORT_RELEASE_TIMEOUT_SECONDS
 
     def test_build_agent_env_forwards_pruning(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("NO_PROXY", raising=False)
