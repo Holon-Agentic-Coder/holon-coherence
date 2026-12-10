@@ -225,7 +225,7 @@ def test_frozen_config_bootstrap_when_absent_on_base(tmp_path: Path) -> None:
 
 def _assert_repo_passes_module_budgets(
     repo_root: Path,
-    capsys: Any,
+    capsys: pytest.CaptureFixture[str],
     extra_args: list[str] | None = None,
 ) -> str:
     assert main(["--repo-root", str(repo_root), *(extra_args or [])]) == 0

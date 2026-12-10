@@ -23,17 +23,10 @@ STRICT_ONLY_FLAGS = frozenset(
 
 RELAXED_STRICT_MODULE_ALLOWANCE = frozenset(
     {
-        "holon_coherence.ab_testing.turn_summary",
-        "holon_coherence.commands.agent_help",
-        "holon_coherence.commands.agents",
         "holon_coherence.commands.endpoints",
         "holon_coherence.container.docker_run_args",
         "holon_coherence.hybrid_cache",
-        "holon_coherence.providers.anthropic",
-        "tests.test_complexity_baseline",
         "tests.test_hybrid_cache",
-        "tests.test_module_budgets",
-        "tests.test_typecheck_gate",
     }
 )
 

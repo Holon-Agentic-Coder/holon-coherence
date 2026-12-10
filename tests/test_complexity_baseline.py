@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,7 +22,7 @@ BASELINE_CEILING = 5
 COMPLEXITY_NOQA_PATTERN = re.compile(r"#\s*noqa(?::|\s).*?\b(C901|PLR0911|PLR0912|PLR0913|PLR0915)\b")
 
 
-def _load_pyproject() -> dict:
+def _load_pyproject() -> dict[str, Any]:
     with PYPROJECT_PATH.open("rb") as f:
         return tomllib.load(f)
 
