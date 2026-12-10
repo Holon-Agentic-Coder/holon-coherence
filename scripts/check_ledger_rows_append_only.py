@@ -5,9 +5,11 @@ import argparse
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 LEDGER_TREE_PATH = "holon-knowledge/ledger"
+PENDING_PREFIX = ("holon-knowledge", "ledger", "pending")
+PENDING_LEDGERS = ("intents", "plans", "executions")
 
 
 class AppendOnlyCheckError(RuntimeError):
@@ -110,6 +112,29 @@ def check_bytes_append_only(path: str, base_bytes: bytes, head_bytes: bytes | No
     return violations
 
 
+def pending_fragment_ledger(rel_path: str) -> str | None:
+    parts = PurePosixPath(rel_path).parts
+    if len(parts) != len(PENDING_PREFIX) + 2 or parts[: len(PENDING_PREFIX)] != PENDING_PREFIX:
+        return None
+    ledger, name = parts[len(PENDING_PREFIX) :]
+    return ledger if ledger in PENDING_LEDGERS and name.endswith(".jsonl") else None
+
+
+def unpromoted_fragment_rows(fragment_bytes: bytes, ledger_bytes: bytes) -> list[int]:
+    # why: rows are compared as exact bytes so a re-serialised fragment cannot pass as promoted
+    canonical = set(ledger_bytes.splitlines())
+    rows = fragment_bytes.splitlines()
+    return [index for index, row in enumerate(rows, start=1) if row.strip() and row not in canonical]
+
+
+def check_deleted_fragment(path: str, base_bytes: bytes, ledger_bytes: bytes | None) -> list[Violation]:
+    ledger = pending_fragment_ledger(path)
+    if ledger is None or ledger_bytes is None:
+        return check_bytes_append_only(path, base_bytes, None)
+    reason = f"pending fragment deleted but row is not in {ledger}.jsonl on head"
+    return [Violation(path, reason, row_index=index) for index in unpromoted_fragment_rows(base_bytes, ledger_bytes)]
+
+
 def check_ledger_rows_append_only(repo: Path, base: str, head: str) -> list[Violation]:
     if not repo.is_dir():
         raise AppendOnlyCheckError(f"repository path is not a directory: {repo}")
@@ -118,11 +143,22 @@ def check_ledger_rows_append_only(repo: Path, base: str, head: str) -> list[Viol
     merge_base = _resolve_merge_base(repo, base, head)
     base_paths = _list_ledger_jsonl_paths(repo, merge_base)
     head_paths = set(_list_ledger_jsonl_paths(repo, head))
+    canonical_cache: dict[str, bytes | None] = {}
     violations: list[Violation] = []
     for rel_path in base_paths:
         base_bytes = _read_git_blob(repo, merge_base, rel_path)
-        head_bytes = _read_git_blob(repo, head, rel_path) if rel_path in head_paths else None
-        violations.extend(check_bytes_append_only(rel_path, base_bytes, head_bytes))
+        if rel_path in head_paths:
+            violations.extend(check_bytes_append_only(rel_path, base_bytes, _read_git_blob(repo, head, rel_path)))
+            continue
+        ledger = pending_fragment_ledger(rel_path)
+        if ledger is None:
+            violations.extend(check_bytes_append_only(rel_path, base_bytes, None))
+            continue
+        if ledger not in canonical_cache:
+            canonical_path = f"{LEDGER_TREE_PATH}/{ledger}.jsonl"
+            in_head = canonical_path in head_paths
+            canonical_cache[ledger] = _read_git_blob(repo, head, canonical_path) if in_head else None
+        violations.extend(check_deleted_fragment(rel_path, base_bytes, canonical_cache[ledger]))
     return violations
 
 

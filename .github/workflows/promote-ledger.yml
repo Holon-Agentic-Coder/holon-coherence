@@ -1,11 +1,6 @@
 name: Promote Pending Ledger
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "holon-knowledge/ledger/pending/**"
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
@@ -21,12 +16,14 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   promote-ledger:
     runs-on: ubuntu-latest
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[ledger-promote]')
+    # why: a secret cannot be read in a step if; a job env can
+    env:
+      HOLON_LEDGER_BOT_TOKEN: ${{ secrets.HOLON_LEDGER_BOT_TOKEN }}
 
     steps:
       - name: Checkout code
@@ -43,8 +40,6 @@ jobs:
 
       - name: Report missing HOLON_LEDGER_BOT_TOKEN
         id: missing-token
-        env:
-          HOLON_LEDGER_BOT_TOKEN: ${{ secrets.HOLON_LEDGER_BOT_TOKEN }}
         if: env.HOLON_LEDGER_BOT_TOKEN == ''
         shell: bash
         run: |
@@ -89,12 +84,27 @@ jobs:
                   handle.write("\n".join(summary_lines))
           PY
 
+      - name: Find an open ledger promotion pull request
+        id: open-promotion
+        if: env.HOLON_LEDGER_BOT_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ env.HOLON_LEDGER_BOT_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          heads="$(gh pr list --repo "${GITHUB_REPOSITORY}" --base main --state open --limit 1000 --json headRefName --jq '.[].headRefName')"
+          if grep -q '^holon-ledger-promote/' <<<"${heads}"; then
+            echo "::notice::An open ledger promotion pull request already exists; skipping promotion."
+            echo "open=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "open=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Promote pending ledger fragments
         id: promote
+        if: env.HOLON_LEDGER_BOT_TOKEN != '' && steps.open-promotion.outputs.open == 'false'
         env:
-          HOLON_LEDGER_BOT_TOKEN: ${{ secrets.HOLON_LEDGER_BOT_TOKEN }}
           FORCE_PROMOTE: ${{ github.event.inputs.force || 'false' }}
-        if: env.HOLON_LEDGER_BOT_TOKEN != ''
         shell: bash
         run: |
           python3 - <<'PY'
@@ -107,6 +117,7 @@ jobs:
           categories = ("intents", "plans", "executions")
           force_promote = os.environ.get("FORCE_PROMOTE", "false")
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          output_path = os.environ.get("GITHUB_OUTPUT", "")
 
           files_promoted = 0
           rows_appended = 0
@@ -120,25 +131,24 @@ jobs:
                   continue
 
               existing_bytes = canonical.read_bytes() if canonical.exists() else b""
-              seen = {line.strip() for line in existing_bytes.splitlines() if line.strip()}
+              seen = set(existing_bytes.splitlines())
               needs_leading_newline = bool(existing_bytes) and not existing_bytes.endswith(b"\n")
               to_append = bytearray()
 
               for fragment in pending_files:
                   raw = fragment.read_bytes()
                   for raw_line in raw.splitlines():
-                      stripped = raw_line.strip()
-                      if not stripped:
+                      if not raw_line.strip():
                           continue
-                      json.loads(stripped.decode("utf-8"))
-                      if stripped in seen:
+                      json.loads(raw_line.decode("utf-8"))
+                      if raw_line in seen:
                           duplicates_skipped += 1
                           continue
-                      seen.add(stripped)
+                      seen.add(raw_line)
                       if needs_leading_newline:
                           to_append.extend(b"\n")
                           needs_leading_newline = False
-                      to_append.extend(stripped)
+                      to_append.extend(raw_line)
                       to_append.extend(b"\n")
                       rows_appended += 1
 
@@ -157,6 +167,12 @@ jobs:
               f"(force={force_promote})."
           )
 
+          if output_path:
+              with Path(output_path).open("a", encoding="utf-8") as handle:
+                  handle.write(
+                      f"fragments={files_promoted}\nrows={rows_appended}\nduplicates={duplicates_skipped}\n"
+                  )
+
           if summary_path:
               summary_lines = [
                   "### Pending Ledger Promotion Summary",
@@ -171,11 +187,14 @@ jobs:
                   handle.write("\n".join(summary_lines))
           PY
 
-      - name: Verify ledger-only changes and commit
-        id: commit-push
+      - name: Verify ledger-only changes and open a promotion pull request
+        id: promotion-pr
+        if: env.HOLON_LEDGER_BOT_TOKEN != '' && steps.open-promotion.outputs.open == 'false'
         env:
-          HOLON_LEDGER_BOT_TOKEN: ${{ secrets.HOLON_LEDGER_BOT_TOKEN }}
-        if: env.HOLON_LEDGER_BOT_TOKEN != ''
+          GH_TOKEN: ${{ env.HOLON_LEDGER_BOT_TOKEN }}
+          PROMOTED_FRAGMENTS: ${{ steps.promote.outputs.fragments }}
+          PROMOTED_ROWS: ${{ steps.promote.outputs.rows }}
+          SKIPPED_DUPLICATES: ${{ steps.promote.outputs.duplicates }}
         shell: bash
         run: |
           set -euo pipefail
@@ -200,6 +219,8 @@ jobs:
             echo "::notice::No pending ledger changes to promote."
             exit 0
           fi
+          branch="holon-ledger-promote/run-${GITHUB_RUN_ID}"
+          git switch -c "${branch}"
           git config user.name "holon-ledger-bot"
           git config user.email "holon-ledger-bot@users.noreply.github.com"
           git add -A holon-knowledge/ledger/
@@ -208,7 +229,16 @@ jobs:
             exit 0
           fi
           git commit -m "chore(ledger): promote pending fragments [ledger-promote]"
-          git push origin HEAD:main
+          git push origin "HEAD:refs/heads/${branch}"
+          body="$(cat <<EOF
+          Promotes ${PROMOTED_FRAGMENTS:-0} pending ledger fragment(s): ${PROMOTED_ROWS:-0} row(s) appended, ${SKIPPED_DUPLICATES:-0} duplicate(s) skipped.
+
+          Each row was appended verbatim to \`holon-knowledge/ledger/<ledger>.jsonl\` and the promoted fragments under \`holon-knowledge/ledger/pending/\` were deleted.
+
+          This workflow never merges; a maintainer merges it through the normal checks.
+          EOF
+          )"
+          gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${branch}" --title "chore(ledger): promote pending fragments" --body "${body}"
 
       - name: CI Timing Gate (Check <= 5 min)
         if: always()
