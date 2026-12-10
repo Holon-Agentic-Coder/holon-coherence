@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from holon_coherence.providers.translation import translate_openai_to_gemini_response
+from holon_coherence.providers.translation_response import translate_openai_to_gemini_response
 from holon_coherence.proxy.steps.base import Outcome, ResponseContext, logger
 
 __all__ = ["load_request", "load_response", "require_payloads"]
