@@ -4,8 +4,8 @@ import codecs
 import time
 from typing import Any
 
+from holon_coherence.providers.translation_sse import translate_openai_sse_chunk_to_gemini
 from holon_coherence.proxy.steps.base import logger
-from holon_coherence.proxy.translation.gemini_openai import translate_openai_sse_chunk_to_gemini
 
 __all__ = ["_MAX_SSE_BUFFER_BYTES", "install_sse_tap", "response_content_type"]
 

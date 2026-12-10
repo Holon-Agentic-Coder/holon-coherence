@@ -15,12 +15,13 @@ SUBSYSTEM_MODULES = (
     "holon_coherence.hybrid_cache",
     "holon_coherence.mitm_addon",
     "holon_coherence.payload_cleaner",
+    "holon_coherence.proxy.addon",
 )
 
 PUBLIC_NAME_MODULES = {
     "HybridCacheStore": "holon_coherence.hybrid_cache",
     "JSONContextCleaner": "holon_coherence.payload_cleaner",
-    "MITMProxyInterceptor": "holon_coherence.mitm_addon",
+    "MITMProxyInterceptor": "holon_coherence.proxy.addon",
     "OpenBrainMemory": "holon_coherence.experimental.openbrain_memory",
     "RAGCodebaseIndexer": "holon_coherence.experimental.rag_indexer",
     "RingerOrchestrator": "holon_coherence.experimental.ringer_orchestrator",

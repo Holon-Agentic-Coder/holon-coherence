@@ -4,7 +4,8 @@ import argparse
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.container.lifecycle import ProxyLifecycle, get_container_name
+from holon_coherence.container.docker_probe import get_container_name
+from holon_coherence.container.lifecycle import ProxyLifecycle
 
 
 def handle_stop(

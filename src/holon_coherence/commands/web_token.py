@@ -6,18 +6,15 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.commands.docker_ops import (
-    get_container_mapped_port,
-    get_container_name,
-    get_container_web_token,
-    is_container_running,
-)
 from holon_coherence.commands.endpoints import (
     INSPECTOR_CONTAINER_PORT,
     INSPECTOR_LABEL,
+    get_container_mapped_port,
+    get_container_web_token,
     inspector_url,
     token_recovery_command,
 )
+from holon_coherence.container.docker_probe import get_container_name, is_container_running
 from holon_coherence.container.web_token import (
     MITMPROXY_CONFDIR as MITMPROXY_CONFDIR,
 )

@@ -9,30 +9,17 @@ from typing import Any
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
-    _CONTAINER_GATEWAY_PROBE,
     LocalLlmRoute,
-    probe_host_local_reachable,
-    report_local_llm_route,
 )
 from holon_coherence.commands.runner import merge_no_proxy_values
 from holon_coherence.commands.web_token import resolve_web_password, save_web_token
+from holon_coherence.container.docker_probe import get_container_name, is_port_in_use
+from holon_coherence.container.docker_run_args import DEFAULT_IMAGE, DEFAULT_WEB_PORT, ProxyLifecycleConfig
 from holon_coherence.container.lifecycle import (
-    DEFAULT_IMAGE,
-    DEFAULT_PROXY_PORT,
-    DEFAULT_WEB_PORT,
-    PROXY_POLL_INTERVAL_SECONDS,
     PROXY_READY_TIMEOUT_SECONDS,
     ProxyLifecycle,
-    ProxyLifecycleConfig,
-    container_host_local_spec,
-    docker_host_alias_args,
     find_available_port,
-    get_container_name,
-    host_local_container_args,
-    host_local_covered,
     is_in_container,
-    is_port_in_use,
-    is_start_passive,
     require_docker_daemon,
 )
 from holon_coherence.host_local import (
@@ -44,35 +31,19 @@ from holon_coherence.host_local import (
     parse_local_target,
     plan_no_proxy_pruning,
 )
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 TRUTHY_WEB_ENV_VALUES = ("1", "true", "yes", "on")
 
 __all__ = [
-    "DEFAULT_PROXY_PORT",
-    "DEFAULT_WEB_PORT",
-    "PROXY_POLL_INTERVAL_SECONDS",
-    "PROXY_READY_TIMEOUT_SECONDS",
     "TRUTHY_WEB_ENV_VALUES",
     "WEB_INSPECTOR_ENV_VAR",
-    "_CONTAINER_GATEWAY_PROBE",
-    "LocalLlmRoute",
-    "container_host_local_spec",
-    "docker_host_alias_args",
     "ensure_proxy_running",
-    "find_available_port",
     "handle",
     "handle_start",
-    "host_local_container_args",
-    "host_local_covered",
-    "is_in_container",
-    "is_port_in_use",
-    "is_start_passive",
     "is_web_inspector_enabled",
     "plan_local_llm_route",
-    "probe_host_local_reachable",
     "register",
-    "report_local_llm_route",
     "wait_for_proxy_ready",
 ]
 

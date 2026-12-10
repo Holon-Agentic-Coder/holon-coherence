@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
-from holon_coherence.container.docker_run_args import DEFAULT_PROXY_PORT
 from holon_coherence.host_local import GATEWAY_HOSTNAME
+from holon_coherence.settings import DEFAULT_PROXY_PORT
 
 _RUN_USAGE_TAIL = (
     "[--ephemeral] [--port PORT] "

@@ -8,22 +8,19 @@ from typing import Any, get_protocol_members
 
 import pytest
 
-from holon_coherence.mitm_addon import MitmproxyAddon
 from holon_coherence.payload_cleaner import CleaningResult
+from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.metrics import CumulativeMetrics
-from holon_coherence.proxy.steps import (
-    REQUEST_GUARDED,
-    REQUEST_PRELUDE,
-    RESPONSE_FAILURE,
-    RESPONSE_SUCCESS,
+from holon_coherence.proxy.steps import REQUEST_GUARDED, REQUEST_PRELUDE, RESPONSE_FAILURE, RESPONSE_SUCCESS
+from holon_coherence.proxy.steps.base import (
     Outcome,
     ProxyAddon,
     RequestContext,
     RequestInterceptor,
     StepSpec,
+    hit_rate,
     run_steps,
 )
-from holon_coherence.proxy.steps.base import hit_rate
 
 PROXY_ADDON_MEMBERS = (
     "interceptor",

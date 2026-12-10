@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from holon_coherence import file_modes
 from holon_coherence.commands import endpoints
-from holon_coherence.commands import web_token as commands_web_token
-from holon_coherence.container import web_token as container_web_token
 from holon_coherence.container.web_token import (
     MITMPROXY_CONFDIR,
     MITMPROXY_CONFIG_FILENAME,
@@ -116,17 +116,12 @@ def test_mitmweb_password_config_writes_escapes_and_restores(tmp_path: Path) -> 
     assert (existing_cfg.stat().st_mode & 0o777) == 0o600
 
 
-def test_commands_web_token_reexports_container_web_token_symbols() -> None:
-    assert commands_web_token.web_password_env_file is container_web_token.web_password_env_file
-    assert commands_web_token.mitmweb_password_config is container_web_token.mitmweb_password_config
-    assert commands_web_token.write_private_file is container_web_token.write_private_file
-    assert commands_web_token.WEB_TOKEN_DIR_MODE is container_web_token.WEB_TOKEN_DIR_MODE
-    assert commands_web_token.WEB_TOKEN_FILE_MODE is container_web_token.WEB_TOKEN_FILE_MODE
-    assert commands_web_token.WEB_PASSWORD_ENV_VAR is container_web_token.WEB_PASSWORD_ENV_VAR
-    assert endpoints.WEB_PASSWORD_ENV_VAR is container_web_token.WEB_PASSWORD_ENV_VAR
-    assert container_web_token.WEB_TOKEN_DIR_MODE is file_modes.OWNER_ONLY_DIR_MODE
-    assert container_web_token.WEB_TOKEN_FILE_MODE is file_modes.OWNER_ONLY_FILE_MODE
-    assert container_web_token.WEB_TOKEN_DIR_MODE == 0o700
-    assert container_web_token.WEB_TOKEN_FILE_MODE == 0o600
-    assert commands_web_token.MITMPROXY_CONFDIR == container_web_token.MITMPROXY_CONFDIR
-    assert commands_web_token.MITMPROXY_CONFIG_FILENAME == container_web_token.MITMPROXY_CONFIG_FILENAME
+def test_web_token_modes_are_the_owner_only_file_modes() -> None:
+    assert WEB_TOKEN_DIR_MODE is file_modes.OWNER_ONLY_DIR_MODE
+    assert WEB_TOKEN_FILE_MODE is file_modes.OWNER_ONLY_FILE_MODE
+
+
+def test_endpoints_read_the_token_from_the_web_password_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    env = json.dumps(["OTHER=1", f"{WEB_PASSWORD_ENV_VAR}=owner-tok"])
+    monkeypatch.setattr("subprocess.run", lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=env))
+    assert endpoints.get_container_web_token("box") == "owner-tok"

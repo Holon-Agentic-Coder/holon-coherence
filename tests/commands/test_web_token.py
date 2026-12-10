@@ -14,13 +14,11 @@ from holon_coherence.cli import main
 from holon_coherence.commands.web_token import (
     get_active_web_token,
     handle,
-    mitmweb_password_config,
     register,
     resolve_web_password,
     save_web_token,
-    web_password_env_file,
-    write_private_file,
 )
+from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file, write_private_file
 
 
 class TestWebTokenHelpers:

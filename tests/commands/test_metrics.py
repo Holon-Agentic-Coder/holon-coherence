@@ -14,7 +14,7 @@ from holon_coherence.cli import main
 from holon_coherence.commands.endpoints import ExposedEndpoints
 from holon_coherence.commands.metrics import _read_offline_metrics, handle, handle_metrics, register
 from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
-from holon_coherence.mitm_addon import CumulativeMetrics
+from holon_coherence.proxy.metrics import CumulativeMetrics
 from tests.recorder import Recorder
 
 

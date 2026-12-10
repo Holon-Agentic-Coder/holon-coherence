@@ -8,8 +8,8 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence.mitm_addon import MitmproxyAddon
 from holon_coherence.payload_cleaner import CleaningResult
+from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.steps import (
     FAILURE_POLICY,
     REQUEST_GUARDED,
@@ -18,6 +18,9 @@ from holon_coherence.proxy.steps import (
     RESPONSE_FAILURE,
     RESPONSE_SUCCESS,
     SUCCESS_POLICY,
+)
+from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
+from holon_coherence.proxy.steps.base import (
     ErrorPolicy,
     Outcome,
     RequestContext,
@@ -26,7 +29,6 @@ from holon_coherence.proxy.steps import (
     run_guarded,
     run_steps,
 )
-from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
 from holon_coherence.proxy.steps.clean_payload import clean_payload, snapshot_request
 from holon_coherence.proxy.steps.identify_provider import identify_provider, parse_request_body
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, route_local_target

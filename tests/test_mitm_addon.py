@@ -9,18 +9,15 @@ from typing import Any
 
 import pytest
 
-from holon_coherence.mitm_addon import (
-    MITM_WIRE_LOG_DIR,
-    CumulativeMetrics,
-    MitmproxyAddon,
-    MITMProxyInterceptor,
-    dump_wire_transaction,
-    is_local_target,
-    normalize_anthropic_request,
-    render_dashboard_html,
-    scrub_string,
-)
+from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
 from holon_coherence.payload_cleaner import CleaningResult
+from holon_coherence.proxy.addon import MitmproxyAddon, MITMProxyInterceptor
+from holon_coherence.proxy.dashboard import render_dashboard_html
+from holon_coherence.proxy.metrics import CumulativeMetrics
+from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
+from holon_coherence.proxy.routing import is_local_target
+from holon_coherence.proxy.wire_log import dump_wire_transaction
+from holon_coherence.scrubbing import scrub_string
 from holon_coherence.settings import CoherenceSettings
 from tests.mitm_addon_doubles import DummyFlow, DummyRequest
 
@@ -346,7 +343,7 @@ def test_scrub_string_redacts_mitmweb_inspector_token() -> None:
 
 def test_wire_log_module_default_resolves_without_env() -> None:
     env = {key: value for key, value in os.environ.items() if key != "WIRE_LOG_DIR"}
-    code = "import holon_coherence.mitm_addon as m; print(m.WIRE_LOG_DIR)"
+    code = "import holon_coherence.proxy.wire_log as m; print(m.WIRE_LOG_DIR)"
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     assert result.stdout.strip().splitlines()[-1] == ".holon/mitm_wire_logs" == MITM_WIRE_LOG_DIR
 
@@ -357,7 +354,7 @@ def test_wire_log_default_directory_is_working_directory_relative(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("WIRE_LOG_DIR", raising=False)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
-    monkeypatch.setattr("holon_coherence.mitm_addon.WIRE_LOG_DIR", MITM_WIRE_LOG_DIR)
+    monkeypatch.setattr("holon_coherence.proxy.wire_log.WIRE_LOG_DIR", MITM_WIRE_LOG_DIR)
     dump_wire_transaction({"turn_id": 1, "flow_id": "default"}).result(timeout=10)
     assert (tmp_path / ".holon" / "mitm_wire_logs" / "transactions.jsonl").is_file()
 

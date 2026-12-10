@@ -1,17 +1,7 @@
 from __future__ import annotations
 
 from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
-from holon_coherence.proxy.steps.base import (
-    ErrorPolicy,
-    Outcome,
-    ProxyAddon,
-    RequestContext,
-    RequestInterceptor,
-    ResponseContext,
-    StepSpec,
-    run_guarded,
-    run_steps,
-)
+from holon_coherence.proxy.steps.base import ErrorPolicy, RequestContext, ResponseContext, StepSpec
 from holon_coherence.proxy.steps.clean_payload import clean_payload, passthrough_payload, snapshot_request
 from holon_coherence.proxy.steps.identify_provider import identify_provider, parse_request_body
 from holon_coherence.proxy.steps.load_exchange import load_request, load_response, require_payloads
@@ -19,7 +9,6 @@ from holon_coherence.proxy.steps.record_metrics import (
     compute_telemetry,
     dump_miss_transaction,
     inject_miss_headers,
-    log_failure,
     log_miss_telemetry,
     record_failure,
     record_response_metrics,
@@ -35,16 +24,6 @@ __all__ = [
     "RESPONSE_FAILURE",
     "RESPONSE_SUCCESS",
     "SUCCESS_POLICY",
-    "ErrorPolicy",
-    "Outcome",
-    "ProxyAddon",
-    "RequestContext",
-    "RequestInterceptor",
-    "ResponseContext",
-    "StepSpec",
-    "log_failure",
-    "run_guarded",
-    "run_steps",
 ]
 
 REQUEST_PRELUDE: tuple[StepSpec[RequestContext], ...] = (

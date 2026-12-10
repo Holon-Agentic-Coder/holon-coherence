@@ -10,23 +10,19 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.commands.docker_ops import (
-    get_container_mapped_port,
-    get_container_name,
-)
 from holon_coherence.commands.endpoints import (
     ExposedEndpoints,
     format_endpoint_rows,
     format_table_row,
+    get_container_mapped_port,
     resolve_container_endpoints,
 )
-from holon_coherence.commands.start import DEFAULT_PROXY_PORT
+from holon_coherence.container.docker_probe import get_container_name
 from holon_coherence.metrics.aggregation import (
-    OfflineMetricsAccumulator,
     read_offline_metrics,
 )
 from holon_coherence.metrics_math import MITM_WIRE_LOG_DIR
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 METRICS_TABLE_WIDTH = 64
 LIVE_METRICS_TIMEOUT_SECONDS = 1.5
@@ -34,11 +30,9 @@ LIVE_METRICS_TIMEOUT_SECONDS = 1.5
 __all__ = [
     "LIVE_METRICS_TIMEOUT_SECONDS",
     "METRICS_TABLE_WIDTH",
-    "OfflineMetricsAccumulator",
     "_read_offline_metrics",
     "handle",
     "handle_metrics",
-    "read_offline_metrics",
     "register",
 ]
 

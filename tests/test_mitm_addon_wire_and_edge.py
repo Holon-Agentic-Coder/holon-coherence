@@ -6,27 +6,22 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence.mitm_addon import (
-    MitmproxyAddon,
-    MITMProxyInterceptor,
+from holon_coherence.parsers.sse import extract_sse_content, extract_sse_token_counts, find_nested_key
+from holon_coherence.parsers.tokens import extract_token_counts
+from holon_coherence.providers._common import estimate_chars
+from holon_coherence.proxy.addon import MitmproxyAddon, MITMProxyInterceptor
+from holon_coherence.proxy.timing import derive_turn_id, get_header_case_insensitive
+from holon_coherence.proxy.wire_log import (
     _get_wire_log_executor,
     _write_transaction_sync,
-    derive_turn_id,
     dump_wire_transaction,
-    estimate_chars,
-    extract_sse_content,
-    extract_sse_token_counts,
-    extract_token_counts,
-    find_nested_key,
     flush_wire_logs,
-    get_header_case_insensitive,
     is_passive_monitoring,
     is_wire_logging_enabled,
     log_telemetry,
-    scrub_payload,
     shutdown_wire_logs,
 )
-from holon_coherence.scrubbing import REDACTED_VALUE
+from holon_coherence.scrubbing import REDACTED_VALUE, scrub_payload
 from tests.test_mitm_addon_lifecycle import MockFlow, MockRequest, MockResponse
 
 

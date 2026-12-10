@@ -10,19 +10,19 @@ from typing import Any
 
 import pytest
 
-import holon_coherence.commands.docker_ops as docker_ops
 import holon_coherence.commands.endpoints as endpoints_mod
 import holon_coherence.container.docker_probe as docker_probe
 from holon_coherence.cli import main
-from holon_coherence.commands.docker_ops import get_container_web_token
 from holon_coherence.commands.endpoints import (
     ExposedEndpoints,
     format_endpoint_rows,
+    get_container_web_token,
     inspector_url,
     print_endpoints,
     resolve_container_endpoints,
 )
 from holon_coherence.commands.metrics import handle_metrics
+from holon_coherence.container.web_token import WEB_PASSWORD_ENV_VAR
 from tests.recorder import Recorder
 
 EP = "holon_coherence.commands.endpoints"
@@ -374,20 +374,14 @@ class TestEndpointsAcyclicBoundary:
                 for alias in node.names:
                     assert "docker_ops" not in alias.name
 
-    def test_docker_ops_reexports_endpoints_container_helpers(self) -> None:
-        assert docker_ops.is_container_running is endpoints_mod.is_container_running
-        assert docker_ops.get_container_mapped_port is endpoints_mod.get_container_mapped_port
-        assert docker_ops.get_container_web_token is endpoints_mod.get_container_web_token
-        assert docker_ops.WEB_PASSWORD_ENV_VAR == endpoints_mod.WEB_PASSWORD_ENV_VAR
-
-    def test_endpoints_container_helpers_work_directly(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_container_helpers_work_on_their_owners(self, monkeypatch: pytest.MonkeyPatch) -> None:
         with monkeypatch.context() as m:
             m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout="true\n")))
-            assert endpoints_mod.is_container_running("direct-box") is True
+            assert docker_probe.is_container_running("direct-box") is True
         with monkeypatch.context() as m:
             m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout="127.0.0.1:8085\n")))
             assert endpoints_mod.get_container_mapped_port("direct-box", 8080) == 8085
-        env = '["HOLON_COHERENCE_WEB_PASSWORD=direct-tok"]\n'
+        env = f'["{WEB_PASSWORD_ENV_VAR}=direct-tok"]\n'
         with monkeypatch.context() as m:
             m.setattr("subprocess.run", _returns(SimpleNamespace(returncode=0, stdout=env)))
             assert endpoints_mod.get_container_web_token("direct-box") == "direct-tok"
@@ -411,18 +405,21 @@ class TestEndpointsEnvSettings:
             monkeypatch.delenv("HOLON_CONTAINER_NAME", raising=False)
         else:
             monkeypatch.setenv("HOLON_CONTAINER_NAME", raw)
-        assert endpoints_mod.get_container_name() == expected
-        assert endpoints_mod.get_container_name("explicit") == "explicit"
+        assert docker_probe.get_container_name() == expected
+        assert docker_probe.get_container_name("explicit") == "explicit"
 
-    def test_docker_probe_is_reused(self) -> None:
-        assert endpoints_mod.is_container_running is docker_probe.is_container_running
-        assert endpoints_mod.get_container_name is docker_probe.get_container_name
-        assert endpoints_mod.DOCKER_CMD_TIMEOUT_SECONDS is docker_probe.DOCKER_CMD_TIMEOUT_SECONDS
-        assert endpoints_mod.CONTAINER_PROXY_PORT is docker_probe.CONTAINER_PROXY_PORT
+    def test_mapped_port_uses_docker_probe_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_CONTAINER_NAME", "env-box")
+        run = Recorder(SimpleNamespace(returncode=0, stdout="127.0.0.1:9090\n"))
+        monkeypatch.setattr("subprocess.run", run)
+        assert endpoints_mod.get_container_mapped_port() == 9090
+        args, kwargs = run.calls[-1]
+        assert args[0] == ["docker", "port", "env-box", f"{docker_probe.CONTAINER_PROXY_PORT}/tcp"]
+        assert kwargs["timeout"] == docker_probe.DOCKER_CMD_TIMEOUT_SECONDS
 
     def test_is_container_running_defaults_to_env_container_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_CONTAINER_NAME", "env-box")
         run = Recorder(SimpleNamespace(returncode=0, stdout="true\n"))
         monkeypatch.setattr("subprocess.run", run)
-        assert endpoints_mod.is_container_running() is True
+        assert docker_probe.is_container_running() is True
         assert run.calls[-1][0][0][-1] == "env-box"

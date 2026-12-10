@@ -5,18 +5,10 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence.mitm_addon import (
-    TokenCounts,
-    estimate_chars,
-    extract_detailed_token_counts,
-    extract_sse_cache_read_tokens,
-    extract_sse_content,
-    extract_sse_token_counts,
-    extract_token_counts,
-    safe_int,
-    scrub_headers,
-    scrub_string,
-)
+from holon_coherence.parsers.sse import extract_sse_cache_read_tokens, extract_sse_content, extract_sse_token_counts
+from holon_coherence.parsers.tokens import extract_detailed_token_counts, extract_token_counts
+from holon_coherence.providers._common import TokenCounts, estimate_chars, safe_int
+from holon_coherence.scrubbing import scrub_headers, scrub_string
 
 
 def _sse(*payloads: dict[str, Any] | str, prefix: str = "data: ") -> str:

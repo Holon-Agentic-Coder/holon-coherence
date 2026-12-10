@@ -7,14 +7,8 @@ from typing import NoReturn
 
 import pytest
 
-from holon_coherence.commands.ab_test import (
-    ABComparisonScorecard,
-    ABRunConfig,
-    handle,
-    handle_ab_test,
-    register,
-    run_workload_ab_test,
-)
+from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunConfig
+from holon_coherence.commands.ab_test import handle, handle_ab_test, register, run_workload_ab_test
 from tests.recorder import Recorder
 
 

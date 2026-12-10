@@ -13,29 +13,18 @@ from typing import Any
 
 import holon_coherence.commands.endpoints as _endpoints
 from holon_coherence.command_errors import CommandExit
-from holon_coherence.commands.endpoints import (
-    WEB_PASSWORD_ENV_VAR,
-    ExposedEndpoints,
-    get_container_mapped_port,
-    get_container_web_token,
-    is_container_running,
-)
+from holon_coherence.commands.endpoints import ExposedEndpoints
 from holon_coherence.commands.stop import handle_stop
-from holon_coherence.container.docker_probe import get_container_name
-from holon_coherence.container.lifecycle import DEFAULT_CONTAINER_NAME, ProxyLifecycle
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.container.docker_probe import get_container_name, is_container_running
+from holon_coherence.container.lifecycle import ProxyLifecycle
+from holon_coherence.settings import DEFAULT_CONTAINER_NAME, CoherenceSettings
 
 __all__ = [
     "CONTAINER_NAME",
-    "WEB_PASSWORD_ENV_VAR",
-    "get_container_mapped_port",
-    "get_container_name",
-    "get_container_web_token",
     "handle",
     "handle_build",
     "handle_logs",
     "handle_status",
-    "is_container_running",
     "register",
     "stop_proxy_container",
 ]

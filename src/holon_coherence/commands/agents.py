@@ -16,8 +16,7 @@ from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
-from holon_coherence.container.docker_run_args import DEFAULT_PROXY_PORT
-from holon_coherence.settings import CoherenceSettings, parse_port
+from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings, parse_port
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()}
 
