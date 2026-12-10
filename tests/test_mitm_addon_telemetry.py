@@ -18,12 +18,10 @@ from holon_coherence.metrics_math import (
     positive_seconds,
     to_int,
 )
-from holon_coherence.mitm_addon import (
-    CumulativeMetrics,
-    MitmproxyAddon,
-    flush_wire_logs,
-    resolve_flow_timing,
-)
+from holon_coherence.proxy.addon import MitmproxyAddon
+from holon_coherence.proxy.metrics import CumulativeMetrics
+from holon_coherence.proxy.timing import resolve_flow_timing
+from holon_coherence.proxy.wire_log import flush_wire_logs
 from tests.mitm_addon_doubles import DummyFlow, DummyRequest, DummyResponse
 
 

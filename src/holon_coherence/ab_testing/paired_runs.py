@@ -10,7 +10,7 @@ from holon_coherence.ab_testing.turn_summary import (
     _extract_turn_tokens_and_chars,
     reduction_pct,
 )
-from holon_coherence.parsers.tokens import safe_int
+from holon_coherence.providers._common import safe_int
 
 
 def _pair_baseline_and_optimized_runs(

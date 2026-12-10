@@ -4,12 +4,8 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from holon_coherence.parsers.tokens import TokenCounts
-from holon_coherence.providers.registry import (
-    get_provider,
-    is_registered_provider,
-    registered_provider_names,
-)
+from holon_coherence.providers._common import TokenCounts
+from holon_coherence.providers.registry import get_provider, is_registered_provider
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +40,6 @@ def find_nested_key(
                 return data[key]
         return _find_in_children(data.values(), target_keys, max_depth)
     return _find_in_children(data, target_keys, max_depth)
-
-
-def __getattr__(name: str) -> Any:
-    if name == "KNOWN_PROVIDERS":
-        return registered_provider_names()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def extract_sse_content(resp_text: str, provider: str) -> str:

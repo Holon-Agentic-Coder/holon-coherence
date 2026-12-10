@@ -132,7 +132,7 @@ def test_guarded_module_does_not_import_payload_cleaner(module_path: Path) -> No
 
 def test_payload_cleaner_is_statically_unreachable_from_guarded_modules() -> None:
     graph = _explicit_import_graph()
-    assert PROVIDERS_PACKAGE in _reachable(graph, FORBIDDEN_MODULE)
+    assert f"{PROVIDERS_PACKAGE}.registry" in _reachable(graph, FORBIDDEN_MODULE)
     guarded = {_module_name(path) for path in _guarded_module_paths()}
     assert {name for name in guarded if FORBIDDEN_MODULE in _reachable(graph, name)} == set()
 

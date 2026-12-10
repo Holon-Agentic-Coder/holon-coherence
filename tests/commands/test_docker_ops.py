@@ -14,19 +14,10 @@ from typing import Any
 import pytest
 
 from holon_coherence.command_errors import CommandExit
-from holon_coherence.commands.docker_ops import (
-    DOCKER_BUILD_TIMEOUT_SECONDS,
-    check_docker_daemon,
-    ensure_docker_image,
-    get_container_mapped_port,
-    get_container_web_token,
-    handle,
-    handle_status,
-    is_container_bound_to_port,
-    is_container_running,
-    register,
-    stop_proxy_container,
-)
+from holon_coherence.commands.docker_ops import handle, handle_status, register, stop_proxy_container
+from holon_coherence.commands.endpoints import get_container_mapped_port, get_container_web_token, is_container_running
+from holon_coherence.container.docker_probe import check_docker_daemon, is_container_bound_to_port
+from holon_coherence.container.image import DOCKER_BUILD_TIMEOUT_SECONDS, ensure_docker_image
 from tests.recorder import Recorder
 
 _PRINT_ENDPOINTS = "holon_coherence.commands.endpoints.print_endpoints"

@@ -7,12 +7,9 @@ import time
 import urllib.parse
 from typing import Any
 
-from holon_coherence.ab_testing.evaluation import (
-    ABComparisonScorecard,
-    ABRunConfig,
-    evaluate_runs,
-    load_trace_transactions,
-)
+from holon_coherence.ab_testing.paired_runs import evaluate_runs
+from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunConfig
+from holon_coherence.ab_testing.trace_loading import load_trace_transactions
 
 DEFAULT_REPLAY_ENDPOINT = "https://api.anthropic.com/v1/messages"
 DEFAULT_REPLAY_HOST = "api.anthropic.com"

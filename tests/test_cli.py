@@ -7,13 +7,11 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-from holon_coherence.cli import (
-    DEFAULT_PROXY_PORT,
-    extract_runner_flags,
-    main,
-    run_agent,
-)
+from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.agent_flags import extract_runner_flags
+from holon_coherence.commands.agents import run_agent
+from holon_coherence.container.docker_run_args import DEFAULT_PROXY_PORT
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets
 from tests.recorder import Recorder

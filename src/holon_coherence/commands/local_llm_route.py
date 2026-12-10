@@ -4,7 +4,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
-from holon_coherence.container.lifecycle import get_container_name
+from holon_coherence.container.docker_probe import get_container_name
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan
 
 _CONTAINER_GATEWAY_PROBE = (

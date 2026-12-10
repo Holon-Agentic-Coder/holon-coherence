@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from holon_coherence.commands.local_llm_route import report_local_llm_route
 from holon_coherence.commands.start import (
     ensure_proxy_running,
     handle,
     plan_local_llm_route,
     register,
-    report_local_llm_route,
 )
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings

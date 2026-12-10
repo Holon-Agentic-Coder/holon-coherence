@@ -8,12 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from holon_coherence.cli import (
-    SUPPORTED_AGENTS,
-    check_docker_daemon,
-    main,
-    stop_proxy_container,
-)
+from holon_coherence.cli import main
+from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
+from holon_coherence.commands.docker_ops import stop_proxy_container
+from holon_coherence.container.docker_probe import check_docker_daemon
 
 pytestmark = pytest.mark.integration_test
 

@@ -8,14 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from holon_coherence.command_errors import CommandExit
-from holon_coherence.commands.docker_ops import (
-    check_docker_daemon,
-    is_container_bound_to_port,
-    is_container_running,
-)
+from holon_coherence.commands.endpoints import is_container_running
 from holon_coherence.commands.start import (
     ensure_proxy_running,
 )
+from holon_coherence.container.docker_probe import check_docker_daemon, is_container_bound_to_port
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from tests.recorder import Recorder
 

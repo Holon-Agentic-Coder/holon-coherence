@@ -12,7 +12,7 @@ from holon_coherence.metrics_math import (
     compute_tail_prefill_tps,
     format_rate,
 )
-from holon_coherence.parsers import extract_token_counts
+from holon_coherence.parsers.tokens import extract_token_counts
 from holon_coherence.proxy.steps._headers import writable_headers
 from holon_coherence.proxy.steps.base import Outcome, ResponseContext, hit_rate, logger
 from holon_coherence.proxy.timing import FlowTiming, resolve_flow_timing

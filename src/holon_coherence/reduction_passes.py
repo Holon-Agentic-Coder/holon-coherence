@@ -4,8 +4,8 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from holon_coherence.providers import get_provider
 from holon_coherence.providers.base import ContextCleaner
+from holon_coherence.providers.registry import get_provider
 
 
 @dataclass

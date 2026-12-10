@@ -7,11 +7,7 @@ from typing import Any
 
 import pytest
 
-from holon_coherence.ab_testing.evaluation import (
-    ABComparisonScorecard,
-    AbEvaluation,
-    AbRun,
-)
+from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, AbEvaluation, AbRun
 from holon_coherence.metrics import aggregation
 from holon_coherence.metrics.aggregation import (
     OfflineMetricsAccumulator,

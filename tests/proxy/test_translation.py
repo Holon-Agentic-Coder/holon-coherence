@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from holon_coherence.proxy.translation.gemini_openai import (
+from holon_coherence.providers.translation import (
     translate_gemini_to_openai_request,
     translate_openai_sse_chunk_to_gemini,
     translate_openai_to_gemini_response,

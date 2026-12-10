@@ -12,14 +12,11 @@ from typing import Any, cast
 import pytest
 from mitmproxy.test import tflow
 
-from holon_coherence.mitm_addon import (
-    _MAX_SSE_BUFFER_BYTES,
-    MitmproxyAddon,
-    extract_sse_content,
-    flush_wire_logs,
-)
+from holon_coherence.parsers.sse import extract_sse_content
 from holon_coherence.providers.translation import translate_openai_to_gemini_response
-from holon_coherence.proxy.steps.sse_tap import install_sse_tap
+from holon_coherence.proxy.addon import MitmproxyAddon
+from holon_coherence.proxy.steps.sse_tap import _MAX_SSE_BUFFER_BYTES, install_sse_tap
+from holon_coherence.proxy.wire_log import flush_wire_logs
 
 
 @contextlib.contextmanager

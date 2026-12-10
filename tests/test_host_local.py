@@ -343,7 +343,7 @@ class TestMitmproxyServerConnectHook:
     ALLOW_LIST = "127.0.0.1:8081,192.168.2.13:8081,localhost:8081"
 
     def _addon(self) -> Any:
-        from holon_coherence.mitm_addon import MitmproxyAddon
+        from holon_coherence.proxy.addon import MitmproxyAddon
 
         return MitmproxyAddon(cache_dir="/tmp/holon-test-cache")
 
