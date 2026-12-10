@@ -10,6 +10,8 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
 
 permissions:
   contents: read
@@ -23,26 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
-      checks: read
     outputs:
       skip: ${{ steps.legs_skipped.outcome == 'success' }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # why: v7
-
-      - name: Bookkeeping-only PR gate (macOS)
-        id: bookkeeping_macos
-        uses: ./.github/actions/bookkeeping-gate
-        with:
-          check-name: make (macos-latest)
-          token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: macOS legs skipped
         id: legs_skipped
-        if: steps.bookkeeping_macos.outputs.skip == 'true'
-        run: echo "Skipping macos-latest leg for bookkeeping-only PR update"
+        if: github.event_name != 'merge_group' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: echo "Skipping macos-latest leg outside merge_group, schedule and workflow_dispatch"
 
   make:
     name: make (${{ matrix.os }})
@@ -150,7 +139,7 @@ jobs:
           make check-prerequisites
 
       - name: CI timing gate (record)
-        if: success() && github.event_name != 'pull_request'
+        if: success() && github.event_name != 'pull_request' && steps.macos_gate.outputs.skip != 'true'
         shell: bash
         run: |
           python3 scripts/ci_timing_gate.py record \
@@ -173,7 +162,7 @@ jobs:
             --accept-label timing-regression-accepted --pr-number "$PR_NUMBER"
 
       - name: Upload CI timing record (main only)
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.macos_gate.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # why: v4
         with:
           name: ci-timing-${{ github.job }}-${{ runner.os }}

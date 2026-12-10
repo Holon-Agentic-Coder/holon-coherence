@@ -16,6 +16,9 @@ WORKFLOWS = (
     "test-no-harness-references.yml",
 )
 SHA_ENV = re.compile(r"^\s+(BASE|HEAD)_SHA: (.*)$", re.MULTILINE)
+MACOS_WORKFLOWS = (("make.yml", "make"), ("test-unit.yml", "unit"))
+MACOS_EVENTS = ("merge_group", "schedule", "workflow_dispatch")
+CRON_LINE = re.compile(r'^    - cron: "(\d{1,2}) (\d{1,2}) \* \* \*"$', re.MULTILINE)
 MERGE_GROUP_GRANT = 'if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then export HOLON_ALLOW_MODULE_BUDGET_CHANGE=1; fi'
 
 
@@ -77,3 +80,42 @@ def test_hygiene_grants_budget_change_only_on_merge_group() -> None:
     assert 'if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then' in actor_block
     assert "BASE_SHA: ${{ github.event.pull_request.base.sha }}\n" in actor_block
     assert "HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n" in actor_block
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), MACOS_WORKFLOWS)
+def test_macos_legs_run_only_on_merge_group_schedule_and_dispatch(workflow: str, job_id: str) -> None:
+    text = _read(workflow)
+    lines = [line.strip() for line in text.splitlines()]
+    condition_lines = [line for line in lines if line.startswith("if: github.event_name != 'merge_group'")]
+    assert len(condition_lines) == 1
+    condition = condition_lines[0]
+    assert "||" not in condition
+    clauses = [clause.strip() for clause in condition.removeprefix("if: ").split("&&")]
+    assert clauses == [f"github.event_name != '{event}'" for event in MACOS_EVENTS]
+    assert text.count("github.event_name != 'merge_group'") == 1
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), MACOS_WORKFLOWS)
+def test_macos_workflows_run_daily_on_schedule(workflow: str, job_id: str) -> None:
+    on_block = _on_block(_read(workflow))
+    assert "\n  schedule:\n" in on_block
+    schedules = CRON_LINE.findall(on_block)
+    assert len(schedules) == 1
+    minute, hour = (int(value) for value in schedules[0])
+    assert 0 <= minute <= 59
+    assert 0 <= hour <= 23
+    assert "\n  workflow_dispatch:" in on_block
+    assert "\n  merge_group:" in on_block
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), MACOS_WORKFLOWS)
+def test_macos_workflows_keep_required_check_names(workflow: str, job_id: str) -> None:
+    text = _read(workflow)
+    assert text.count("    name: macOS gate\n") == 1
+    assert text.count("        os: [ubuntu-latest, macos-latest]\n") == 1
+    assert text.count(f"\n  {job_id}:\n") == 1
+    job_head = text.split(f"\n  {job_id}:\n", 1)[1].split("    needs: gate\n", 1)[0]
+    if job_id == "make":
+        assert job_head == "    name: make (${{ matrix.os }})\n"
+    else:
+        assert job_head == ""

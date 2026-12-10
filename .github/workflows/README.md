@@ -4,7 +4,8 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
 
 ## Workflows
 
-- `make.yml`: Runs on pushes to `main` and pull requests across both `ubuntu-latest` and `macos-latest`. It verifies
+- `make.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only in the merge
+  queue, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It verifies
   `uname -m`, `make help`, `make` (default target), tests that Conda is not present, installs Conda, installs the
   `holon` Conda environment from `environment.yml`, and verifies the environment and `uv` installation.
 - `docker-build.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It builds the Docker container via
@@ -16,7 +17,8 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   `holon-config/hygiene/module_budgets.json`, checking who applied the `module-budget-change` label (see
   [Module Budget Change Label](#module-budget-change-label)), checking markdown formatting with Prettier, and validating
   cleanup via `uv run task clean`.
-- `test-unit.yml`: Runs on pushes to `main` and pull requests for both `ubuntu-latest` and `macos-latest`. It executes
+- `test-unit.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only in the
+  merge queue, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It executes
   unit tests (`uv run task test`) with the uv toolchain from `astral-sh/setup-uv`, writing a pytest JUnit report that
   feeds the per-test timing report.
 - `test-integration.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It builds the Docker image via
@@ -32,20 +34,27 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
 uv version, installs Conda or uses a `bash -el` login shell. Only `make.yml` installs Conda, because it verifies the
 `holon` Conda environment from `environment.yml` itself.
 
-## macOS Bookkeeping Gate
+## macOS Gate
 
-Both `make.yml` and `test-unit.yml` run an `ubuntu-latest` `gate` job (`macOS gate`) ahead of their OS matrix job
-(`needs: gate`, `if: ${{ !cancelled() }}`) so bookkeeping-only pull request updates do not queue or claim a
-`macos-latest` runner.
+Both `make.yml` and `test-unit.yml` run an `ubuntu-latest` `gate` job (`macOS gate`, `permissions: contents: read`)
+ahead of their OS matrix job (`needs: gate`, `if: ${{ !cancelled() }}`), so only the merge queue, the daily schedule and
+manual dispatch queue or claim a `macos-latest` runner.
 
-- The `gate` job invokes `./.github/actions/bookkeeping-gate` for `make (macos-latest)` or `unit (macos-latest)` and
-  exposes `outputs.skip` (`steps.legs_skipped.outcome == 'success'`). If `gate` fails or cannot verify the previous head,
-  the matrix job still runs (`if: ${{ !cancelled() }}`) and fails closed onto `matrix.os`.
+- The `gate` job has a single step, `macOS legs skipped` (`id: legs_skipped`), with
+  `if: github.event_name != 'merge_group' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'`.
+  It exposes `outputs.skip` (`steps.legs_skipped.outcome == 'success'`), so `skip` is `true` on `pull_request` and push
+  to `main`, and `false` otherwise.
+- The `macos-latest` leg therefore runs on macOS only in the merge queue (which tests the exact tree that lands), on the
+  daily schedule (`17 4 * * *` UTC, on `main`) and on manual dispatch.
 - When `outputs.skip == 'true'`, the `macos-latest` matrix leg dynamically redirects `runs-on` to `ubuntu-latest` while
-  keeping its required branch-protection check name (`make (macos-latest)` or `unit (macos-latest)`) unchanged.
+  keeping its required branch-protection check name (`make (macos-latest)` or `unit (macos-latest)`) unchanged. If
+  `gate` fails, the matrix job still runs (`if: ${{ !cancelled() }}`) and fails closed onto `matrix.os`.
 - Inside the matrix job, `macOS gate decision` (`id: macos_gate`) records whether the leg was redirected by `gate`, and
   every expensive or PR timing-gate step requires both `steps.bookkeeping_gate.outputs.skip != 'true'` and
-  `steps.macos_gate.outputs.skip != 'true'`.
+  `steps.macos_gate.outputs.skip != 'true'`. `CI timing gate (record)` and `Upload CI timing record (main only)` also
+  require `steps.macos_gate.outputs.skip != 'true'`, so a redirected leg never records or uploads ubuntu timing under the
+  macOS leg.
+- Per-job bookkeeping skipping is unchanged and still runs inside each matrix leg.
 
 ## CI Timing Regression Gate
 
@@ -59,8 +68,9 @@ system `python3` (so it works in `make` after Conda is removed and in `docker-bu
   time shown by GitHub.
 - On pushes to `main`, `record` writes `timing.json` (workflow, job, OS, duration, SHA, run id and, for `unit` and
   `integration`, per-test times parsed from the JUnit report) and uploads it as the artefact
-  `ci-timing-<job id>-<runner OS>` (for example `ci-timing-unit-macOS`) with 90-day retention. Nothing is written to the
+  `ci-timing-<job id>-<runner OS>` (for example `ci-timing-unit-Linux`) with 90-day retention. Nothing is written to the
   repository. Manual (`workflow_dispatch`) runs only enforce the ceiling and never enter the baseline.
+  macOS legs no longer run on push to `main`, so no macOS baseline is uploaded.
 
 ### How pull requests are compared
 
