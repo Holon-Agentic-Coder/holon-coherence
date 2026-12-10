@@ -4,8 +4,8 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
 
 ## Workflows
 
-- `make.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only in the merge
-  queue, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It verifies
+- `make.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only for the head of
+  each merge queue build window, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It verifies
   `uname -m`, `make help`, `make` (default target), tests that Conda is not present, installs Conda, installs the
   `holon` Conda environment from `environment.yml`, and verifies the environment and `uv` installation.
 - `docker-build.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It builds the Docker container via
@@ -17,8 +17,8 @@ This directory contains the CI/CD workflows for the `holon-coherence` project.
   `holon-config/hygiene/module_budgets.json`, checking who applied the `module-budget-change` label (see
   [Module Budget Change Label](#module-budget-change-label)), checking markdown formatting with Prettier, and validating
   cleanup via `uv run task clean`.
-- `test-unit.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only in the
-  merge queue, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It executes
+- `test-unit.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`, and on `macos-latest` only for the
+  head of each merge queue build window, on the daily schedule and on manual dispatch (see [macOS Gate](#macos-gate)). It executes
   unit tests (`uv run task test`) with the uv toolchain from `astral-sh/setup-uv`, writing a pytest JUnit report that
   feeds the per-test timing report.
 - `test-integration.yml`: Runs on pushes to `main` and pull requests on `ubuntu-latest`. It builds the Docker image via
@@ -36,16 +36,32 @@ uv version, installs Conda or uses a `bash -el` login shell. Only `make.yml` ins
 
 ## macOS Gate
 
-Both `make.yml` and `test-unit.yml` run an `ubuntu-latest` `gate` job (`macOS gate`, `permissions: contents: read`)
-ahead of their OS matrix job (`needs: gate`, `if: ${{ !cancelled() }}`), so only the merge queue, the daily schedule and
-manual dispatch queue or claim a `macos-latest` runner.
+Both `make.yml` and `test-unit.yml` run an `ubuntu-latest` `gate` job (`macOS gate`,
+`permissions: contents: read, pull-requests: read`) ahead of their OS matrix job (`needs: gate`,
+`if: ${{ !cancelled() }}`), so only the head of each merge queue build window, the daily schedule and manual dispatch
+queue or claim a `macos-latest` runner.
 
-- The `gate` job has a single step, `macOS legs skipped` (`id: legs_skipped`), with
-  `if: github.event_name != 'merge_group' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'`.
-  It exposes `outputs.skip` (`steps.legs_skipped.outcome == 'success'`), so `skip` is `true` on `pull_request` and push
-  to `main`, and `false` otherwise.
-- The `macos-latest` leg therefore runs on macOS only in the merge queue (which tests the exact tree that lands), on the
-  daily schedule (`17 4 * * *` UTC, on `main`) and on manual dispatch.
+- `macOS legs skipped` (`id: legs_skipped`) runs with
+  `if: github.event_name != 'merge_group' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'`,
+  so it succeeds on `pull_request` and push to `main` and is skipped otherwise.
+- On `merge_group` only, `Checkout group head script` sparse-checks out `scripts/ci_macos_group_head.py` and
+  `macOS group head check` (`id: group_head`) runs it with the workflow `GITHUB_TOKEN`. The script reads
+  `merge_group.head_sha` and `merge_group.base_ref` from the event and makes one GraphQL lookup of
+  `repository.mergeQueue(branch).entries`.
+- Head-only rule: the check sets `skip=true` only when the run's own entry (matched by `merge_group.head_sha`) appears
+  exactly once and an entry at a later position is in a state other than `QUEUED`, i.e. it is building. The last
+  building entry of a window tests a tree that contains every earlier entry, so one macOS run per window covers the
+  group.
+- Fail-closed rule: a missing `GITHUB_TOKEN` or `GITHUB_REPOSITORY`, an unreadable or malformed event, a `base_ref` that
+  is not `refs/heads/<branch>`, a GraphQL error, a null repository or queue, a `totalCount` that does not match the
+  listed entries, a malformed, missing or duplicated entry, or any transport, HTTP or JSON failure gives `skip=false`,
+  so macOS runs. The decision or failure reason is printed as a `::notice::` titled `macOS group head`.
+- `outputs.skip` is `steps.legs_skipped.outcome == 'success' || steps.group_head.outputs.skip == 'true'`: `true` on
+  `pull_request`, push to `main` and non-head merge queue entries, and `false` on the head of a window, on the daily
+  schedule (`17 4 * * *` UTC, on `main`) and on manual dispatch.
+- Accepted gap: the decision is taken once, when `gate` runs. A skipped entry can land without a macOS run if every later
+  entry leaves the queue, and a macOS-only failure caused by a mid-group entry surfaces only in the head's run. The
+  daily scheduled run on `main` catches both.
 - When `outputs.skip == 'true'`, the `macos-latest` matrix leg dynamically redirects `runs-on` to `ubuntu-latest` while
   keeping its required branch-protection check name (`make (macos-latest)` or `unit (macos-latest)`) unchanged. If
   `gate` fails, the matrix job still runs (`if: ${{ !cancelled() }}`) and fails closed onto `matrix.os`.

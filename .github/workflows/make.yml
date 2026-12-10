@@ -25,13 +25,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
-      skip: ${{ steps.legs_skipped.outcome == 'success' }}
+      skip: ${{ steps.legs_skipped.outcome == 'success' || steps.group_head.outputs.skip == 'true' }}
     steps:
       - name: macOS legs skipped
         id: legs_skipped
         if: github.event_name != 'merge_group' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: echo "Skipping macos-latest leg outside merge_group, schedule and workflow_dispatch"
+      - name: Checkout group head script
+        if: github.event_name == 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # why: v7
+        with:
+          sparse-checkout: scripts/ci_macos_group_head.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: macOS group head check
+        id: group_head
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci_macos_group_head.py
 
   make:
     name: make (${{ matrix.os }})
