@@ -10,8 +10,10 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.proxy.addon import MITMProxyInterceptor
+from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.steps.base import Outcome, RequestContext, RequestInterceptor
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, register_local_protocol_adapter
 
 route_local_target = importlib.import_module("holon_coherence.proxy.steps.route_local_target")
@@ -49,6 +51,23 @@ class _StubFlow:
 
 
 @dataclass
+class _StubAddon:
+    interceptor: RequestInterceptor = field(default_factory=MITMProxyInterceptor)
+    metrics: CumulativeMetrics = field(default_factory=CumulativeMetrics)
+    wire_log_dir: str = ""
+    total_requests: int = 0
+    cache_hits: int = 0
+    default_passive: bool = False
+    _base_wire_log_dir: str | None = None
+
+    def _proxy_own_ports(self) -> tuple[int, ...]:
+        return ()
+
+    def _dump_flow_transaction(self, flow: Any, resp_data: Any, status_code: int = 200, **fields: Any) -> None:
+        return None
+
+
+@dataclass
 class _Recorder:
     calls: list[RequestContext] = field(default_factory=list)
 
@@ -60,7 +79,7 @@ def _context(provider: str, url: str, body: dict[str, Any] | None, *, is_local: 
     path = url.split("://", 1)[-1].split("/", 1)[-1]
     request = _StubRequest(pretty_url=url, path=f"/{path}", text=json.dumps(body))
     return RequestContext(
-        addon=object(),
+        addon=_StubAddon(),
         flow=_StubFlow(request=request),
         url=url,
         provider=provider,

@@ -166,6 +166,7 @@ class MitmproxyAddon:
         self.default_passive: bool = is_passive_monitoring()
         self._gateway_ip: str | None = None
         self._warned_gateway = False
+        self._base_wire_log_dir: str | None = None
 
     def done(self) -> None:
         shutdown_wire_logs(wait=True, timeout=WIRE_LOG_SHUTDOWN_TIMEOUT_SEC)

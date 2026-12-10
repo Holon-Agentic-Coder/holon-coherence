@@ -7,7 +7,7 @@ from typing import Any
 
 from holon_coherence.payload_cleaner import in_place_cleaning
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.steps.base import Outcome, RequestContext, RequestInterceptor
 from holon_coherence.proxy.wire_log import log_telemetry
 
 __all__ = ["clean_payload", "passthrough_payload", "snapshot_request"]
@@ -26,7 +26,7 @@ def passthrough_payload(ctx: RequestContext) -> Outcome:
     return Outcome.HALT
 
 
-def _intercept(interceptor: Any, url: str, data: Any) -> tuple[Any, Any, Any]:
+def _intercept(interceptor: RequestInterceptor, url: str, data: Any) -> tuple[Any, Any, Any]:
     if hasattr(interceptor, "intercept_request_with_stats"):
         return interceptor.intercept_request_with_stats(url, data)
     cleaned_data, cached_resp = interceptor.intercept_request(url, data)
