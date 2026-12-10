@@ -8,23 +8,15 @@ from collections.abc import Callable
 from typing import Any, TypedDict, Unpack
 
 from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
-from holon_coherence.commands.agent_flags import RunnerFlags as RunnerFlags
 from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
-from holon_coherence.commands.agent_help import _print_agent_help as _print_agent_help
-from holon_coherence.commands.agent_help import _print_run_agent_help as _print_run_agent_help
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, agent_profile
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
+from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
-from holon_coherence.commands.start import (
-    DEFAULT_PROXY_PORT,
-    LocalLlmRoute,
-    ensure_proxy_running,
-    plan_local_llm_route,
-    probe_host_local_reachable,
-    report_local_llm_route,
-)
+from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
+from holon_coherence.container.docker_run_args import DEFAULT_PROXY_PORT
 from holon_coherence.settings import CoherenceSettings, parse_port
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()}

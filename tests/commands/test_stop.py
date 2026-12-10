@@ -44,10 +44,10 @@ class TestStopCommand:
         assert run.calls == [((["docker", "rm", "-f", "sandbox-custom"],), {"capture_output": True, "text": True})]
         assert "sandbox-custom container stopped and removed" in capsys.readouterr().out
 
-    def test_docker_ops_compatibility_exports(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        assert docker_ops.handle_stop is stop.handle_stop
-        lifecycle_stop = Recorder(True)
+    def test_docker_ops_dispatches_stop_to_the_stop_command(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        lifecycle_stop = Recorder(True, True)
         with monkeypatch.context() as m:
             m.setattr(ProxyLifecycle, "stop", staticmethod(lifecycle_stop))
-            assert cast(Callable[..., object], docker_ops.stop_proxy_container)("box") is None
-        assert lifecycle_stop.calls == [(("box",), {})]
+            assert docker_ops.handle(argparse.Namespace(command="stop", name="box")) == 0
+            assert cast(Callable[..., object], docker_ops.stop_proxy_container)("other") is None
+        assert lifecycle_stop.calls == [(("box",), {}), (("other",), {})]

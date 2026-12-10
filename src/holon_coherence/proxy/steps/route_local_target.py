@@ -5,11 +5,11 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.host_local import GATEWAY_HOSTNAME, in_container, targets_from_env
+from holon_coherence.host_local import GATEWAY_HOSTNAME, targets_from_env
+from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
-from holon_coherence.proxy.translation.gemini_openai import translate_gemini_to_openai_request
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import CoherenceSettings, in_container
 
 __all__ = ["LocalProtocolAdapter", "adapt_local_protocol", "register_local_protocol_adapter", "route_local_target"]
 

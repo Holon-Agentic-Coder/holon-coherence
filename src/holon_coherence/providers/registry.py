@@ -3,8 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 from holon_coherence.providers.base import ProviderFormat
-from holon_coherence.providers.gemini import GEMINI_API_HOSTNAME
-from holon_coherence.providers.openai import OPENAI_URL_PATTERNS as OPENAI_PROVIDERS
 
 DEFAULT_FALLBACK_PROVIDER_NAME = "openai"
 UNKNOWN_PROVIDER_NAME = "unknown"
@@ -87,8 +85,6 @@ def resolve_provider(url_or_path: str, payload: dict[str, Any] | None = None) ->
 
 __all__ = [
     "DEFAULT_FALLBACK_PROVIDER_NAME",
-    "GEMINI_API_HOSTNAME",
-    "OPENAI_PROVIDERS",
     "UNKNOWN_PROVIDER_NAME",
     "detect_provider_name",
     "get_provider",

@@ -11,19 +11,15 @@ from typing import Any
 import pytest
 
 import holon_coherence.payload_cleaner as payload_cleaner_mod
-from holon_coherence.mitm_addon import MitmproxyAddon
 from holon_coherence.payload_cleaner import JSONContextCleaner
-from holon_coherence.providers.anthropic import (
-    AnthropicProvider,
-    inject_anthropic_cache_control,
-    sanitize_and_normalize_cache_controls,
-)
+from holon_coherence.providers.anthropic import AnthropicProvider
+from holon_coherence.providers.anthropic_cache_control import sanitize_and_normalize_cache_controls
+from holon_coherence.providers.anthropic_cache_inject import inject_anthropic_cache_control
 from holon_coherence.providers.gemini import GeminiProvider
 from holon_coherence.providers.openai import OpenAIProvider
-from holon_coherence.providers.translation import (
-    translate_gemini_to_openai_request,
-    translate_openai_to_gemini_response,
-)
+from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
+from holon_coherence.providers.translation_response import translate_openai_to_gemini_response
+from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.steps.clean_payload import clean_payload, snapshot_request
 from holon_coherence.reduction_passes import ReductionContext, ReductionPassRegistry

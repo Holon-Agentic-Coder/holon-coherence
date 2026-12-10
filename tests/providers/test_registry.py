@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from holon_coherence.providers import (
-    ProviderFormat,
-    detect_provider_name,
-    get_provider,
-    resolve_provider,
-)
 from holon_coherence.providers.anthropic import AnthropicProvider
+from holon_coherence.providers.base import ProviderFormat
 from holon_coherence.providers.gemini import GeminiProvider
 from holon_coherence.providers.openai import OpenAIProvider
+from holon_coherence.providers.registry import detect_provider_name, get_provider, resolve_provider
 
 
 def test_registry_get_known_providers() -> None:

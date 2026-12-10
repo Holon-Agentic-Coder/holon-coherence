@@ -12,8 +12,8 @@ from holon_coherence.ab_testing.turn_summary import (
     parse_recorded_ttft,
     reduction_pct,
 )
-from holon_coherence.parsers.tokens import estimate_chars
 from holon_coherence.payload_cleaner import JSONContextCleaner
+from holon_coherence.providers._common import estimate_chars
 
 
 def _optimized_token_estimate(baseline_tokens: int, baseline_chars: int, optimized_chars: int) -> int:

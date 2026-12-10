@@ -8,19 +8,14 @@ from typing import Any
 
 import pytest
 
-from holon_coherence.parsers import sse as sse_module
 from holon_coherence.parsers.sse import extract_sse_content
-from holon_coherence.parsers.tokens import TokenCounts
-from holon_coherence.providers import (
-    ProviderFormat,
-    detect_provider_name,
-    register_provider,
-    registry,
-    resolve_provider,
-)
+from holon_coherence.providers import registry
+from holon_coherence.providers._common import TokenCounts
 from holon_coherence.providers.anthropic import AnthropicProvider
+from holon_coherence.providers.base import ProviderFormat
 from holon_coherence.providers.gemini import GeminiProvider
 from holon_coherence.providers.openai import OpenAIProvider
+from holon_coherence.providers.registry import detect_provider_name, register_provider, resolve_provider
 from holon_coherence.proxy.addon import MITMProxyInterceptor
 from holon_coherence.proxy.routing import is_local_target
 from tests.test_import_cycle_ratchet import PACKAGE_ROOT, collect_subpackage_edges, find_cyclic_edges
@@ -138,7 +133,7 @@ def test_custom_provider_registration_seam(isolated_registry: None) -> None:
     register_provider("custom_seam", custom)
     interceptor = MITMProxyInterceptor(enable_caching=False)
 
-    assert "custom_seam" in sse_module.KNOWN_PROVIDERS
+    assert "custom_seam" in registry.registered_provider_names()
     assert detect_provider_name("https://api.custom-seam.example/v1/infer") == "custom_seam"
     assert interceptor.detect_provider("https://api.custom-seam.example/v1/infer") == "custom_seam"
 

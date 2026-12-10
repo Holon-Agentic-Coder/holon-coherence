@@ -21,23 +21,13 @@ from holon_coherence.commands.endpoints import (
     is_container_running,
 )
 from holon_coherence.commands.stop import handle_stop
-from holon_coherence.container.image import DOCKER_BUILD_TIMEOUT_SECONDS, ensure_docker_image
-from holon_coherence.container.lifecycle import (
-    DEFAULT_CONTAINER_NAME,
-    ProxyLifecycle,
-    check_docker_daemon,
-    get_container_name,
-    is_container_bound_to_port,
-)
+from holon_coherence.container.docker_probe import get_container_name
+from holon_coherence.container.lifecycle import DEFAULT_CONTAINER_NAME, ProxyLifecycle
 from holon_coherence.settings import CoherenceSettings
 
 __all__ = [
     "CONTAINER_NAME",
-    "DEFAULT_CONTAINER_NAME",
-    "DOCKER_BUILD_TIMEOUT_SECONDS",
     "WEB_PASSWORD_ENV_VAR",
-    "check_docker_daemon",
-    "ensure_docker_image",
     "get_container_mapped_port",
     "get_container_name",
     "get_container_web_token",
@@ -45,8 +35,6 @@ __all__ = [
     "handle_build",
     "handle_logs",
     "handle_status",
-    "handle_stop",
-    "is_container_bound_to_port",
     "is_container_running",
     "register",
     "stop_proxy_container",
