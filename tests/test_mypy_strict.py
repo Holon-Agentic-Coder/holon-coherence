@@ -22,7 +22,6 @@ RELAXED_STRICT_MODULE_ALLOWANCE: frozenset[str] = frozenset(
         "holon_coherence.container.docker_run_args",
         "holon_coherence.container.lifecycle",
         "holon_coherence.container.web_token",
-        "holon_coherence.file_modes",
         "holon_coherence.hybrid_cache",
         "holon_coherence.metrics_math",
         "holon_coherence.mitm_addon",
@@ -55,7 +54,6 @@ RELAXED_STRICT_MODULE_ALLOWANCE: frozenset[str] = frozenset(
         "tests.test_promote_ledger_workflow",
         "tests.test_proxy_lifecycle",
         "tests.test_settings",
-        "tests.test_single_owner_constants",
         "tests.test_typecheck_gate",
     }
 )
