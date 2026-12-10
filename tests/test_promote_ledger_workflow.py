@@ -36,7 +36,7 @@ def _load_workflow() -> dict[str, Any]:
 
 
 def _step_by_id(workflow: dict[str, Any], step_id: str) -> dict[str, Any]:
-    steps = workflow["jobs"]["promote-ledger"]["steps"]
+    steps: list[dict[str, Any]] = workflow["jobs"]["promote-ledger"]["steps"]
     for step in steps:
         if step.get("id") == step_id:
             return step

@@ -70,7 +70,8 @@ def set_proxy_mode(mode: str, port: int = 8080, wire_log_dir: str | None = None)
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=PROXY_MODE_TIMEOUT_SECONDS) as resp:
-            return resp.status == 200
+            accepted: bool = resp.status == 200
+            return accepted
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return False
 
@@ -244,7 +245,7 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    ab_parser = subparsers.add_parser(
+    ab_parser: argparse.ArgumentParser = subparsers.add_parser(
         "ab-test",
         help="Run real-traffic A/B benchmark comparing baseline vs optimized runs",
     )

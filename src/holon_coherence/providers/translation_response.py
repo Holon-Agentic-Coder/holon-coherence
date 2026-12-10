@@ -11,10 +11,12 @@ GEMINI_MAX_TOKENS_FINISH_REASON = "MAX_TOKENS"
 
 def _parse_func_args(raw_args: Any) -> dict[str, Any]:
     if isinstance(raw_args, dict):
-        return _copy_json_value(raw_args)
+        copied: dict[str, Any] = _copy_json_value(raw_args)
+        return copied
     if isinstance(raw_args, str):
         try:
-            return json.loads(raw_args)
+            parsed: dict[str, Any] = json.loads(raw_args)
+            return parsed
         except (TypeError, ValueError):
             return {"raw": raw_args}
     return {}

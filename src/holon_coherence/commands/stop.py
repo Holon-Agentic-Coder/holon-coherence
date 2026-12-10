@@ -23,7 +23,9 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    stop_parser = subparsers.add_parser("stop", help="Stop and remove running holon-coherence Docker container")
+    stop_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "stop", help="Stop and remove running holon-coherence Docker container"
+    )
     stop_parser.add_argument(
         "--name",
         default=None,

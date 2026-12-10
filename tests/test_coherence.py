@@ -13,7 +13,7 @@ from holon_coherence.hybrid_cache import HybridCacheStore
 from holon_coherence.payload_cleaner import JSONContextCleaner
 
 
-def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict]:
+def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [{"role": "user", "content": "Start session"}]
     for turn_index in range(1, 23, 2):
         messages.append({"role": "assistant", "content": f"Running step {turn_index}"})
@@ -34,7 +34,7 @@ def _build_repetitive_anthropic_tool_messages(repeated_output: str) -> list[dict
 
 
 # why: Anthropic rejects tool_result blocks that lose their matching tool_use_id after deduplication or pruning
-def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict]) -> None:
+def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict[str, Any]]) -> None:
     for msg in cleaned_messages:
         if isinstance(msg.get("content"), list):
             for block in msg["content"]:
@@ -44,7 +44,7 @@ def _assert_anthropic_tool_result_ids_preserved(cleaned_messages: list[dict]) ->
 
 
 def _assert_gemini_function_response_names_preserved(
-    cleaned_contents: list[dict],
+    cleaned_contents: list[dict[str, Any]],
     expected_name: str,
 ) -> None:
     for turn in cleaned_contents:
@@ -94,7 +94,7 @@ def test_hybrid_cache_exact_and_normalize() -> None:
             "messages": [{"role": "user", "content": "Explain architecture."}],
         }
         cache.put(payload, cast(dict[str, Any], "Architectural RFC details"), provider="gemini")
-        retrieved = cache.get(payload, provider="gemini")
+        retrieved: object = cache.get(payload, provider="gemini")
         assert retrieved == "Architectural RFC details"
 
 

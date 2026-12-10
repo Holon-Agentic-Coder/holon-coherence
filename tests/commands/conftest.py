@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def _never_persist_real_web_token(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[tuple, dict]]]:
-    saved: list[tuple[tuple, dict]] = []
+def _never_persist_real_web_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[list[tuple[tuple[Any, ...], dict[str, Any]]]]:
+    saved: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def fake_save_web_token(*args: object, **kwargs: object) -> str:
         saved.append((args, kwargs))

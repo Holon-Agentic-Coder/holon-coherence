@@ -254,7 +254,9 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    start_parser = subparsers.add_parser("start", help="Start the optimization proxy sidecar (via Docker by default)")
+    start_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "start", help="Start the optimization proxy sidecar (via Docker by default)"
+    )
     settings = CoherenceSettings.from_env()
     start_parser.add_argument(
         "--port",
