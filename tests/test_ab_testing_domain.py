@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -79,7 +79,7 @@ def test_evaluate_offline_ab_run_parity_failure() -> None:
     }
 
     class DummyCleaner:
-        def process_payload_with_stats(self, payload: dict, provider: str = "anthropic"):
+        def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> SimpleNamespace:
             return SimpleNamespace(payload={"no_messages": True}, tool_outputs_omitted=0, cache_control_injected=0)
 
     scorecard = evaluate_offline_ab_run([tx], cleaner=cast(JSONContextCleaner, DummyCleaner()))

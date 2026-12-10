@@ -267,7 +267,7 @@ def test_new_files_have_zero_self_matches_and_single_pattern_source() -> None:
         content = path.read_text(encoding="utf-8")
         assert scan_text(content, path.as_posix()) == [], f"Unexpected self-match in {path}"
     assert "harness_reference_patterns" in SCRIPT_PATH.read_text(encoding="utf-8")
-    assert checker.scan_text is scan_text
+    assert vars(checker)["scan_text"] is scan_text
 
 
 def test_workflow_contract_wiring() -> None:

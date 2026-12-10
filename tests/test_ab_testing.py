@@ -20,7 +20,7 @@ UNREALISTIC_FAILING_REDUCTION_THRESHOLD_PCT = 95.0
 
 
 @pytest.fixture
-def sample_trace_records() -> list[dict]:
+def sample_trace_records() -> list[dict[str, Any]]:
     large_file_content = (
         "def compute_hash(data: str) -> str:\n"
         "    import hashlib\n"
@@ -110,7 +110,7 @@ def sample_trace_records() -> list[dict]:
 
 
 @pytest.fixture
-def jsonl_trace_file(tmp_path: Path, sample_trace_records: list[dict]) -> Path:
+def jsonl_trace_file(tmp_path: Path, sample_trace_records: list[dict[str, Any]]) -> Path:
     trace_path = tmp_path / "transactions.jsonl"
     with open(trace_path, "w", encoding="utf-8") as f:
         for rec in sample_trace_records:
@@ -119,7 +119,7 @@ def jsonl_trace_file(tmp_path: Path, sample_trace_records: list[dict]) -> Path:
 
 
 @pytest.fixture
-def json_array_trace_file(tmp_path: Path, sample_trace_records: list[dict]) -> Path:
+def json_array_trace_file(tmp_path: Path, sample_trace_records: list[dict[str, Any]]) -> Path:
     trace_path = tmp_path / "transactions.json"
     with open(trace_path, "w", encoding="utf-8") as f:
         json.dump(sample_trace_records, f)
@@ -138,7 +138,7 @@ class TestTraceLoading:
         assert len(records) == 2
         assert records[0]["turn_id"] == "turn-1"
 
-    def test_load_json_array_with_utf8_bom(self, tmp_path: Path, sample_trace_records: list[dict]) -> None:
+    def test_load_json_array_with_utf8_bom(self, tmp_path: Path, sample_trace_records: list[dict[str, Any]]) -> None:
         trace_path = tmp_path / "transactions_bom.json"
         with open(trace_path, "w", encoding="utf-8-sig") as f:
             json.dump(sample_trace_records, f)
@@ -170,7 +170,9 @@ class TestTraceLoading:
 
 
 class TestOfflineABEvaluation:
-    def test_evaluate_token_reduction_on_repetitive_tool_calls(self, sample_trace_records: list[dict]) -> None:
+    def test_evaluate_token_reduction_on_repetitive_tool_calls(
+        self, sample_trace_records: list[dict[str, Any]]
+    ) -> None:
         scorecard = evaluate_offline_ab_run(
             transactions=sample_trace_records,
             rounds=1,
@@ -192,7 +194,7 @@ class TestOfflineABEvaluation:
         assert scorecard.cache_hits == 1
         assert scorecard.cache_hit_rate == 50.0
 
-    def test_evaluate_rounds_scaling(self, sample_trace_records: list[dict]) -> None:
+    def test_evaluate_rounds_scaling(self, sample_trace_records: list[dict[str, Any]]) -> None:
         scorecard_1 = evaluate_offline_ab_run(sample_trace_records, rounds=1)
         scorecard_3 = evaluate_offline_ab_run(sample_trace_records, rounds=3)
 
@@ -200,7 +202,7 @@ class TestOfflineABEvaluation:
         assert scorecard_3.baseline_input_tokens == scorecard_1.baseline_input_tokens * 3
         assert scorecard_3.optimized_input_tokens == scorecard_1.optimized_input_tokens * 3
 
-    def test_fail_under_reduction_threshold(self, sample_trace_records: list[dict]) -> None:
+    def test_fail_under_reduction_threshold(self, sample_trace_records: list[dict[str, Any]]) -> None:
         passing_scorecard = evaluate_offline_ab_run(
             sample_trace_records,
             fail_under_reduction=LOW_PASSING_REDUCTION_THRESHOLD_PCT,
@@ -223,7 +225,7 @@ class TestOfflineABEvaluation:
         ]
 
         class BrokenCleaner:
-            def process_payload_with_stats(self, payload: dict, provider: str = "anthropic") -> Any:
+            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
                 from holon_coherence.payload_cleaner import CleaningResult
 
                 empty_messages_payload: dict[str, Any] = {"messages": []}
@@ -251,7 +253,7 @@ class TestOfflineABEvaluation:
         ]
 
         class MissingKeyCleaner:
-            def process_payload_with_stats(self, payload: dict, provider: str = "anthropic") -> Any:
+            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
                 from holon_coherence.payload_cleaner import CleaningResult
 
                 payload_missing_messages_key: dict[str, Any] = {}
@@ -283,7 +285,7 @@ class TestOfflineABEvaluation:
         ]
 
         class RoleMutatingCleaner:
-            def process_payload_with_stats(self, payload: dict, provider: str = "anthropic") -> Any:
+            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
                 from holon_coherence.payload_cleaner import CleaningResult
 
                 mutated_user_role_response = {"role": "user", "content": "Response 1"}
@@ -305,7 +307,7 @@ class TestOfflineABEvaluation:
 
 
 class TestScorecardPresentation:
-    def test_scorecard_render_table(self, sample_trace_records: list[dict]) -> None:
+    def test_scorecard_render_table(self, sample_trace_records: list[dict[str, Any]]) -> None:
         scorecard = evaluate_offline_ab_run(
             sample_trace_records,
             fail_under_reduction=20.0,
@@ -322,7 +324,7 @@ class TestScorecardPresentation:
         assert "100% Structural Equivalence" not in table
         assert "CI Reduction Gate:           ✅ PASSED" in table
 
-    def test_scorecard_to_dict_serialization(self, sample_trace_records: list[dict]) -> None:
+    def test_scorecard_to_dict_serialization(self, sample_trace_records: list[dict[str, Any]]) -> None:
         scorecard = evaluate_offline_ab_run(sample_trace_records)
         data = scorecard.to_dict()
 
@@ -337,7 +339,7 @@ class TestScorecardPresentation:
 
 
 class TestABTestCLI:
-    def test_cli_ab_test_json_output(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_ab_test_json_output(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(["ab-test", "--trace-file", str(jsonl_trace_file), "--json"])
 
@@ -349,7 +351,7 @@ class TestABTestCLI:
         assert data["summary"]["tokens_reduced"] > 0
         assert data["summary"]["cache_control_injected"] > 0
 
-    def test_cli_ab_test_human_table_output(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_ab_test_human_table_output(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(["ab-test", "-f", str(jsonl_trace_file)])
 
@@ -359,7 +361,7 @@ class TestABTestCLI:
         assert "Structural Parity Check" in captured.out
         assert "100% Structural Equivalence" not in captured.out
 
-    def test_cli_ab_test_pass_threshold(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_ab_test_pass_threshold(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(
                 [
@@ -373,7 +375,7 @@ class TestABTestCLI:
 
         assert exc_info.value.code == 0
 
-    def test_cli_ab_test_fail_threshold(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_ab_test_fail_threshold(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(
                 [
@@ -389,7 +391,7 @@ class TestABTestCLI:
         captured = capsys.readouterr()
         assert "A/B Test Failed: Reduction" in captured.err
 
-    def test_cli_missing_trace_file(self, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_missing_trace_file(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(["ab-test", "-f", "/path/does/not/exist.jsonl"])
 
@@ -397,13 +399,13 @@ class TestABTestCLI:
         captured = capsys.readouterr()
         assert "Error loading trace transactions" in captured.err
 
-    def test_cli_invalid_threshold_value(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_invalid_threshold_value(self, jsonl_trace_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(["ab-test", "-f", str(jsonl_trace_file), "--fail-under-reduction", "invalid"])
 
         assert exc_info.value.code != 0
 
-    def test_cli_no_args_shows_error(self, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_no_args_shows_error(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exc_info:
             main(["ab-test"])
 
@@ -411,7 +413,7 @@ class TestABTestCLI:
         captured = capsys.readouterr()
         assert "One of --command (-c), --trace-file (-f), or both --baseline and --optimized" in captured.err
 
-    def test_cli_baseline_and_optimized_dirs(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_baseline_and_optimized_dirs(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         base_dir = tmp_path / "baseline_wire"
         opt_dir = tmp_path / "optimized_wire"
         base_dir.mkdir()
@@ -457,7 +459,7 @@ class TestABTestCLI:
         assert summary["optimized_decode_tps"] == 52.0
         assert summary["semantic_parity_verified"] is True
 
-    def test_cli_mixed_trace_file(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_cli_mixed_trace_file(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         trace_file = tmp_path / "mixed_trace.jsonl"
         base_tx = {
             "turn_id": "turn-1",

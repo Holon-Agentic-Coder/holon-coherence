@@ -96,21 +96,21 @@ MAX_DOWNLOAD_ATTEMPTS_MULTIPLIER = 2
 FETCH_ERRORS = (OSError, http.client.HTTPException, KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile)
 
 
-def is_main_artifact(artifact: Mapping) -> bool:
+def is_main_artifact(artifact: Mapping[str, Any]) -> bool:
     run = artifact.get("workflow_run") or {}
     same_repo = run.get("repository_id") is not None and run.get("head_repository_id") == run.get("repository_id")
     return not artifact.get("expired") and run.get("head_branch") == "main" and same_repo
 
 
-def select_main_artifacts(artifacts: list[Mapping]) -> list[Mapping]:
+def select_main_artifacts(artifacts: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     selected = [artifact for artifact in artifacts if is_main_artifact(artifact)]
     return sorted(selected, key=lambda artifact: artifact.get("created_at", ""), reverse=True)
 
 
 @dataclass
 class Fetchers:
-    list_artifacts: Callable[[str], list[Mapping]]
-    download_record: Callable[[Mapping], TimingRecord | None]
+    list_artifacts: Callable[[str], list[Mapping[str, Any]]]
+    download_record: Callable[[Mapping[str, Any]], TimingRecord | None]
     pr_labels: Callable[[int], list[str]]
 
 
@@ -134,13 +134,15 @@ def _get_json(url: str, token: str) -> Any:
 def _download_zip(url: str, token: str) -> bytes:
     try:
         with urllib.request.build_opener(_NoRedirect()).open(_request(url, token), timeout=HTTP_TIMEOUT_S) as response:
-            return response.read()
+            data: bytes = response.read()
+            return data
     except urllib.error.HTTPError as exc:
         location = exc.headers.get("Location")
         if exc.code not in REDIRECT_CODES or not location:
             raise
     with urllib.request.urlopen(location, timeout=HTTP_TIMEOUT_S) as response:
-        return response.read()
+        data = response.read()
+        return data
 
 
 def _event_labels(event_path: str) -> list[str]:
@@ -154,10 +156,13 @@ def _event_labels(event_path: str) -> list[str]:
 def github_fetchers(api_url: str, repo: str, token: str, event_path: str = "") -> Fetchers:
     base = f"{api_url.rstrip('/')}/repos/{repo}"
 
-    def list_artifacts(name: str) -> list[Mapping]:
-        return _get_json(f"{base}/actions/artifacts?name={urllib.parse.quote(name)}&per_page=100", token)["artifacts"]
+    def list_artifacts(name: str) -> list[Mapping[str, Any]]:
+        artifacts: list[Mapping[str, Any]] = _get_json(
+            f"{base}/actions/artifacts?name={urllib.parse.quote(name)}&per_page=100", token
+        )["artifacts"]
+        return artifacts
 
-    def download_record(artifact: Mapping) -> TimingRecord | None:
+    def download_record(artifact: Mapping[str, Any]) -> TimingRecord | None:
         try:
             with zipfile.ZipFile(io.BytesIO(_download_zip(artifact["archive_download_url"], token))) as archive:
                 return TimingRecord.from_json(archive.read(RECORD_FILE).decode("utf-8"))

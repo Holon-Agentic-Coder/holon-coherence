@@ -50,7 +50,74 @@ python_version = "3.13"
 ignore_missing_imports = true
 mypy_path = "src"
 explicit_package_bases = true
+strict = true
 files = ["src", "tests"]
+
+# why: these modules are held by open changes or are whole-tree ratchets; each leaves this list once its change merges
+[[tool.mypy.overrides]]
+module = [
+    "holon_coherence.ab_testing.turn_summary",
+    "holon_coherence.benchmark.*",
+    "holon_coherence.ca_generator",
+    "holon_coherence.commands.agent_help",
+    "holon_coherence.commands.agent_profiles",
+    "holon_coherence.commands.agents",
+    "holon_coherence.commands.ca",
+    "holon_coherence.commands.endpoints",
+    "holon_coherence.commands.metrics",
+    "holon_coherence.commands.runner",
+    "holon_coherence.commands.web_token",
+    "holon_coherence.container.docker_probe",
+    "holon_coherence.container.docker_run_args",
+    "holon_coherence.container.lifecycle",
+    "holon_coherence.container.web_token",
+    "holon_coherence.file_modes",
+    "holon_coherence.hybrid_cache",
+    "holon_coherence.metrics_math",
+    "holon_coherence.mitm_addon",
+    "holon_coherence.payload_cleaner",
+    "holon_coherence.providers._common",
+    "holon_coherence.providers.anthropic",
+    "holon_coherence.providers.anthropic_history",
+    "holon_coherence.providers.gemini",
+    "holon_coherence.providers.gemini_history",
+    "holon_coherence.providers.openai",
+    "holon_coherence.providers.openai_history",
+    "holon_coherence.providers.translation_sse",
+    "holon_coherence.proxy.scrubbing",
+    "holon_coherence.proxy.steps.clean_payload",
+    "holon_coherence.proxy.wire_log",
+    "holon_coherence.proxy.wire_log_store",
+    "holon_coherence.settings",
+    "scripts.check_ledger_rows_append_only",
+    "tests.commands.test_agent_profiles",
+    "tests.commands.test_endpoints",
+    "tests.commands.test_metrics",
+    "tests.proxy.test_wire_log",
+    "tests.proxy.test_wire_log_store",
+    "tests.test_complexity_baseline",
+    "tests.test_container_web_token",
+    "tests.test_hybrid_cache",
+    "tests.test_ledger_rows_append_only_diff",
+    "tests.test_mitm_addon",
+    "tests.test_module_budgets",
+    "tests.test_promote_ledger_workflow",
+    "tests.test_proxy_lifecycle",
+    "tests.test_settings",
+    "tests.test_single_owner_constants",
+    "tests.test_typecheck_gate",
+]
+disallow_any_generics = false
+disallow_subclassing_any = false
+disallow_untyped_calls = false
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_decorators = false
+warn_unused_ignores = false
+warn_return_any = false
+implicit_reexport = true
+strict_equality = false
+extra_checks = false
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/holon_coherence"]

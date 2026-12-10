@@ -2,6 +2,8 @@ import os
 import pathlib
 import shutil
 import subprocess
+from collections.abc import Sequence
+from typing import Any
 
 import pytest
 
@@ -31,7 +33,9 @@ PREREQUISITES_SYSTEM_TOOLS = ("awk", "cat", "grep", "make", "printf", "sed", "sl
 INSTALLING_TARGETS = ("install-homebrew", "install-docker", "install-miniforge", "check-docker")
 
 
-def _stub_conda_run_env(tmp_path, existing_envs=(), env_extra=None):
+def _stub_conda_run_env(
+    tmp_path: pathlib.Path, existing_envs: Sequence[str] = (), env_extra: dict[str, str] | None = None
+) -> tuple[dict[str, str], pathlib.Path]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     stub = bin_dir / "conda"
@@ -60,7 +64,7 @@ def _stub_conda_run_env(tmp_path, existing_envs=(), env_extra=None):
     return run_env, call_log
 
 
-def _link_prerequisite_system_tools(bin_dir):
+def _link_prerequisite_system_tools(bin_dir: pathlib.Path) -> pathlib.Path:
     tools_dir = bin_dir / "system"
     tools_dir.mkdir(exist_ok=True)
     for tool in PREREQUISITES_SYSTEM_TOOLS:
@@ -94,7 +98,13 @@ def _assert_stub_path_isolation(
     )
 
 
-def _prerequisites_run_env(tmp_path, *, path_tools=(), uv_prefix="default", env_list_line=None):
+def _prerequisites_run_env(
+    tmp_path: pathlib.Path,
+    *,
+    path_tools: tuple[str, ...] = (),
+    uv_prefix: str | pathlib.Path | None = "default",
+    env_list_line: str | None = None,
+) -> dict[str, str]:
     run_env, _ = _stub_conda_run_env(tmp_path, existing_envs=("holon",))
     bin_dir = tmp_path / "bin"
     system_dir = _link_prerequisite_system_tools(bin_dir)
@@ -123,7 +133,9 @@ def _prerequisites_run_env(tmp_path, *, path_tools=(), uv_prefix="default", env_
     return run_env
 
 
-def _run_check_prerequisites(tmp_path, extra_args=(), **kwargs):
+def _run_check_prerequisites(
+    tmp_path: pathlib.Path, extra_args: Sequence[str] = (), **kwargs: Any
+) -> subprocess.CompletedProcess[str]:
     run_env = _prerequisites_run_env(tmp_path, **kwargs)
     return subprocess.run(
         ["make", *extra_args, "check-prerequisites"],
@@ -135,11 +147,11 @@ def _run_check_prerequisites(tmp_path, extra_args=(), **kwargs):
     )
 
 
-def _probe_lines(stdout):
+def _probe_lines(stdout: str) -> list[str]:
     return [line for line in stdout.splitlines() if line.startswith("Checking ")]
 
 
-def _makefile_recipe_lines(target):
+def _makefile_recipe_lines(target: str) -> list[str]:
     lines = (REPO_ROOT / "Makefile").read_text().splitlines()
     best: list[str] = []
     for index, line in enumerate(lines):
@@ -158,7 +170,7 @@ def _makefile_recipe_lines(target):
     return " ".join(best).split(";")
 
 
-def test_check_prerequisites_succeeds_when_every_probe_is_satisfied(tmp_path):
+def test_check_prerequisites_succeeds_when_every_probe_is_satisfied(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(
         tmp_path, path_tools=("docker", "openssl", "npx"), uv_prefix=tmp_path / "envs" / "holon"
     )
@@ -168,21 +180,21 @@ def test_check_prerequisites_succeeds_when_every_probe_is_satisfied(tmp_path):
     assert "All prerequisites are satisfied" in result.stdout
 
 
-def test_check_prerequisites_fails_when_openssl_is_missing(tmp_path):
+def test_check_prerequisites_fails_when_openssl_is_missing(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "npx"), uv_prefix=tmp_path / "envs" / "holon")
     assert result.returncode != 0
     assert "Missing: openssl not found" in result.stdout
     assert "ca_generator.py" in result.stdout
 
 
-def test_check_prerequisites_fails_when_uv_is_missing_from_env_and_path(tmp_path):
+def test_check_prerequisites_fails_when_uv_is_missing_from_env_and_path(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "openssl", "npx"), uv_prefix=None)
     assert result.returncode != 0
     assert "Missing: uv not found on PATH or in conda env 'holon'" in result.stdout
 
 
 # why: npx is documentation hygiene only, so its absence warns and must still exit 0
-def test_check_prerequisites_advisory_npx_warning_exits_zero(tmp_path):
+def test_check_prerequisites_advisory_npx_warning_exits_zero(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "openssl"), uv_prefix=tmp_path / "envs" / "holon")
     assert result.returncode == 0, result.stdout
     assert "Missing: npx not found" in result.stdout
@@ -190,21 +202,21 @@ def test_check_prerequisites_advisory_npx_warning_exits_zero(tmp_path):
     assert "All prerequisites are satisfied" not in result.stdout
 
 
-def test_check_prerequisites_uv_on_path_only_warns_instead_of_failing(tmp_path):
+def test_check_prerequisites_uv_on_path_only_warns_instead_of_failing(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "openssl", "npx", "uv"), uv_prefix=None)
     assert result.returncode == 0, result.stdout
     assert "Found on PATH only" in result.stdout
     assert "uv is NOT installed in conda env 'holon'" in result.stdout
 
 
-def test_check_prerequisites_hard_failure_outweighs_advisory_warnings(tmp_path):
+def test_check_prerequisites_hard_failure_outweighs_advisory_warnings(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker",), uv_prefix=tmp_path / "envs" / "holon")
     assert result.returncode != 0
     assert "Missing: openssl not found" in result.stdout
     assert "Missing: npx not found" in result.stdout
 
 
-def test_check_prerequisites_accepts_an_env_prefix_containing_whitespace(tmp_path):
+def test_check_prerequisites_accepts_an_env_prefix_containing_whitespace(tmp_path: pathlib.Path) -> None:
     prefix = tmp_path / "envs" / "my dev env"
     result = _run_check_prerequisites(
         tmp_path,
@@ -234,7 +246,7 @@ def test_check_prerequisites_accepts_an_env_prefix_containing_whitespace(tmp_pat
     ],
     ids=["n", "s-n", "long", "bundled", "npd-then-n", "n-then-npd", "B-npd-n", "warn-undef-n"],
 )
-def test_check_prerequisites_stays_inert_under_every_dry_run_spelling(tmp_path, flags):
+def test_check_prerequisites_stays_inert_under_every_dry_run_spelling(tmp_path: pathlib.Path, flags: list[str]) -> None:
     result = _run_check_prerequisites(
         tmp_path,
         extra_args=flags,
@@ -257,7 +269,7 @@ def test_check_prerequisites_stays_inert_under_every_dry_run_spelling(tmp_path, 
     ],
     ids=["npd-only", "warn-undef-only", "include-dir-n", "npd-include-dir-n"],
 )
-def test_check_prerequisites_probes_when_no_dry_run_was_asked_for(tmp_path, flags):
+def test_check_prerequisites_probes_when_no_dry_run_was_asked_for(tmp_path: pathlib.Path, flags: list[str]) -> None:
     include_dir = tmp_path / "n"
     include_dir.mkdir(exist_ok=True)
     result = _run_check_prerequisites(
@@ -273,13 +285,13 @@ def test_check_prerequisites_probes_when_no_dry_run_was_asked_for(tmp_path, flag
 
 # why: installing targets express the recursion as a prerequisite, so the dry-run guarantee does not depend on the
 # why: detector
-def test_installing_recipes_never_reference_make():
+def test_installing_recipes_never_reference_make() -> None:
     for target in INSTALLING_TARGETS:
         offenders = [command for command in _makefile_recipe_lines(target) if "$(MAKE)" in command]
         assert offenders == [], f"{target} can install from a line that runs even under -n: {offenders}"
 
 
-def test_check_prerequisites_runs_when_an_option_argument_spells_n(tmp_path):
+def test_check_prerequisites_runs_when_an_option_argument_spells_n(tmp_path: pathlib.Path) -> None:
     include_dir = tmp_path / "incdir_n"
     include_dir.mkdir()
     result = _run_check_prerequisites(
@@ -294,7 +306,7 @@ def test_check_prerequisites_runs_when_an_option_argument_spells_n(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_check_prerequisites_openssl_hint_names_the_host_package_manager(tmp_path):
+def test_check_prerequisites_openssl_hint_names_the_host_package_manager(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(tmp_path, path_tools=("docker", "npx"), uv_prefix=tmp_path / "envs" / "holon")
     assert "openssl not found" in result.stdout
     assert "ca_generator.py" in result.stdout
@@ -308,7 +320,7 @@ def test_check_prerequisites_openssl_hint_names_the_host_package_manager(tmp_pat
         assert "brew install openssl" not in result.stdout
 
 
-def test_check_prerequisites_runs_when_a_command_line_assignment_spells_n(tmp_path):
+def test_check_prerequisites_runs_when_a_command_line_assignment_spells_n(tmp_path: pathlib.Path) -> None:
     result = _run_check_prerequisites(
         tmp_path,
         extra_args=["DETECTED_OS=Linux"],
@@ -320,7 +332,7 @@ def test_check_prerequisites_runs_when_a_command_line_assignment_spells_n(tmp_pa
     assert any(line.startswith("Checking Docker CLI") for line in probes)
 
 
-def test_check_prerequisites_uv_probe_inspects_the_requested_env_not_the_active_one(tmp_path):
+def test_check_prerequisites_uv_probe_inspects_the_requested_env_not_the_active_one(tmp_path: pathlib.Path) -> None:
     active_prefix = tmp_path / "envs" / "active"
     run_env = _prerequisites_run_env(
         tmp_path,

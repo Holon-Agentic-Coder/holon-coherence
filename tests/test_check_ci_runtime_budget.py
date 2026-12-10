@@ -8,28 +8,30 @@ import pytest
 from scripts import check_ci_runtime_budget
 
 
-def test_missing_or_empty_start_epoch(capsys):
+def test_missing_or_empty_start_epoch(capsys: pytest.CaptureFixture[str]) -> None:
     ret = check_ci_runtime_budget.main(["--start-epoch", "", "--max-seconds", "300"])
     assert ret == 0
     captured = capsys.readouterr().out
     assert "skipping runtime budget check" in captured
 
 
-def test_invalid_start_epoch(capsys):
+def test_invalid_start_epoch(capsys: pytest.CaptureFixture[str]) -> None:
     ret = check_ci_runtime_budget.main(["--start-epoch", "not-a-number", "--max-seconds", "300"])
     assert ret == 0
     captured = capsys.readouterr().out
     assert "invalid start epoch" in captured
 
 
-def test_negative_start_epoch(capsys):
+def test_negative_start_epoch(capsys: pytest.CaptureFixture[str]) -> None:
     ret = check_ci_runtime_budget.main(["--start-epoch", "-100", "--max-seconds", "300"])
     assert ret == 0
     captured = capsys.readouterr().out
     assert "non-positive start epoch" in captured
 
 
-def test_budget_within_limit(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
+def test_budget_within_limit(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     elapsed_within_budget_seconds = 100.0
@@ -59,7 +61,9 @@ def test_budget_within_limit(tmp_path: pathlib.Path, capsys, monkeypatch: pytest
     assert "100.0 s" in content
 
 
-def test_budget_exceeded(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
+def test_budget_exceeded(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     elapsed_over_budget_seconds = 400.0
@@ -88,7 +92,9 @@ def test_budget_exceeded(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.Mon
     assert "400.0 s" in content
 
 
-def test_zero_max_seconds(tmp_path: pathlib.Path, capsys, monkeypatch: pytest.MonkeyPatch):
+def test_zero_max_seconds(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     summary_file = tmp_path / "step_summary.md"
     start_time = 1000.0
     now_time = 1005.0

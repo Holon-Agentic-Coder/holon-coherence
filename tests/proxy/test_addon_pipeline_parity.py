@@ -481,7 +481,8 @@ def sc_legacy_intercept_request_only(h: Harness) -> dict[str, Any]:
             self.inner = inner
 
         def detect_provider(self, url: str, data: Any) -> str:
-            return self.inner.detect_provider(url, data)
+            provider: str = self.inner.detect_provider(url, data)
+            return provider
 
         def intercept_request(self, url: str, data: Any) -> Any:
             return {**data, "legacy": True}, None
@@ -723,12 +724,14 @@ def _run(name: str, h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, An
     fn = SCENARIOS[name]
     obs = fn(h, monkeypatch) if fn.__code__.co_argcount == 2 else fn(h)
     text = json.dumps(obs, default=repr).replace(str(h.tmp_path), "<tmp>")
-    return json.loads(text)
+    loaded: dict[str, Any] = json.loads(text)
+    return loaded
 
 
 def _load_golden() -> dict[str, Any]:
     if GOLDEN_PATH.exists():
-        return json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+        golden: dict[str, Any] = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+        return golden
     return {}
 
 

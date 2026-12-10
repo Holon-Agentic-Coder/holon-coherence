@@ -23,7 +23,8 @@ class FakeStream:
     def fileno(self) -> int:
         if isinstance(self._fileno, BaseException):
             raise self._fileno
-        return self._fileno
+        fileno: int = self._fileno
+        return fileno
 
 
 class FakeProc:
@@ -143,7 +144,8 @@ def test_return_code_mapping(monkeypatch: pytest.MonkeyPatch, returncode: int | 
 
 
 def _handler_of(recorder: SignalRecorder, index: int) -> Callable[[int, Any], None]:
-    return recorder.calls[index][1]
+    handler: Callable[[int, Any], None] = recorder.calls[index][1]
+    return handler
 
 
 def test_non_tty_forwards_sigint_and_restores_in_order(monkeypatch: pytest.MonkeyPatch) -> None:

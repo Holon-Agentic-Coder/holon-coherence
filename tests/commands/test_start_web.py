@@ -28,7 +28,7 @@ class TestMitmwebInspectorDefault:
         token: str = "tok123",
         env_capture: dict[str, Any] | None = None,
     ) -> tuple[list[str], Recorder, Recorder]:
-        run_calls: list[tuple[tuple, dict]] = []
+        run_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
         def fake_run(cmd: list[str], *args: Any, **kwargs: Any) -> SimpleNamespace:
             run_calls.append(((cmd, *args), kwargs))

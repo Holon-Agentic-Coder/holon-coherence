@@ -19,7 +19,7 @@ from holon_coherence.mitm_addon import (
 )
 
 
-def _sse(*payloads: dict | str, prefix: str = "data: ") -> str:
+def _sse(*payloads: dict[str, Any] | str, prefix: str = "data: ") -> str:
     rendered = []
     for payload in payloads:
         body = payload if isinstance(payload, str) else json.dumps(payload)
@@ -422,7 +422,7 @@ class TestScrubHeaders:
 
     def test_header_objects_with_items_are_accepted(self) -> None:
         class FakeHeaders:
-            def items(self):
+            def items(self) -> list[tuple[str, str]]:
                 return [("X-Session-Token", "abc"), ("accept", "text/plain")]
 
         cleaned = scrub_headers(FakeHeaders())

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -430,7 +431,7 @@ class TestAgentsCoherenceSettingsResolution:
     def test_run_agent_resolves_proxy_port_via_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-        from_env_calls: list[tuple[tuple, dict]] = []
+        from_env_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
         def fake_from_env(*args: object, **kwargs: object) -> CoherenceSettings:
             from_env_calls.append((args, kwargs))
