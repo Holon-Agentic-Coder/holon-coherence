@@ -123,7 +123,7 @@ def resolve_import_module(node: ast.ImportFrom, importer: str, is_package: bool)
     if not node.level:
         return node.module
     package = importer.split(".") if is_package else importer.split(".")[:-1]
-    if node.level - 1 > len(package):
+    if node.level > len(package):
         return None
     parts = package[: len(package) - node.level + 1] + ([node.module] if node.module else [])
     return ".".join(parts) or None
@@ -353,6 +353,8 @@ def test_through_import_resolver_handles_absolute_and_relative_imports() -> None
     assert hits("from . import c\nfrom .. import a\n", "pkg.sub", is_package=True) == []
     assert hits("def f():\n    from pkg.b import x\n", "tests.t") == [(2, "pkg.b", "x")]
     assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=4), "pkg.sub.c", False) is None
+    assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=3), "pkg.sub.c", False) is None
+    assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=2), "pkg.sub.c", False) == "pkg.a"
 
 
 def test_package_root_lazy_names_are_importable() -> None:
