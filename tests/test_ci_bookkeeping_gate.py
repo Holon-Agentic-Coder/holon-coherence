@@ -559,16 +559,19 @@ def test_macos_workflows_wire_ubuntu_gate_job_and_runner_redirect(workflow_rel: 
     assert "name: macOS gate" in gate_job
     assert "runs-on: ubuntu-latest" in gate_job
     permissions = gate_job.split("permissions:\n", 1)[1].split("outputs:", 1)[0]
-    assert [line.strip() for line in permissions.splitlines() if line.strip()] == ["contents: read"]
-    assert "skip: ${{ steps.legs_skipped.outcome == 'success' }}" in gate_job
+    assert [line.strip() for line in permissions.splitlines() if line.strip()] == [
+        "contents: read",
+        "pull-requests: read",
+    ]
+    assert "skip: ${{ steps.legs_skipped.outcome == 'success' || steps.group_head.outputs.skip == 'true' }}" in gate_job
     gate_steps = _extract_step_blocks(gate_job)
-    assert list(gate_steps) == ["macOS legs skipped"]
+    assert list(gate_steps) == ["macOS legs skipped", "Checkout group head script", "macOS group head check"]
     skipped_step = gate_steps["macOS legs skipped"]
     assert "id: legs_skipped" in skipped_step
     assert MACOS_EVENT_CONDITION in skipped_step
     assert "uses:" not in skipped_step
     assert "bookkeeping" not in gate_job
-    assert "actions/checkout" not in gate_job
+    assert [name for name, block in gate_steps.items() if "actions/checkout" in block] == ["Checkout group head script"]
 
     matrix_job = jobs[job_id]
     assert "needs: gate" in matrix_job
