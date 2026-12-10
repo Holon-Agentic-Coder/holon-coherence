@@ -34,8 +34,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def escape_annotation(message: str) -> str:
-    return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+ANNOTATION_ESCAPES = str.maketrans({"%": "%25", "\r": "%0D", "\n": "%0A"})
 
 
 def _format_budget_utilization(elapsed: float, max_seconds: float) -> str:
@@ -99,11 +98,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if not passed:
         err_msg = f"Job runtime ({elapsed:.1f}s) exceeded budget ({max_seconds:.1f}s)"
-        print(f"::error::{escape_annotation(err_msg)}")
+        print(f"::error::{err_msg.translate(ANNOTATION_ESCAPES)}")
         return 1
 
     notice_msg = f"Job runtime ({elapsed:.1f}s) is within budget ({max_seconds:.1f}s)"
-    print(f"::notice::{escape_annotation(notice_msg)}")
+    print(f"::notice::{notice_msg.translate(ANNOTATION_ESCAPES)}")
     return 0
 
 

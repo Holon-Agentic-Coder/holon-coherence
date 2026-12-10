@@ -74,17 +74,13 @@ _LOCAL_PROTOCOL_ADAPTERS: dict[str, LocalProtocolAdapter] = {
 }
 
 
-def _local_protocol_key(provider_name: str) -> str:
-    return provider_name.strip().lower()
-
-
 def register_local_protocol_adapter(provider_name: str, adapter: LocalProtocolAdapter) -> None:
-    _LOCAL_PROTOCOL_ADAPTERS[_local_protocol_key(provider_name)] = adapter
+    _LOCAL_PROTOCOL_ADAPTERS[provider_name.strip().lower()] = adapter
 
 
 def adapt_local_protocol(ctx: RequestContext) -> Outcome:
     if ctx.is_local and ctx.data is not None:
-        adapter = _LOCAL_PROTOCOL_ADAPTERS.get(_local_protocol_key(ctx.provider))
+        adapter = _LOCAL_PROTOCOL_ADAPTERS.get(ctx.provider.strip().lower())
         if adapter is not None:
             adapter(ctx)
     return Outcome.CONTINUE

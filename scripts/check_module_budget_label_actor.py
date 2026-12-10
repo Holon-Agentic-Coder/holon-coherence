@@ -61,10 +61,6 @@ def added_intent_rows(base: str, head: str) -> list[dict[str, Any]]:
     return rows
 
 
-def has_budget_instruction(rows: list[dict[str, Any]]) -> bool:
-    return any(isinstance(row.get(INSTRUCTION_FIELD), str) and row[INSTRUCTION_FIELD].strip() for row in rows)
-
-
 def _api_url() -> str:
     return os.environ.get("GITHUB_API_URL") or API_URL
 
@@ -137,7 +133,8 @@ def authorise(event: dict[str, Any], repo: str, token: str, opener: Any) -> str 
 def _verify(args: argparse.Namespace, token: str, opener: Any) -> str:
     if not REPO_PATTERN.fullmatch(args.repo) or args.pr <= 0:
         raise LabelActorError("invalid --repo or --pr")
-    if not has_budget_instruction(added_intent_rows(args.base, args.head)):
+    rows = added_intent_rows(args.base, args.head)
+    if not any(isinstance(row.get(INSTRUCTION_FIELD), str) and row[INSTRUCTION_FIELD].strip() for row in rows):
         raise LabelActorError(f"no added intent row carries a non-empty {INSTRUCTION_FIELD} field")
     event = last_label_event(list_issue_events(args.repo, args.pr, token, opener))
     if event is None:
