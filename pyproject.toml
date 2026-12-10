@@ -50,24 +50,17 @@ python_version = "3.13"
 ignore_missing_imports = true
 mypy_path = "src"
 explicit_package_bases = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 strict = true
 
-# why: files an open change edits or whose implicit re-exports it reads, the reserved hybrid cache work, and whole-tree
-# ratchet tests frozen while that change edits src/; each leaves this list in the slice that types it
+# why: endpoints and docker_run_args keep implicit re-exports that nine readers use until import-path work repoints
+# them to the defining modules; hybrid_cache and its test are reserved for separate work that types them
 [[tool.mypy.overrides]]
 module = [
-    "holon_coherence.ab_testing.turn_summary",
-    "holon_coherence.commands.agent_help",
-    "holon_coherence.commands.agents",
     "holon_coherence.commands.endpoints",
     "holon_coherence.container.docker_run_args",
     "holon_coherence.hybrid_cache",
-    "holon_coherence.providers.anthropic",
-    "tests.test_complexity_baseline",
     "tests.test_hybrid_cache",
-    "tests.test_module_budgets",
-    "tests.test_typecheck_gate",
 ]
 disallow_any_generics = false
 disallow_subclassing_any = false

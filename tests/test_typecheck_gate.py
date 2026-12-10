@@ -12,11 +12,13 @@ def _pyproject() -> dict[str, Any]:
 
 
 def _mypy() -> dict[str, Any]:
-    return _pyproject()["tool"]["mypy"]
+    mypy: dict[str, Any] = _pyproject()["tool"]["mypy"]
+    return mypy
 
 
 def _tasks() -> dict[str, str]:
-    return _pyproject()["tool"]["taskipy"]["tasks"]
+    tasks: dict[str, str] = _pyproject()["tool"]["taskipy"]["tasks"]
+    return tasks
 
 
 def _workflow_steps() -> dict[str, str]:
@@ -38,13 +40,13 @@ def test_mypy_is_pinned_exactly_in_dev_group() -> None:
     assert "==" in pins[0]
 
 
-def test_mypy_table_checks_src_and_tests() -> None:
+def test_mypy_table_checks_src_tests_and_scripts() -> None:
     mypy = _mypy()
     assert mypy["python_version"] == "3.13"
     assert mypy["ignore_missing_imports"] is True
     assert mypy["mypy_path"] == "src"
     assert mypy["explicit_package_bases"] is True
-    assert mypy["files"] == ["src", "tests"]
+    assert mypy["files"] == ["src", "tests", "scripts"]
 
 
 def test_lint_task_does_not_invoke_mypy() -> None:
