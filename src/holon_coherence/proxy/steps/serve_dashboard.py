@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from holon_coherence.proxy.dashboard import render_dashboard_html
 from holon_coherence.proxy.routing import _make_http_response
-from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
 from holon_coherence.proxy.wire_log import is_passive_monitoring
 from holon_coherence.settings import CoherenceSettings
 
@@ -87,18 +87,18 @@ def _is_authorized_bearer(flow: Any) -> bool:
     return hmac.compare_digest(provided.strip().encode("utf-8"), expected.encode("utf-8"))
 
 
-def _allowed_wire_log_base(addon: Any) -> Path:
+def _allowed_wire_log_base(addon: ProxyAddon) -> Path:
     env_base = CoherenceSettings.from_env().wire_log_base_dir
     if env_base is not None:
         return env_base.resolve()
-    initial = getattr(addon, "_base_wire_log_dir", None)
+    initial = addon._base_wire_log_dir
     if initial is None:
         initial = addon.wire_log_dir
         addon._base_wire_log_dir = initial
     return Path(str(initial)).expanduser().resolve()
 
 
-def _resolve_confined_wire_log_dir(addon: Any, raw_dir: Any) -> str:
+def _resolve_confined_wire_log_dir(addon: ProxyAddon, raw_dir: Any) -> str:
     if not isinstance(raw_dir, str) or not raw_dir.strip() or "\x00" in raw_dir:
         raise ValueError("Invalid wire_log_dir")
     base = _allowed_wire_log_base(addon)
@@ -150,7 +150,7 @@ def _mode_post(ctx: RequestContext) -> None:
             addon.default_passive = next_passive
         if next_wire_log_dir is not None:
             addon.wire_log_dir = next_wire_log_dir
-        mode_name = "baseline" if getattr(addon, "default_passive", False) else "optimized"
+        mode_name = "baseline" if addon.default_passive else "optimized"
         _json_response(flow, 200, {"status": "ok", "mode": mode_name, "wire_log_dir": addon.wire_log_dir})
     except (ValueError, OSError) as exc:
         _json_response(flow, 400, {"error": str(exc)})
@@ -158,7 +158,8 @@ def _mode_post(ctx: RequestContext) -> None:
 
 def _mode_get(ctx: RequestContext) -> None:
     addon = ctx.addon
-    default_passive = getattr(addon, "default_passive", None)
+    default_passive = addon.default_passive
+    # why: an unset (None) default_passive must defer to the env passive-monitoring flag at request time
     is_passive = default_passive if isinstance(default_passive, bool) else is_passive_monitoring()
     current_mode = "baseline" if is_passive else "optimized"
     _json_response(ctx.flow, 200, {"mode": current_mode, "wire_log_dir": addon.wire_log_dir})

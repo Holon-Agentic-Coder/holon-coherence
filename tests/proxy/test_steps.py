@@ -140,7 +140,7 @@ class _Ctx:
         return self._passive
 
 
-def _recorder(name: str, outcome: Outcome = Outcome.CONTINUE) -> StepSpec:
+def _recorder(name: str, outcome: Outcome = Outcome.CONTINUE) -> StepSpec[_Ctx]:
     def fn(ctx: _Ctx) -> Outcome:
         ctx.trace.append(name)
         return outcome
@@ -192,8 +192,8 @@ def test_snapshot_halt_skips_passive_evaluation(addon: MitmproxyAddon, monkeypat
     assert run_steps(REQUEST_GUARDED, ctx) is Outcome.HALT
 
 
-def _raiser(exc: Exception) -> StepSpec:
-    def fn(_ctx: Any) -> Outcome:
+def _raiser(exc: Exception) -> StepSpec[_Ctx]:
+    def fn(_ctx: _Ctx) -> Outcome:
         raise exc
 
     return StepSpec("boom", fn)

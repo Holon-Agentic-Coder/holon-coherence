@@ -5,15 +5,19 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
+from holon_coherence.payload_cleaner import CleaningResult
+from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.wire_log import is_flow_passive
 
 __all__ = [
     "ErrorPolicy",
     "Outcome",
+    "ProxyAddon",
     "RequestContext",
+    "RequestInterceptor",
     "ResponseContext",
     "StepSpec",
     "hit_rate",
@@ -31,13 +35,57 @@ class Outcome(Enum):
     HALT = "halt"
 
 
-def hit_rate(addon: Any) -> float:
+class RequestInterceptor(Protocol):
+    def detect_provider(self, url_or_path: str, payload: dict[str, Any] | None = None) -> str: ...
+
+    def intercept_request_with_stats(
+        self, endpoint: str, request_json: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, CleaningResult | None]: ...
+
+    def intercept_request(
+        self, endpoint: str, request_json: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]: ...
+
+    def intercept_response(
+        self,
+        endpoint: str,
+        request_json: dict[str, Any],
+        response_json: dict[str, Any],
+        status_code: int = 200,
+    ) -> None: ...
+
+
+class ProxyAddon(Protocol):
+    metrics: CumulativeMetrics
+    wire_log_dir: str
+    total_requests: int
+    cache_hits: int
+    default_passive: bool
+    _base_wire_log_dir: str | None
+
+    @property
+    def interceptor(self) -> RequestInterceptor: ...
+
+    def _proxy_own_ports(self) -> tuple[int, ...]: ...
+
+    def _dump_flow_transaction(self, flow: Any, resp_data: Any, status_code: int = 200, **fields: Any) -> None: ...
+
+
+class _StepContext(Protocol):
+    @property
+    def url(self) -> str: ...
+
+    @property
+    def passive(self) -> bool: ...
+
+
+def hit_rate(addon: ProxyAddon) -> float:
     return addon.cache_hits / addon.total_requests if addon.total_requests > 0 else 0.0
 
 
 @dataclass
 class _FlowContext:
-    addon: Any
+    addon: ProxyAddon
     flow: Any
     url: str
     _passive: bool | None = field(default=None, init=False, repr=False)
@@ -45,7 +93,7 @@ class _FlowContext:
     @property
     def passive(self) -> bool:
         if self._passive is None:
-            self._passive = is_flow_passive(self.flow, default_passive=getattr(self.addon, "default_passive", None))
+            self._passive = is_flow_passive(self.flow, default_passive=self.addon.default_passive)
         return self._passive
 
 
@@ -60,7 +108,7 @@ class RequestContext(_FlowContext):
     clean_res: Any = None
 
     @classmethod
-    def from_flow(cls, addon: Any, flow: Any) -> RequestContext:
+    def from_flow(cls, addon: ProxyAddon, flow: Any) -> RequestContext:
         url = getattr(flow.request, "pretty_url", "")
         raw_path = getattr(flow.request, "path", "") or urlparse(url if "://" in url else f"http://{url}").path
         path_clean = raw_path.split("?")[0].rstrip("/")
@@ -79,7 +127,7 @@ class ResponseContext(_FlowContext):
     telemetry: Any = None
 
     @classmethod
-    def from_flow(cls, addon: Any, flow: Any) -> ResponseContext | None:
+    def from_flow(cls, addon: ProxyAddon, flow: Any) -> ResponseContext | None:
         if getattr(flow, "request", None) is None or getattr(flow, "response", None) is None:
             return None
         url = getattr(flow.request, "pretty_url", "")
@@ -94,9 +142,9 @@ StepMode = Literal["always", "active", "passive"]
 
 
 @dataclass(frozen=True)
-class StepSpec:
+class StepSpec[ContextT: _StepContext]:
     name: str
-    fn: Callable[[Any], Outcome]
+    fn: Callable[[ContextT], Outcome]
     mode: StepMode = "always"
 
 
@@ -108,7 +156,7 @@ class ErrorPolicy:
     exception_arg: Literal["url", "exc"] = "url"
 
 
-def run_steps(steps: Iterable[StepSpec], ctx: Any) -> Outcome:
+def run_steps[ContextT: _StepContext](steps: Iterable[StepSpec[ContextT]], ctx: ContextT) -> Outcome:
     for step in steps:
         if step.mode != "always" and ctx.passive != (step.mode == "passive"):
             continue
@@ -117,7 +165,7 @@ def run_steps(steps: Iterable[StepSpec], ctx: Any) -> Outcome:
     return Outcome.CONTINUE
 
 
-def _log_failure(policy: ErrorPolicy, ctx: Any, exc: Exception) -> None:
+def _log_failure(policy: ErrorPolicy, ctx: _StepContext, exc: Exception) -> None:
     arg = ctx.url if policy.exception_arg == "url" else exc
     if policy.exception_level == "exception":
         logger.exception(policy.exception_message, arg)
@@ -125,7 +173,9 @@ def _log_failure(policy: ErrorPolicy, ctx: Any, exc: Exception) -> None:
         logger.debug(policy.exception_message, arg)
 
 
-def run_guarded(steps: Iterable[StepSpec], ctx: Any, policy: ErrorPolicy) -> None:
+def run_guarded[ContextT: _StepContext](
+    steps: Iterable[StepSpec[ContextT]], ctx: ContextT, policy: ErrorPolicy
+) -> None:
     try:
         run_steps(steps, ctx)
     except json.JSONDecodeError as exc:

@@ -4,7 +4,9 @@ from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
 from holon_coherence.proxy.steps.base import (
     ErrorPolicy,
     Outcome,
+    ProxyAddon,
     RequestContext,
+    RequestInterceptor,
     ResponseContext,
     StepSpec,
     run_guarded,
@@ -35,7 +37,9 @@ __all__ = [
     "SUCCESS_POLICY",
     "ErrorPolicy",
     "Outcome",
+    "ProxyAddon",
     "RequestContext",
+    "RequestInterceptor",
     "ResponseContext",
     "StepSpec",
     "log_failure",
@@ -43,7 +47,7 @@ __all__ = [
     "run_steps",
 ]
 
-REQUEST_PRELUDE: tuple[StepSpec, ...] = (
+REQUEST_PRELUDE: tuple[StepSpec[RequestContext], ...] = (
     StepSpec("serve_dashboard", serve_dashboard),
     StepSpec("route_local_target", route_local_target),
     StepSpec("parse_request_body", parse_request_body),
@@ -51,7 +55,7 @@ REQUEST_PRELUDE: tuple[StepSpec, ...] = (
     StepSpec("adapt_local_protocol", adapt_local_protocol),
 )
 
-REQUEST_GUARDED: tuple[StepSpec, ...] = (
+REQUEST_GUARDED: tuple[StepSpec[RequestContext], ...] = (
     StepSpec("snapshot_request", snapshot_request),
     StepSpec("passthrough_payload", passthrough_payload, mode="passive"),
     StepSpec("clean_payload", clean_payload, mode="active"),
@@ -64,7 +68,7 @@ REQUEST_POLICY = ErrorPolicy(
     exception_level="exception",
 )
 
-RESPONSE_SUCCESS: tuple[StepSpec, ...] = (
+RESPONSE_SUCCESS: tuple[StepSpec[ResponseContext], ...] = (
     StepSpec("load_request", load_request),
     StepSpec("load_response", load_response),
     StepSpec("require_payloads", require_payloads),
@@ -82,7 +86,7 @@ SUCCESS_POLICY = ErrorPolicy(
     exception_level="exception",
 )
 
-RESPONSE_FAILURE: tuple[StepSpec, ...] = (StepSpec("record_failure", record_failure),)
+RESPONSE_FAILURE: tuple[StepSpec[ResponseContext], ...] = (StepSpec("record_failure", record_failure),)
 
 FAILURE_POLICY = ErrorPolicy(
     json_message=None,
