@@ -219,7 +219,7 @@ jobs:
             echo "::notice::No pending ledger changes to promote."
             exit 0
           fi
-          branch="holon-ledger-promote/run-${GITHUB_RUN_ID}"
+          branch="holon-ledger-promote/run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git switch -c "${branch}"
           git config user.name "holon-ledger-bot"
           git config user.email "holon-ledger-bot@users.noreply.github.com"

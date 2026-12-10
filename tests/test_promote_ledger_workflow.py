@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_REL_PATH = ".github/workflows/promote-ledger.yml"
 WORKFLOW_PATH = REPO_ROOT / WORKFLOW_REL_PATH
 
-BOT_BRANCH = "holon-ledger-promote/run-42"
+BOT_BRANCH = "holon-ledger-promote/run-42-1"
 TOKEN_IF = "env.HOLON_LEDGER_BOT_TOKEN != ''"
 NO_OPEN_PROMOTION_IF = "steps.open-promotion.outputs.open == 'false'"
 GH_TOKEN_ENV = "${{ env.HOLON_LEDGER_BOT_TOKEN }}"
@@ -115,6 +115,7 @@ def _fake_gh(tmp_path: Path, heads: str = "") -> dict[str, str]:
         "GH_HEADS": heads,
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "GITHUB_REPOSITORY": "owner/repo",
+        "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_RUN_ID": "42",
         "HOLON_LEDGER_BOT_TOKEN": "test-token",
     }
