@@ -27,6 +27,7 @@ def passthrough_payload(ctx: RequestContext) -> Outcome:
 
 
 def _intercept(interceptor: RequestInterceptor, url: str, data: Any) -> tuple[Any, Any, Any]:
+    # why: Protocol is not runtime-enforced; legacy interceptors with only intercept_request must still work
     if hasattr(interceptor, "intercept_request_with_stats"):
         return interceptor.intercept_request_with_stats(url, data)
     cleaned_data, cached_resp = interceptor.intercept_request(url, data)

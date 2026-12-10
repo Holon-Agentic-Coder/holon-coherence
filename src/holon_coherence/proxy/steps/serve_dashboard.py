@@ -159,6 +159,7 @@ def _mode_post(ctx: RequestContext) -> None:
 def _mode_get(ctx: RequestContext) -> None:
     addon = ctx.addon
     default_passive = addon.default_passive
+    # why: an unset (None) default_passive must defer to the env passive-monitoring flag at request time
     is_passive = default_passive if isinstance(default_passive, bool) else is_passive_monitoring()
     current_mode = "baseline" if is_passive else "optimized"
     _json_response(ctx.flow, 200, {"mode": current_mode, "wire_log_dir": addon.wire_log_dir})
