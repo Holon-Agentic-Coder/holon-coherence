@@ -13,18 +13,11 @@ from holon_coherence.commands.agents import build_agent_env
 from holon_coherence.commands.docker_ops import (
     CONTAINER_NAME,
 )
+from holon_coherence.commands.local_llm_route import probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, merge_no_proxy_values
-from holon_coherence.commands.start import (
-    _resolve_start_local_llm,
-    container_host_local_spec,
-    docker_host_alias_args,
-    ensure_proxy_running,
-    host_local_container_args,
-    host_local_covered,
-    plan_local_llm_route,
-    probe_host_local_reachable,
-    report_local_llm_route,
-)
+from holon_coherence.commands.start import _resolve_start_local_llm, ensure_proxy_running, plan_local_llm_route
+from holon_coherence.container.docker_probe import container_host_local_spec, host_local_covered
+from holon_coherence.container.docker_run_args import docker_host_alias_args, host_local_container_args
 from holon_coherence.container.lifecycle import PORT_RELEASE_TIMEOUT_SECONDS, ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
 from tests.recorder import Recorder
@@ -252,7 +245,7 @@ class TestProbeHostLocalReachable:
         assert run.calls[-1][0][0][2] == "custom-container"
 
     def test_container_gateway_probe_filters_loopback_and_bracket_strips(self) -> None:
-        from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
+        from holon_coherence.commands.local_llm_route import _CONTAINER_GATEWAY_PROBE
 
         assert "strip('[]')" in _CONTAINER_GATEWAY_PROBE
         assert "127." in _CONTAINER_GATEWAY_PROBE
@@ -262,7 +255,7 @@ class TestProbeHostLocalReachable:
         assert "no non-loopback gateway IP found" in _CONTAINER_GATEWAY_PROBE
 
     def test_container_gateway_probe_handles_gaierror(self) -> None:
-        from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
+        from holon_coherence.commands.local_llm_route import _CONTAINER_GATEWAY_PROBE
 
         wrapper = (
             "import sys, socket\n"
@@ -276,7 +269,7 @@ class TestProbeHostLocalReachable:
         assert "gateway name does not resolve" in res.stderr
 
     def test_container_gateway_probe_iterates_and_connects(self) -> None:
-        from holon_coherence.cli import _CONTAINER_GATEWAY_PROBE
+        from holon_coherence.commands.local_llm_route import _CONTAINER_GATEWAY_PROBE
 
         wrapper = (
             "import sys, socket\n"

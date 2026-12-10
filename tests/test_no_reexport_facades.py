@@ -8,90 +8,46 @@ from pathlib import Path
 from types import MappingProxyType
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "src" / "holon_coherence"
+REPO_DIR = PACKAGE_DIR.parents[1]
 PACKAGE_ROOT = "holon_coherence"
 
 
 class Reason(enum.Enum):
     PACKAGE_ROOT_PUBLIC_API = "lazy package-root public API"
-    UNDER_CONCURRENT_CHANGE = "module under concurrent change in open work"
     BUDGET_OVERRIDE_PINNED = "module path pinned by its budget override"
-    IMPORTED_BY_HELD_FILE = "imported through this module by a file under concurrent change"
+    MAINTAINER_RESERVED = "maintainer-reserved file reads the name through this path"
+    MITMPROXY_SCRIPT_ENTRY = "mitmproxy reads addons from the script it loads"
+    BUILDS_OWN_STEP_PIPELINES = "package imports the steps it composes into pipelines"
 
 
-_HELD = Reason.IMPORTED_BY_HELD_FILE
-
-
-def _names(module: str, *names: str) -> dict[tuple[str, str], Reason]:
-    return {(module, name): _HELD for name in names}
-
-
-# why: held entries go once the open work holding their importers merges and imports from the owners.
 MODULE_ALLOWANCE: Mapping[str, Reason] = MappingProxyType(
     {
         PACKAGE_ROOT: Reason.PACKAGE_ROOT_PUBLIC_API,
-        "holon_coherence.commands.ab_test": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.commands.metrics": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.commands.start": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.container.lifecycle": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.mitm_addon": Reason.UNDER_CONCURRENT_CHANGE,
+        "holon_coherence.ab_testing.evaluation": Reason.BUDGET_OVERRIDE_PINNED,
         "holon_coherence.providers.translation": Reason.BUDGET_OVERRIDE_PINNED,
-        "holon_coherence.proxy.addon": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.proxy.scrubbing": Reason.UNDER_CONCURRENT_CHANGE,
-        "holon_coherence.proxy.steps": Reason.UNDER_CONCURRENT_CHANGE,
+        "holon_coherence.proxy.scrubbing": Reason.MAINTAINER_RESERVED,
     }
 )
 
 NAME_ALLOWANCE: Mapping[tuple[str, str], Reason] = MappingProxyType(
-    _names(
-        "holon_coherence.ab_testing.evaluation",
-        "ABComparisonScorecard",
-        "ABRunConfig",
-        "ABTurnMetrics",
-        "AbEvaluation",
-        "AbRun",
-        "_check_structural_parity",
-        "evaluate_offline_ab_run",
-        "evaluate_runs",
-        "load_trace_transactions",
-        "load_transactions_from_path",
-    )
-    | _names("holon_coherence.cli", "_CONTAINER_GATEWAY_PROBE", "is_in_container")
-    | _names(
-        "holon_coherence.commands.docker_ops",
-        "WEB_PASSWORD_ENV_VAR",
-        "get_container_mapped_port",
-        "get_container_name",
-        "get_container_web_token",
-        "is_container_running",
-    )
-    | _names(
-        "holon_coherence.parsers",
-        "TokenCounts",
-        "estimate_chars",
-        "extract_detailed_token_counts",
-        "extract_sse_cache_read_tokens",
-        "extract_sse_content",
-        "extract_sse_token_counts",
-        "extract_token_counts",
-        "find_nested_key",
-        "safe_int",
-    )
-    | _names("holon_coherence.parsers.tokens", "estimate_chars", "safe_int")
-    | _names("holon_coherence.providers", "resolve_provider")
-    | _names(
-        "holon_coherence.proxy.translation.gemini_openai",
-        "translate_gemini_to_openai_request",
-        "translate_openai_sse_chunk_to_gemini",
-        "translate_openai_to_gemini_response",
-    )
+    {
+        ("holon_coherence.providers", "resolve_provider"): Reason.MAINTAINER_RESERVED,
+        ("holon_coherence.mitm_addon", "addons"): Reason.MITMPROXY_SCRIPT_ENTRY,
+    }
 )
 
 INIT_IMPORT_ALLOWANCE: Mapping[str, Reason] = MappingProxyType(
     {
         PACKAGE_ROOT: Reason.PACKAGE_ROOT_PUBLIC_API,
-        "holon_coherence.parsers": _HELD,
-        "holon_coherence.providers": _HELD,
-        "holon_coherence.proxy.steps": Reason.UNDER_CONCURRENT_CHANGE,
+        "holon_coherence.providers": Reason.MAINTAINER_RESERVED,
+        "holon_coherence.proxy.steps": Reason.BUILDS_OWN_STEP_PIPELINES,
+    }
+)
+
+THROUGH_IMPORT_ALLOWANCE: Mapping[str, Reason] = MappingProxyType(
+    {
+        "src/holon_coherence/hybrid_cache.py": Reason.MAINTAINER_RESERVED,
+        "tests/proxy/test_scrubbing.py": Reason.MAINTAINER_RESERVED,
     }
 )
 
@@ -158,6 +114,35 @@ def reexported_names(module_ast: ast.Module, submodules: frozenset[str]) -> froz
     return frozenset(exported_names(module_ast)) - defined_names(module_ast, submodules)
 
 
+def importable_names(module_ast: ast.Module, submodules: frozenset[str], is_package_root: bool) -> frozenset[str]:
+    lazy = frozenset(exported_names(module_ast)) if is_package_root else frozenset()
+    return defined_names(module_ast, submodules) | lazy
+
+
+def resolve_import_module(node: ast.ImportFrom, importer: str, is_package: bool) -> str | None:
+    if not node.level:
+        return node.module
+    package = importer.split(".") if is_package else importer.split(".")[:-1]
+    if node.level > len(package):
+        return None
+    parts = package[: len(package) - node.level + 1] + ([node.module] if node.module else [])
+    return ".".join(parts) or None
+
+
+def through_imports(
+    tree: ast.Module, importer: str, is_package: bool, importable: Mapping[str, frozenset[str]]
+) -> Iterator[tuple[int, str, str]]:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = resolve_import_module(node, importer, is_package)
+        if module is None or module not in importable:
+            continue
+        for alias in node.names:
+            if alias.name != "*" and alias.name not in importable[module]:
+                yield node.lineno, module, alias.name
+
+
 def package_init_imports(init_ast: ast.Module) -> tuple[ast.stmt, ...]:
     return tuple(
         node
@@ -197,6 +182,55 @@ def _scanned_modules() -> Mapping[str, tuple[Path, ast.Module]]:
     )
 
 
+@cache
+def _importable() -> Mapping[str, frozenset[str]]:
+    return MappingProxyType(
+        {
+            module: importable_names(tree, _submodules(path), module == PACKAGE_ROOT)
+            for module, (path, tree) in _scanned_modules().items()
+        }
+    )
+
+
+def _importer_name(path: Path) -> tuple[str, bool]:
+    base = PACKAGE_DIR.parent if path.is_relative_to(PACKAGE_DIR) else REPO_DIR
+    parts = path.relative_to(base).with_suffix("").parts
+    is_package = parts[-1] == "__init__"
+    return ".".join(parts[:-1] if is_package else parts), is_package
+
+
+@cache
+def _through_imports() -> Mapping[str, tuple[tuple[int, str, str], ...]]:
+    paths = sorted([*PACKAGE_DIR.rglob("*.py"), *(REPO_DIR / "tests").rglob("*.py")])
+    found = {
+        path.relative_to(REPO_DIR).as_posix(): tuple(
+            through_imports(ast.parse(path.read_text(encoding="utf-8")), *_importer_name(path), _importable())
+        )
+        for path in paths
+    }
+    return MappingProxyType({file: hits for file, hits in found.items() if hits})
+
+
+def _import_source(module: str, name: str) -> tuple[str, str] | None:
+    path, tree = _scanned_modules()[module]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            source = resolve_import_module(node, module, path.name == "__init__.py")
+            for alias in node.names:
+                if source is not None and (alias.asname or alias.name) == name:
+                    return source, alias.name
+    return None
+
+
+def owner_of(module: str, name: str) -> str:
+    while module in _importable() and name not in _importable()[module]:
+        source = _import_source(module, name)
+        if source is None:
+            break
+        module, name = source
+    return module
+
+
 def _reexports(module: str) -> frozenset[str]:
     path, tree = _scanned_modules()[module]
     return reexported_names(tree, _submodules(path))
@@ -226,18 +260,39 @@ def test_allowance_entries_are_live_reexports() -> None:
         for module in INIT_IMPORT_ALLOWANCE
         if modules[module][0].name != "__init__.py" or not package_init_imports(modules[module][1])
     ]
+    stale += [
+        f"{file}: no longer imports through a module"
+        for file in THROUGH_IMPORT_ALLOWANCE
+        if file not in _through_imports()
+    ]
     assert not stale, "Remove stale allowance entries:\n" + "\n".join(stale)
 
 
 def test_allowance_reasons_are_from_closed_set() -> None:
-    reasons = [*MODULE_ALLOWANCE.values(), *NAME_ALLOWANCE.values(), *INIT_IMPORT_ALLOWANCE.values()]
+    reasons = [
+        *MODULE_ALLOWANCE.values(),
+        *NAME_ALLOWANCE.values(),
+        *INIT_IMPORT_ALLOWANCE.values(),
+        *THROUGH_IMPORT_ALLOWANCE.values(),
+    ]
     assert all(isinstance(reason, Reason) for reason in reasons)
     assert {reason.name for reason in Reason} == {
         "PACKAGE_ROOT_PUBLIC_API",
-        "UNDER_CONCURRENT_CHANGE",
         "BUDGET_OVERRIDE_PINNED",
-        "IMPORTED_BY_HELD_FILE",
+        "MAINTAINER_RESERVED",
+        "MITMPROXY_SCRIPT_ENTRY",
+        "BUILDS_OWN_STEP_PIPELINES",
     }
+
+
+def test_no_through_imports_outside_allowance() -> None:
+    offenders = [
+        f"{file}:{line} imports {name} from {module}; import it from {owner_of(module, name)}"
+        for file, hits in _through_imports().items()
+        if file not in THROUGH_IMPORT_ALLOWANCE
+        for line, module, name in hits
+    ]
+    assert not offenders, "Import names from the module that defines them:\n" + "\n".join(offenders)
 
 
 def test_package_inits_import_nothing_outside_allowance() -> None:
@@ -276,3 +331,35 @@ def test_scanner_tells_defined_from_imported_names() -> None:
     assert len(package_init_imports(tree)) == 2
     assert not has_module_getattr(tree)
     assert has_module_getattr(ast.parse("def __getattr__(name): pass\n"))
+
+
+def test_through_import_resolver_handles_absolute_and_relative_imports() -> None:
+    importable = {
+        "pkg": frozenset({"a", "b", "sub"}),
+        "pkg.a": frozenset({"x"}),
+        "pkg.b": frozenset({"y"}),
+        "pkg.sub": frozenset({"c"}),
+        "pkg.sub.c": frozenset({"z"}),
+    }
+
+    def hits(source: str, importer: str, is_package: bool = False) -> list[tuple[int, str, str]]:
+        return list(through_imports(ast.parse(source), importer, is_package, importable))
+
+    assert hits("from pkg.b import x\n", "tests.t") == [(1, "pkg.b", "x")]
+    assert hits("from pkg.a import x\nfrom pkg import a, sub\nfrom other import x\n", "tests.t") == []
+    assert hits("from .a import x\n", "pkg.b") == []
+    assert hits("from .b import x\n", "pkg.a") == [(1, "pkg.b", "x")]
+    assert hits("from ..a import x\nfrom ..b import x\n", "pkg.sub.c") == [(2, "pkg.b", "x")]
+    assert hits("from . import c\nfrom .. import a\n", "pkg.sub", is_package=True) == []
+    assert hits("def f():\n    from pkg.b import x\n", "tests.t") == [(2, "pkg.b", "x")]
+    assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=4), "pkg.sub.c", False) is None
+    assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=3), "pkg.sub.c", False) is None
+    assert resolve_import_module(ast.ImportFrom(module="a", names=[], level=2), "pkg.sub.c", False) == "pkg.a"
+
+
+def test_package_root_lazy_names_are_importable() -> None:
+    lazy_root = ast.parse("__all__ = ['Lazy']\ndef __getattr__(name): pass\n")
+
+    assert "Lazy" in importable_names(lazy_root, frozenset(), is_package_root=True)
+    assert "Lazy" not in importable_names(lazy_root, frozenset(), is_package_root=False)
+    assert "MITMProxyInterceptor" in _importable()[PACKAGE_ROOT]

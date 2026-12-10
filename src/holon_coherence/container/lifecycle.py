@@ -14,7 +14,6 @@ from typing import NoReturn
 from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_CA_PEM_FILENAME, generate_root_ca
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.container.docker_probe import (
-    CONTAINER_PROXY_PORT,
     DOCKER_CMD_TIMEOUT_SECONDS,
     check_docker_daemon,
     container_host_local_spec,
@@ -25,60 +24,25 @@ from holon_coherence.container.docker_probe import (
     is_port_in_use,
 )
 from holon_coherence.container.docker_run_args import (
-    DEFAULT_IMAGE,
-    DEFAULT_WEB_PORT,
-    PRIVATE_CA_KEY_FILENAMES,
-    PRIVATE_DIR_MODE,
-    PRIVATE_FILE_MODE,
     ProxyLifecycleConfig,
     _build_docker_run_args,
     _harden_ca_key_files,
     _mount_dirs,
     _prepare_proxy_directories,
-    docker_host_alias_args,
-    host_local_container_args,
-    is_start_passive,
 )
 from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
-from holon_coherence.settings import DEFAULT_CONTAINER_NAME, DEFAULT_PROXY_PORT, CoherenceSettings, in_container
+from holon_coherence.settings import DEFAULT_CONTAINER_NAME, in_container
 
 __all__ = [
-    "CONTAINER_PROXY_PORT",
-    "DEFAULT_CONTAINER_NAME",
-    "DEFAULT_IMAGE",
-    "DEFAULT_PROXY_PORT",
-    "DEFAULT_WEB_PORT",
-    "DOCKER_CMD_TIMEOUT_SECONDS",
-    "MITMPROXY_CA_CERT_FILENAME",
-    "MITMPROXY_CA_PEM_FILENAME",
     "PORT_RELEASE_TIMEOUT_SECONDS",
-    "PRIVATE_CA_KEY_FILENAMES",
-    "PRIVATE_DIR_MODE",
-    "PRIVATE_FILE_MODE",
     "PROXY_POLL_INTERVAL_SECONDS",
     "PROXY_READY_TIMEOUT_SECONDS",
-    "CoherenceSettings",
     "ProxyLifecycle",
-    "ProxyLifecycleConfig",
-    "_build_docker_run_args",
-    "check_docker_daemon",
-    "container_host_local_spec",
-    "docker_host_alias_args",
-    "ensure_docker_image",
     "find_available_port",
-    "generate_root_ca",
-    "get_container_name",
-    "host_local_container_args",
-    "host_local_covered",
-    "in_container",
-    "is_container_bound_to_port",
-    "is_container_running",
     "is_in_container",
-    "is_port_in_use",
-    "is_start_passive",
     "require_docker_daemon",
 ]
 

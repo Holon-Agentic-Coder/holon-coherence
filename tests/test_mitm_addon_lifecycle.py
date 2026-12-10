@@ -8,13 +8,10 @@ from typing import Any, cast
 
 import pytest
 
-from holon_coherence.mitm_addon import (
-    _MAX_SSE_BUFFER_BYTES,
-    MitmproxyAddon,
-    MITMProxyInterceptor,
-    flush_wire_logs,
-)
 from holon_coherence.payload_cleaner import CleaningResult
+from holon_coherence.proxy.addon import MitmproxyAddon, MITMProxyInterceptor
+from holon_coherence.proxy.steps.sse_tap import _MAX_SSE_BUFFER_BYTES
+from holon_coherence.proxy.wire_log import flush_wire_logs
 
 CACHE_FAILURES = [
     sqlite3.OperationalError("db locked"),

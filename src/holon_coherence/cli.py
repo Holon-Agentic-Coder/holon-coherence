@@ -9,8 +9,6 @@ from holon_coherence.commands.agent_flags import RunnerFlags, extract_runner_fla
 from holon_coherence.commands.agent_help import _print_agent_help, _print_run_agent_help
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
 from holon_coherence.commands.agents import AgentRunOptions, run_agent
-from holon_coherence.commands.local_llm_route import _CONTAINER_GATEWAY_PROBE
-from holon_coherence.container.lifecycle import is_in_container
 
 COMMAND_MODULES = (
     start,
@@ -24,8 +22,7 @@ COMMAND_MODULES = (
     agents,
 )
 
-# why: open work still imports these two from cli; they go once it imports from the owners.
-__all__ = ["COMMAND_MODULES", "_CONTAINER_GATEWAY_PROBE", "build_parser", "is_in_container", "main"]
+__all__ = ["COMMAND_MODULES", "build_parser", "main"]
 
 
 def build_parser() -> argparse.ArgumentParser:

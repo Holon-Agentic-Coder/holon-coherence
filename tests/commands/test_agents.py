@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.agent_flags import extract_runner_flags
+from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
 from holon_coherence.commands.agents import (
-    SUPPORTED_AGENTS,
     _resolve_agent_port,
     build_agent_env,
-    extract_runner_flags,
     handle,
     register,
     resolve_agent_binary,

@@ -28,7 +28,7 @@ __all__ = [
 _MODULE_BY_PUBLIC_NAME = {
     "HybridCacheStore": "holon_coherence.hybrid_cache",
     "JSONContextCleaner": "holon_coherence.payload_cleaner",
-    "MITMProxyInterceptor": "holon_coherence.mitm_addon",
+    "MITMProxyInterceptor": "holon_coherence.proxy.addon",
     "OpenBrainMemory": "holon_coherence.experimental.openbrain_memory",
     "RAGCodebaseIndexer": "holon_coherence.experimental.rag_indexer",
     "RingerOrchestrator": "holon_coherence.experimental.ringer_orchestrator",

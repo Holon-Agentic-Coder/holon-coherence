@@ -141,7 +141,8 @@ def test_ringer_orchestrator_dynamic_env_resolution(monkeypatch: pytest.MonkeyPa
 
 
 def test_cli_parser_and_run() -> None:
-    from holon_coherence.cli import is_in_container, main
+    from holon_coherence.cli import main
+    from holon_coherence.container.lifecycle import is_in_container
 
     assert isinstance(is_in_container(), bool)
 
@@ -226,7 +227,7 @@ def test_hybrid_cache_permissions() -> None:
 
 
 def test_mitm_wire_log_permissions() -> None:
-    from holon_coherence.mitm_addon import _write_transaction_sync
+    from holon_coherence.proxy.wire_log import _write_transaction_sync
 
     with tempfile.TemporaryDirectory() as tmpdir:
         wire_dir = os.path.join(tmpdir, "wire_logs_sub")
@@ -246,7 +247,7 @@ def test_mitm_wire_log_permissions() -> None:
 
 
 def test_secret_redaction() -> None:
-    from holon_coherence.mitm_addon import scrub_headers, scrub_payload
+    from holon_coherence.scrubbing import scrub_headers, scrub_payload
 
     payload_with_secrets = {
         "auth": "secret_auth_token_xyz",
@@ -300,7 +301,7 @@ def test_secret_redaction() -> None:
 
 
 def test_active_optimization_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    from holon_coherence.mitm_addon import is_passive_monitoring
+    from holon_coherence.proxy.wire_log import is_passive_monitoring
 
     with monkeypatch.context() as mp:
         _clear_env(mp)

@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from holon_coherence.mitm_addon import MitmproxyAddon, MITMProxyInterceptor, flush_wire_logs
+from holon_coherence.proxy.addon import MitmproxyAddon, MITMProxyInterceptor
+from holon_coherence.proxy.wire_log import flush_wire_logs
 
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "addon_parity_golden.json"
 

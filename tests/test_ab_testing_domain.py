@@ -8,13 +8,10 @@ from typing import Any, cast
 import pytest
 
 from holon_coherence.ab_testing import evaluation
-from holon_coherence.ab_testing.evaluation import (
-    _check_structural_parity,
-    evaluate_offline_ab_run,
-    evaluate_runs,
-    load_trace_transactions,
-    load_transactions_from_path,
-)
+from holon_coherence.ab_testing.offline_replay import evaluate_offline_ab_run
+from holon_coherence.ab_testing.paired_runs import evaluate_runs
+from holon_coherence.ab_testing.parity import _check_structural_parity
+from holon_coherence.ab_testing.trace_loading import load_trace_transactions, load_transactions_from_path
 from holon_coherence.payload_cleaner import JSONContextCleaner
 
 

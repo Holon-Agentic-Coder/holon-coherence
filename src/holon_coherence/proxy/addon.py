@@ -13,7 +13,6 @@ except ImportError:
 
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
-    in_container,
     resolve_gateway_address,
     rewrite_connection,
     targets_from_env,
@@ -30,14 +29,10 @@ from holon_coherence.proxy.steps import (
     RESPONSE_FAILURE,
     RESPONSE_SUCCESS,
     SUCCESS_POLICY,
-    Outcome,
-    RequestContext,
-    ResponseContext,
-    log_failure,
-    run_guarded,
-    run_steps,
 )
-from holon_coherence.proxy.steps.sse_tap import _MAX_SSE_BUFFER_BYTES, install_sse_tap, response_content_type
+from holon_coherence.proxy.steps.base import Outcome, RequestContext, ResponseContext, run_guarded, run_steps
+from holon_coherence.proxy.steps.record_metrics import log_failure
+from holon_coherence.proxy.steps.sse_tap import install_sse_tap, response_content_type
 from holon_coherence.proxy.steps.wire_record import WireTransaction, build_wire_record
 from holon_coherence.proxy.wire_log import (
     WIRE_LOG_DIR,
@@ -47,11 +42,10 @@ from holon_coherence.proxy.wire_log import (
     log_telemetry,
     shutdown_wire_logs,
 )
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import CoherenceSettings, in_container
 
 __all__ = [
     "DEFAULT_PROXY_LISTEN_PORT",
-    "_MAX_SSE_BUFFER_BYTES",
     "MITMProxyInterceptor",
     "MitmproxyAddon",
     "addons",

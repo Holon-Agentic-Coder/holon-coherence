@@ -5,7 +5,6 @@ from typing import Any
 
 import pytest
 
-import holon_coherence.host_local as host_local_mod
 import holon_coherence.settings as settings_mod
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
@@ -519,15 +518,12 @@ class TestDetectHostAddresses:
 
 
 class TestInContainer:
-    def test_in_container_is_the_shared_settings_implementation(self) -> None:
-        assert host_local_mod.in_container is settings_mod.in_container
-
     def test_in_container_follows_marker_and_env_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         marker = tmp_path / ".dockerenv"
         monkeypatch.setattr("holon_coherence.settings.DOCKERENV_PATH", str(marker))
         monkeypatch.setenv("HOLON_IN_CONTAINER", "1")
-        assert host_local_mod.in_container() is True
+        assert settings_mod.in_container() is True
         monkeypatch.delenv("HOLON_IN_CONTAINER")
-        assert host_local_mod.in_container() is False
+        assert settings_mod.in_container() is False
         marker.touch()
-        assert host_local_mod.in_container() is True
+        assert settings_mod.in_container() is True

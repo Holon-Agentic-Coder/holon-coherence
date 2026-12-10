@@ -13,18 +13,13 @@ from typing import NoReturn
 
 import pytest
 
+from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_CA_PEM_FILENAME
 from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.start import ensure_proxy_running, wait_for_proxy_ready
-from holon_coherence.container.lifecycle import (
-    MITMPROXY_CA_CERT_FILENAME,
-    MITMPROXY_CA_PEM_FILENAME,
-    ProxyLifecycle,
-    ProxyLifecycleConfig,
-    get_container_name,
-    is_in_container,
-    is_start_passive,
-)
+from holon_coherence.container.docker_probe import get_container_name
+from holon_coherence.container.docker_run_args import ProxyLifecycleConfig, is_start_passive
+from holon_coherence.container.lifecycle import ProxyLifecycle, is_in_container
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
 from holon_coherence.settings import CoherenceSettings
 from tests.recorder import Recorder
@@ -215,7 +210,7 @@ class TestProxyLifecycleStart:
         assert docker_cmd[-4:] == ["holon-coherence:latest", "start", "--port", "8080"]
 
     def test_docker_run_passes_host_uid_gid_on_linux(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from holon_coherence.container.lifecycle import _build_docker_run_args
+        from holon_coherence.container.docker_run_args import _build_docker_run_args
 
         config = _config(tmp_path)
         monkeypatch.setattr(sys, "platform", "linux")
@@ -227,7 +222,7 @@ class TestProxyLifecycleStart:
         assert "HOME=/home/mitmproxy" in cmd
 
     def test_docker_run_omits_user_flag_on_non_linux(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from holon_coherence.container.lifecycle import _build_docker_run_args
+        from holon_coherence.container.docker_run_args import _build_docker_run_args
 
         config = _config(tmp_path)
         with monkeypatch.context() as scoped:

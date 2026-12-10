@@ -6,13 +6,10 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.ab_testing.offline_replay import evaluate_offline_ab_run
+from holon_coherence.ab_testing.paired_runs import evaluate_runs
+from holon_coherence.ab_testing.trace_loading import load_trace_transactions, load_transactions_from_path
 from holon_coherence.cli import main
-from holon_coherence.commands.ab_test import (
-    evaluate_offline_ab_run,
-    evaluate_runs,
-    load_trace_transactions,
-    load_transactions_from_path,
-)
 
 REPETITIVE_FILE_CONTENT_REPEATS = 30
 LOW_PASSING_REDUCTION_THRESHOLD_PCT = 5.0

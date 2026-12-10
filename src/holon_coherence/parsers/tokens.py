@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from holon_coherence.providers._common import TokenCounts, estimate_chars, safe_int
+from holon_coherence.providers._common import TokenCounts
 from holon_coherence.providers.registry import get_provider
 
 logger = logging.getLogger(__name__)
@@ -30,8 +30,6 @@ def extract_detailed_token_counts(
 
 
 __all__ = [
-    "estimate_chars",
     "extract_detailed_token_counts",
     "extract_token_counts",
-    "safe_int",
 ]
