@@ -119,7 +119,7 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:
     finally:
         restore_handlers(old_handlers)
 
-    returncode = proc.returncode
+    returncode: int | None = proc.returncode
     if returncode is not None and returncode < 0:
         return 128 + abs(returncode)
     return returncode if returncode is not None else 0
@@ -152,7 +152,7 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    run_parser = subparsers.add_parser(
+    run_parser: argparse.ArgumentParser = subparsers.add_parser(
         "run",
         help="Run a command with inline proxy properties (avoids terminal session contamination)",
     )

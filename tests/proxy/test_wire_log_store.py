@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from holon_coherence import file_modes
 from holon_coherence.proxy import wire_log_store
 from holon_coherence.proxy.wire_log_store import (
     MAX_TRANSACTIONS_JSONL_BYTES,
@@ -65,8 +64,14 @@ def test_retention_limits_are_the_fixed_module_constants() -> None:
 
 
 def test_owner_only_modes_come_from_file_modes() -> None:
-    assert wire_log_store.OWNER_ONLY_DIR_MODE is file_modes.OWNER_ONLY_DIR_MODE
-    assert wire_log_store.OWNER_ONLY_FILE_MODE is file_modes.OWNER_ONLY_FILE_MODE
+    tree = ast.parse(Path(wire_log_store.__file__).read_text(encoding="utf-8"))
+    imported_names = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "holon_coherence.file_modes"
+        for alias in node.names
+    }
+    assert {"OWNER_ONLY_DIR_MODE", "OWNER_ONLY_FILE_MODE"} <= imported_names
 
 
 def test_store_never_reads_limits_from_environment_or_settings() -> None:
@@ -232,7 +237,7 @@ def test_failed_turn_file_write_leaves_no_partial_files(
     def failing_dump(*args: Any, **kwargs: Any) -> None:
         raise ValueError("unserialisable record")
 
-    monkeypatch.setattr(wire_log_store.json, "dump", failing_dump)
+    monkeypatch.setattr(json, "dump", failing_dump)
     with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
         persist_transaction({"turn_id": 1, "flow_id": "broken"}, str(tmp_path))
 
@@ -250,7 +255,7 @@ def test_prune_failure_is_logged_and_swallowed_and_rotation_still_runs(
     def denied_unlink(path: str, *args: Any, **kwargs: Any) -> None:
         raise PermissionError(f"unlink denied: {path}")
 
-    monkeypatch.setattr(wire_log_store.os, "unlink", denied_unlink)
+    monkeypatch.setattr(os, "unlink", denied_unlink)
     with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
         persist_transaction(record, str(tmp_path))
     monkeypatch.undo()
@@ -275,7 +280,7 @@ def test_rotation_failure_is_logged_and_swallowed_and_pruning_still_runs(
             raise PermissionError("rotation denied")
         real_replace(src, dst, *args, **kwargs)
 
-    monkeypatch.setattr(wire_log_store.os, "replace", replace_refusing_backup)
+    monkeypatch.setattr(os, "replace", replace_refusing_backup)
     with caplog.at_level(logging.WARNING, logger=STORE_LOGGER):
         persist_transaction(record, str(tmp_path))
     monkeypatch.undo()
@@ -312,13 +317,13 @@ def _failing_dump(exc: Exception) -> Any:
 def test_failed_turn_write_reraises_and_leaves_no_temp_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
 ) -> None:
-    monkeypatch.setattr(wire_log_store.json, "dump", _failing_dump(exc))
+    monkeypatch.setattr(json, "dump", _failing_dump(exc))
     with pytest.raises(type(exc)):
         wire_log_store._write_turn_file({"turn_id": 1}, str(tmp_path / "turn_1.json"))
     assert list(tmp_path.iterdir()) == []
 
 
 def test_unexpected_turn_write_error_propagates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(wire_log_store.json, "dump", _failing_dump(RuntimeError("bug")))
+    monkeypatch.setattr(json, "dump", _failing_dump(RuntimeError("bug")))
     with pytest.raises(RuntimeError):
         wire_log_store._write_turn_file({"turn_id": 1}, str(tmp_path / "turn_1.json"))

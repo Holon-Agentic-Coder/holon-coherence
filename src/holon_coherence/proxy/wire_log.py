@@ -4,6 +4,7 @@ import atexit
 import concurrent.futures
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 try:
@@ -87,13 +88,13 @@ def is_flow_passive(flow: Any, default_passive: bool | None = None) -> bool:
 
 
 _wire_log_executor: concurrent.futures.ThreadPoolExecutor | None = None
-_pending_wire_log_futures: set[concurrent.futures.Future] = set()
+_pending_wire_log_futures: set[concurrent.futures.Future[None]] = set()
 _wire_log_lock = threading.RLock()
 _dropped_wire_log_count = 0
 
 
-def _completed_future() -> concurrent.futures.Future:
-    future: concurrent.futures.Future = concurrent.futures.Future()
+def _completed_future() -> concurrent.futures.Future[None]:
+    future: concurrent.futures.Future[None] = concurrent.futures.Future()
     future.set_result(None)
     return future
 
@@ -125,7 +126,7 @@ def _write_transaction_sync(record: dict[str, Any], wire_log_dir: str) -> None:
     persist_transaction(record, wire_log_dir)
 
 
-def dump_wire_transaction(record: dict[str, Any], wire_log_dir: str | None = None) -> concurrent.futures.Future:
+def dump_wire_transaction(record: dict[str, Any], wire_log_dir: str | None = None) -> concurrent.futures.Future[None]:
     global _dropped_wire_log_count
     target_dir = wire_log_dir or CoherenceSettings.from_env().wire_log_dir_override or WIRE_LOG_DIR
     if not is_wire_logging_enabled() or not target_dir:
@@ -142,7 +143,7 @@ def dump_wire_transaction(record: dict[str, Any], wire_log_dir: str | None = Non
     return future
 
 
-def _discard_pending_future(future: concurrent.futures.Future) -> None:
+def _discard_pending_future(future: concurrent.futures.Future[None]) -> None:
     with _wire_log_lock:
         _pending_wire_log_futures.discard(future)
 
@@ -172,7 +173,8 @@ atexit.register(shutdown_wire_logs)
 def log_telemetry(msg: str) -> None:
     if ctx and hasattr(ctx, "log") and hasattr(ctx.log, "info"):
         try:
-            ctx.log.info(msg)
+            info: Callable[[str], None] = ctx.log.info
+            info(msg)
             return
         except (AttributeError, RuntimeError, TypeError, OSError) as exc:
             logger.debug("mitmproxy ctx.log.info failed, falling back to stdlib logger: %s", exc)

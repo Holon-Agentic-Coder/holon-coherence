@@ -92,7 +92,8 @@ def deduplicate_gemini_contents(
 
 
 def _is_clean_gemini_user_message(turn: dict[str, Any]) -> bool:
-    return isinstance(turn, dict) and turn.get("role", "user") == "user"
+    clean: bool = isinstance(turn, dict) and turn.get("role", "user") == "user"
+    return clean
 
 
 def _find_gemini_suffix_idx(contents: list[dict[str, Any]], recent_turns_to_keep: int) -> int | None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -50,7 +51,7 @@ def test_certifi_missing_logs_and_falls_back_to_system_paths(
     bundle.write_text("cert", encoding="utf-8")
     for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
         monkeypatch.delenv(env_var, raising=False)
-    monkeypatch.setattr(ca.ssl, "get_default_verify_paths", lambda: SimpleNamespace(cafile=None))
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: SimpleNamespace(cafile=None))
     monkeypatch.setitem(sys.modules, "certifi", None)
     monkeypatch.setattr(ca, "SYSTEM_CA_BUNDLE_CANDIDATE_PATHS", (str(tmp_path / "missing.pem"), str(bundle)))
 

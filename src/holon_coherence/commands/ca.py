@@ -137,7 +137,9 @@ def handle(args: Any) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    ca_parser = subparsers.add_parser("init-ca", help="Bootstrap self-signed Root CA certificates")
+    ca_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "init-ca", help="Bootstrap self-signed Root CA certificates"
+    )
     ca_parser.add_argument("--output-dir", default=os.path.expanduser("~/.holon/proxy-ca"), help="Target CA directory")
     ca_parser.set_defaults(handler=handle)
     return ca_parser
