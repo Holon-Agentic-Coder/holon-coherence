@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
+from typing import IO, Any
 
 import pytest
 
@@ -65,22 +66,22 @@ class TestWebTokenHelpers:
         real_open = open
 
         class _TrackingWriter:
-            def __init__(self, inner: object) -> None:
+            def __init__(self, inner: IO[str]) -> None:
                 self._inner = inner
 
             def fileno(self) -> int:
-                return self._inner.fileno()  # type: ignore[attr-defined]
+                return self._inner.fileno()
 
             def write(self, data: str) -> int:
                 events.append(("write", target.stat().st_mode & 0o777))
-                return self._inner.write(data)  # type: ignore[attr-defined]
+                return self._inner.write(data)
 
             def __enter__(self) -> _TrackingWriter:
-                self._inner.__enter__()  # type: ignore[attr-defined]
+                self._inner.__enter__()
                 return self
 
-            def __exit__(self, *args: object) -> None:
-                self._inner.__exit__(*args)  # type: ignore[attr-defined]
+            def __exit__(self, *args: Any) -> None:
+                self._inner.__exit__(*args)
 
         def tracking_open(file: object, *args: object, **kwargs: object) -> object:
             return _TrackingWriter(real_open(file, *args, **kwargs))  # type: ignore[call-overload]
@@ -270,7 +271,7 @@ class TestWebTokenAndDashboardAuth:
         config_path = tmp_path / ".mitmproxy" / "config.yaml"
         observed: dict[str, object] = {}
 
-        def fake_run(cmd, *args, **kwargs):
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> SimpleNamespace:
             launched.append(list(cmd))
             observed["mode"] = config_path.stat().st_mode & 0o777
             observed["content"] = config_path.read_text(encoding="utf-8")
@@ -294,7 +295,7 @@ class TestWebTokenAndDashboardAuth:
         observed: dict[str, object] = {}
         run_calls: list[list[str]] = []
 
-        def fake_run(cmd, *args, **kwargs):
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> SimpleNamespace:
             run_calls.append(list(cmd))
             if cmd[:2] == ["docker", "run"]:
                 observed["cmd"] = list(cmd)

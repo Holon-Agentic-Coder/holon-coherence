@@ -4,6 +4,8 @@ import pty
 import re
 import shutil
 import subprocess
+from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 
@@ -28,7 +30,7 @@ exit 0
 PRUNE_GUARD_RE = re.compile(r'CONDA_PRUNE_FLAG="";\s*if \[ "([^"]*)" = "1" \] \|\| \[ "([^"]*)" = "true" \]')
 
 
-def _shell_supports_timed_read():
+def _shell_supports_timed_read() -> bool:
     probe = subprocess.run(
         # why: feed a complete line, because bash's read also exits non-zero on an empty EOF;
         # why: only an unsupported -t may fail this probe
@@ -48,7 +50,7 @@ requires_timed_read = pytest.mark.skipif(
 )
 
 
-def _minimal_env(**overrides):
+def _minimal_env(**overrides: str | None) -> dict[str, str]:
     env = {
         "PATH": "/bin:/usr/bin:/usr/local/bin",
         "HOME": os.environ.get("HOME", "/"),
@@ -67,7 +69,9 @@ def _minimal_env(**overrides):
     return env
 
 
-def _create_conda_env_dry_run(make_vars=None, env_vars=None):
+def _create_conda_env_dry_run(
+    make_vars: Mapping[str, str] | None = None, env_vars: Mapping[str, str | None] | None = None
+) -> subprocess.CompletedProcess[str]:
     command = ["make", "-n", "create-conda-env"]
     command += [f"{name}={value}" for name, value in (make_vars or {}).items()]
     return subprocess.run(
@@ -80,8 +84,9 @@ def _create_conda_env_dry_run(make_vars=None, env_vars=None):
     )
 
 
-def _join_continuation_lines(stdout):
-    commands, buffered = [], ""
+def _join_continuation_lines(stdout: str) -> list[str]:
+    commands: list[str] = []
+    buffered = ""
     for line in stdout.splitlines():
         if line.endswith("\\"):
             buffered += line[:-1] + " "
@@ -93,7 +98,9 @@ def _join_continuation_lines(stdout):
     return commands
 
 
-def _create_conda_env_recipe(make_vars=None, env_vars=None):
+def _create_conda_env_recipe(
+    make_vars: Mapping[str, str] | None = None, env_vars: Mapping[str, str | None] | None = None
+) -> tuple[str, str]:
     result = _create_conda_env_dry_run(make_vars=make_vars, env_vars=env_vars)
     assert result.returncode == 0, result.stderr
     recipes = [command for command in _join_continuation_lines(result.stdout) if "CHOSEN_ENV=" in command]
@@ -101,7 +108,9 @@ def _create_conda_env_recipe(make_vars=None, env_vars=None):
     return result.stdout, recipes[0]
 
 
-def _stub_conda_run_env(tmp_path, existing_envs=(), env_extra=None):
+def _stub_conda_run_env(
+    tmp_path: Path, existing_envs: tuple[str, ...] = (), env_extra: Mapping[str, str] | None = None
+) -> tuple[dict[str, str], Path]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     stub = bin_dir / "conda"
@@ -132,11 +141,17 @@ def _stub_conda_run_env(tmp_path, existing_envs=(), env_extra=None):
     return run_env, call_log
 
 
-def _recorded_calls(call_log):
+def _recorded_calls(call_log: Path) -> list[str]:
     return [line for line in call_log.read_text().splitlines() if line.strip()]
 
 
-def _run_recipe_against_stub_conda(tmp_path, recipe, existing_envs=(), env_extra=None, expect_success=True):
+def _run_recipe_against_stub_conda(
+    tmp_path: Path,
+    recipe: str,
+    existing_envs: tuple[str, ...] = (),
+    env_extra: Mapping[str, str] | None = None,
+    expect_success: bool = True,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     run_env, call_log = _stub_conda_run_env(tmp_path, existing_envs, env_extra)
 
     result = subprocess.run(
@@ -156,8 +171,14 @@ def _run_recipe_against_stub_conda(tmp_path, recipe, existing_envs=(), env_extra
 
 
 def _run_recipe_on_tty(  # noqa: PLR0913
-    tmp_path, recipe, keystrokes=None, existing_envs=(), env_extra=None, timeout=30, shell="/bin/sh"
-):
+    tmp_path: Path,
+    recipe: str,
+    keystrokes: bytes | None = None,
+    existing_envs: tuple[str, ...] = (),
+    env_extra: Mapping[str, str] | None = None,
+    timeout: int = 30,
+    shell: str = "/bin/sh",
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     run_env, call_log = _stub_conda_run_env(tmp_path, existing_envs, env_extra)
     master, slave = pty.openpty()
     try:
@@ -183,7 +204,7 @@ def _run_recipe_on_tty(  # noqa: PLR0913
 # why: the README and Makefile promise that an unanswered prompt is a refusal
 # why: dash is invoked explicitly because macOS /bin/sh is bash
 @pytest.mark.skipif(shutil.which("/bin/dash") is None, reason="dash is not available on this host")
-def test_create_conda_env_refuses_on_a_shell_whose_read_cannot_time_out(tmp_path):
+def test_create_conda_env_refuses_on_a_shell_whose_read_cannot_time_out(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_PROMPT_TIMEOUT": "1"},
         env_vars={"CI": None, "NONINTERACTIVE": None},
@@ -199,7 +220,7 @@ def test_create_conda_env_refuses_on_a_shell_whose_read_cannot_time_out(tmp_path
     assert calls == []
 
 
-def _emitted_prune_guard_is_enabled(stdout):
+def _emitted_prune_guard_is_enabled(stdout: str) -> bool:
     emitted = " ".join(_join_continuation_lines(stdout))
     match = PRUNE_GUARD_RE.search(emitted)
     assert match is not None, "CONDA_PRUNE guard missing from the emitted recipe"
@@ -209,7 +230,7 @@ def _emitted_prune_guard_is_enabled(stdout):
     return match.group(1) in {"1", "true"}
 
 
-def test_makefile_help():
+def test_makefile_help() -> None:
     result = subprocess.run(
         ["make", "help"], cwd=REPO_ROOT, capture_output=True, text=True, env=ENV_NO_COLOR, timeout=15
     )
@@ -234,7 +255,7 @@ def test_makefile_help():
     assert "install-hooks" in result.stdout
 
 
-def test_makefile_help_documents_conda_variables():
+def test_makefile_help_documents_conda_variables() -> None:
     result = subprocess.run(
         ["make", "help"], cwd=REPO_ROOT, capture_output=True, text=True, env=ENV_NO_COLOR, timeout=15
     )
@@ -248,7 +269,7 @@ def test_makefile_help_documents_conda_variables():
     assert "CONDA_PROMPT_TIMEOUT" in result.stdout
 
 
-def test_makefile_default_goal():
+def test_makefile_default_goal() -> None:
     result = subprocess.run(["make"], cwd=REPO_ROOT, capture_output=True, text=True, env=ENV_NO_COLOR, timeout=15)
     assert result.returncode == 0
     assert "Usage: make [target]" in result.stdout
@@ -275,14 +296,14 @@ def test_makefile_default_goal():
         "install-hooks",
     ],
 )
-def test_makefile_dry_run(target):
+def test_makefile_dry_run(target: str) -> None:
     result = subprocess.run(
         ["make", "-n", target], cwd=REPO_ROOT, capture_output=True, text=True, env=ENV_NO_COLOR, timeout=15
     )
     assert result.returncode == 0
 
 
-def test_create_conda_env_dry_run():
+def test_create_conda_env_dry_run() -> None:
     result = _create_conda_env_dry_run(make_vars={"CONDA_ENV": "custom_dev"})
     assert result.returncode == 0
     assert "$CONDA_BIN" in result.stdout
@@ -290,7 +311,7 @@ def test_create_conda_env_dry_run():
 
 
 @pytest.mark.parametrize("env_name", CONDA_WRITE_TARGETS)
-def test_create_conda_env_dry_run_targets_only_the_requested_env(env_name):
+def test_create_conda_env_dry_run_targets_only_the_requested_env(env_name: str) -> None:
     stdout = _create_conda_env_dry_run(make_vars={"CONDA_ENV": env_name}).stdout
     # why: every branch's text appears in make -n output for any CONDA_ENV, so only make-time values (CHOSEN_ENV,
     # why: BASE_CONSENT, prune guard) are exclusive; the branch that runs is pinned by the stub-conda tests
@@ -305,7 +326,7 @@ def test_create_conda_env_dry_run_targets_only_the_requested_env(env_name):
     assert not _emitted_prune_guard_is_enabled(stdout)
 
 
-def test_create_conda_env_dry_run_active_base_does_not_target_base():
+def test_create_conda_env_dry_run_active_base_does_not_target_base() -> None:
     stdout = _create_conda_env_dry_run(env_vars={"CONDA_DEFAULT_ENV": "base", "CONDA_PREFIX": "/tmp/fake/base"}).stdout
     assert "CHOSEN_ENV='holon'" in stdout
     assert "CHOSEN_ENV='base'" not in stdout
@@ -317,7 +338,9 @@ def test_create_conda_env_dry_run_active_base_does_not_target_base():
     "prompt_timeout,expected_literal",
     [(None, "PROMPT_TIMEOUT='20'"), ("3", "PROMPT_TIMEOUT='3'"), ("1", "PROMPT_TIMEOUT='1'")],
 )
-def test_create_conda_env_dry_run_bounds_the_prompt_by_read_timeout(prompt_timeout, expected_literal):
+def test_create_conda_env_dry_run_bounds_the_prompt_by_read_timeout(
+    prompt_timeout: str | None, expected_literal: str
+) -> None:
     make_vars = {"CONDA_ENV": "holon"}
     if prompt_timeout is not None:
         make_vars["CONDA_PROMPT_TIMEOUT"] = prompt_timeout
@@ -332,7 +355,7 @@ def test_create_conda_env_dry_run_bounds_the_prompt_by_read_timeout(prompt_timeo
     "prune_value,prune_expected",
     [(None, False), ("false", False), ("0", False), ("1", True), ("true", True)],
 )
-def test_create_conda_env_dry_run_prune_tracks_conda_prune(prune_value, prune_expected):
+def test_create_conda_env_dry_run_prune_tracks_conda_prune(prune_value: str | None, prune_expected: bool) -> None:
     make_vars = {"CONDA_ENV": "holon"}
     if prune_value is not None:
         make_vars["CONDA_PRUNE"] = prune_value
@@ -340,7 +363,7 @@ def test_create_conda_env_dry_run_prune_tracks_conda_prune(prune_value, prune_ex
     assert _emitted_prune_guard_is_enabled(stdout) is prune_expected
 
 
-def test_create_conda_env_non_interactive_default_never_writes_to_base(tmp_path):
+def test_create_conda_env_non_interactive_default_never_writes_to_base(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe()
     assert "CHOSEN_ENV='holon'" in stdout
 
@@ -354,7 +377,7 @@ def test_create_conda_env_non_interactive_default_never_writes_to_base(tmp_path)
     assert not [call for call in calls if call.startswith("env create")]
 
 
-def test_create_conda_env_non_interactive_active_base_never_writes_to_base(tmp_path):
+def test_create_conda_env_non_interactive_active_base_never_writes_to_base(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(env_vars={"CONDA_DEFAULT_ENV": "base"})
     assert "CHOSEN_ENV='holon'" in stdout
     assert 'BASE_CONSENT="false"' in stdout
@@ -371,7 +394,7 @@ def test_create_conda_env_non_interactive_active_base_never_writes_to_base(tmp_p
     assert not [call for call in calls if re.search(r"-n\s+base(\s|$)", call)]
 
 
-def test_create_conda_env_non_interactive_base_request_installs_into_base(tmp_path):
+def test_create_conda_env_non_interactive_base_request_installs_into_base(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_ENV": "base"})
     assert "CHOSEN_ENV='base'" in stdout
     assert 'BASE_CONSENT="true"' in stdout
@@ -382,7 +405,7 @@ def test_create_conda_env_non_interactive_base_request_installs_into_base(tmp_pa
     assert calls == ["install -y -n base -c conda-forge uv python=3.13"]
 
 
-def test_create_conda_env_non_interactive_new_env_uses_env_create(tmp_path):
+def test_create_conda_env_non_interactive_new_env_uses_env_create(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_ENV": "custom_dev"})
     assert "CHOSEN_ENV='custom_dev'" in stdout
 
@@ -396,7 +419,9 @@ def test_create_conda_env_non_interactive_new_env_uses_env_create(tmp_path):
     "prune_value,prune_expected",
     [(None, False), ("false", False), ("1", True), ("true", True)],
 )
-def test_create_conda_env_non_interactive_prune_tracks_conda_prune(tmp_path, prune_value, prune_expected):
+def test_create_conda_env_non_interactive_prune_tracks_conda_prune(
+    tmp_path: Path, prune_value: str | None, prune_expected: bool
+) -> None:
     make_vars = {"CONDA_ENV": "holon"}
     if prune_value is not None:
         make_vars["CONDA_PRUNE"] = prune_value
@@ -411,7 +436,7 @@ def test_create_conda_env_non_interactive_prune_tracks_conda_prune(tmp_path, pru
 
 # why: an inherited CONDA_ENV=base or exported CONDA_ALLOW_BASE=1 is shell state, not consent; only CONDA_ALLOW_BASE
 # why: on the make command line is a deliberate act, and BASE_CONSENT is the last line of defence
-def test_create_conda_env_inherited_base_env_is_refused_without_installing(tmp_path):
+def test_create_conda_env_inherited_base_env_is_refused_without_installing(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(env_vars={"CONDA_ENV": "base"})
     assert "CHOSEN_ENV='base'" in stdout
     assert 'BASE_CONSENT="false"' in stdout
@@ -425,7 +450,7 @@ def test_create_conda_env_inherited_base_env_is_refused_without_installing(tmp_p
     assert calls == []
 
 
-def test_create_conda_env_inherited_allow_base_env_is_refused_without_installing(tmp_path):
+def test_create_conda_env_inherited_allow_base_env_is_refused_without_installing(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(env_vars={"CONDA_ENV": "base", "CONDA_ALLOW_BASE": "1"})
     assert 'BASE_CONSENT="false"' in stdout
 
@@ -437,7 +462,7 @@ def test_create_conda_env_inherited_allow_base_env_is_refused_without_installing
     assert calls == []
 
 
-def test_create_conda_env_command_line_allow_base_arms_base_consent(tmp_path):
+def test_create_conda_env_command_line_allow_base_arms_base_consent(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_WRITE_ENV": "base", "CONDA_ALLOW_BASE": "1"})
     assert "CHOSEN_ENV='base'" in stdout
     assert 'BASE_CONSENT="true"' in stdout
@@ -447,7 +472,7 @@ def test_create_conda_env_command_line_allow_base_arms_base_consent(tmp_path):
     assert calls == ["install -y -n base -c conda-forge uv python=3.13"]
 
 
-def test_create_conda_env_command_line_allow_base_zero_does_not_arm_consent(tmp_path):
+def test_create_conda_env_command_line_allow_base_zero_does_not_arm_consent(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_WRITE_ENV": "base", "CONDA_ALLOW_BASE": "0"})
     assert 'BASE_CONSENT="false"' in stdout
 
@@ -457,7 +482,7 @@ def test_create_conda_env_command_line_allow_base_zero_does_not_arm_consent(tmp_
 
 
 @requires_timed_read
-def test_create_conda_env_tty_timeout_refuses_and_installs_nothing(tmp_path):
+def test_create_conda_env_tty_timeout_refuses_and_installs_nothing(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_ALLOW_BASE": "1", "CONDA_PROMPT_TIMEOUT": "1"},
         env_vars={"CI": None, "NONINTERACTIVE": None},
@@ -476,7 +501,7 @@ def test_create_conda_env_tty_timeout_refuses_and_installs_nothing(tmp_path):
 
 
 @requires_timed_read
-def test_create_conda_env_tty_prompt_honours_the_typed_environment_name(tmp_path):
+def test_create_conda_env_tty_prompt_honours_the_typed_environment_name(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_PROMPT_TIMEOUT": "5"}, env_vars={"CI": None, "NONINTERACTIVE": None}
     )
@@ -489,7 +514,7 @@ def test_create_conda_env_tty_prompt_honours_the_typed_environment_name(tmp_path
 
 
 @requires_timed_read
-def test_create_conda_env_tty_typed_yes_grants_base_consent(tmp_path):
+def test_create_conda_env_tty_typed_yes_grants_base_consent(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_WRITE_ENV": "base", "CONDA_PROMPT_TIMEOUT": "5"},
         env_vars={"CI": None, "NONINTERACTIVE": None},
@@ -504,7 +529,7 @@ def test_create_conda_env_tty_typed_yes_grants_base_consent(tmp_path):
 
 
 @requires_timed_read
-def test_create_conda_env_tty_timeout_on_base_confirmation_refuses(tmp_path):
+def test_create_conda_env_tty_timeout_on_base_confirmation_refuses(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_WRITE_ENV": "base", "CONDA_PROMPT_TIMEOUT": "1"},
         env_vars={"CI": None, "NONINTERACTIVE": None},
@@ -520,7 +545,7 @@ def test_create_conda_env_tty_timeout_on_base_confirmation_refuses(tmp_path):
     assert calls == []
 
 
-def test_create_conda_env_tty_run_never_writes_to_unconsented_base(tmp_path):
+def test_create_conda_env_tty_run_never_writes_to_unconsented_base(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_WRITE_ENV": "base", "CONDA_PROMPT_TIMEOUT": "1"},
         env_vars={"CI": None, "NONINTERACTIVE": None},
@@ -535,7 +560,7 @@ def test_create_conda_env_tty_run_never_writes_to_unconsented_base(tmp_path):
     assert calls == []
 
 
-def test_config_mk_macros():
+def test_config_mk_macros() -> None:
     result_conda = subprocess.run(
         ["make", "-f", "-", "test-find-conda"],
         input='include config/config.mk\ntest-find-conda:\n\t@$(FIND_CONDA_BIN); echo "EVAL_CONDA_BIN=$$CONDA_BIN"\n',
@@ -567,7 +592,7 @@ def test_config_mk_macros():
     assert "description" in result_help.stdout
 
 
-def test_check_prerequisites_dry_run():
+def test_check_prerequisites_dry_run() -> None:
     result = subprocess.run(
         ["make", "-n", "check-prerequisites"],
         cwd=REPO_ROOT,
@@ -583,7 +608,7 @@ def test_check_prerequisites_dry_run():
     assert "Checking npx (Prettier)" in result.stdout
 
 
-def test_install_miniforge_checksum_dry_run():
+def test_install_miniforge_checksum_dry_run() -> None:
     result = subprocess.run(
         ["make", "-n", "install-miniforge"],
         cwd=REPO_ROOT,
@@ -599,7 +624,7 @@ def test_install_miniforge_checksum_dry_run():
 
 # why: --prune needs an act in this invocation, because an exported CONDA_PRUNE would strip packages from an
 # why: environment this target did not create; the asymmetry with CONDA_ENV is deliberate
-def test_create_conda_env_prune_ignores_a_shell_exported_value(tmp_path):
+def test_create_conda_env_prune_ignores_a_shell_exported_value(tmp_path: Path) -> None:
     exported = _create_conda_env_dry_run(make_vars={"CONDA_ENV": "holon"}, env_vars={"CONDA_PRUNE": "1"}).stdout
     assert _emitted_prune_guard_is_enabled(exported) is False
 
@@ -607,7 +632,7 @@ def test_create_conda_env_prune_ignores_a_shell_exported_value(tmp_path):
     assert _emitted_prune_guard_is_enabled(command_line) is True
 
 
-def test_create_conda_env_allow_base_does_not_bless_an_inherited_base_name(tmp_path):
+def test_create_conda_env_allow_base_does_not_bless_an_inherited_base_name(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_ALLOW_BASE": "1"}, env_vars={"CONDA_ENV": "base"})
     assert "CHOSEN_ENV='base'" in stdout
     assert 'BASE_CONSENT="false"' in stdout
@@ -622,7 +647,7 @@ def test_create_conda_env_allow_base_does_not_bless_an_inherited_base_name(tmp_p
 
 # why: a name given as CONDA_ENV=... is itself the answer and is deliberately not prompted
 @pytest.mark.skipif(shutil.which("/bin/dash") is None, reason="dash is not available on this host")
-def test_create_conda_env_explicit_name_is_honoured_under_dash(tmp_path):
+def test_create_conda_env_explicit_name_is_honoured_under_dash(tmp_path: Path) -> None:
     stdout, recipe = _create_conda_env_recipe(
         make_vars={"CONDA_ENV": "mydev"}, env_vars={"CI": None, "NONINTERACTIVE": None}
     )
@@ -636,7 +661,7 @@ def test_create_conda_env_explicit_name_is_honoured_under_dash(tmp_path):
 
 
 @pytest.mark.parametrize("bad_name", ["-evil", "has space", "a;b"], ids=["leading-dash", "space", "semicolon"])
-def test_create_conda_env_rejects_malformed_environment_names(tmp_path, bad_name):
+def test_create_conda_env_rejects_malformed_environment_names(tmp_path: Path, bad_name: str) -> None:
     _stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_ENV": bad_name})
 
     result, calls = _run_recipe_against_stub_conda(
@@ -647,7 +672,7 @@ def test_create_conda_env_rejects_malformed_environment_names(tmp_path, bad_name
     assert calls == []
 
 
-def test_create_conda_env_exported_name_is_data_not_shell_code(tmp_path):
+def test_create_conda_env_exported_name_is_data_not_shell_code(tmp_path: Path) -> None:
     marker = tmp_path / "pwned"
     _stdout, recipe = _create_conda_env_recipe(env_vars={"CONDA_ENV": f"`touch {marker}`"})
 
@@ -660,7 +685,7 @@ def test_create_conda_env_exported_name_is_data_not_shell_code(tmp_path):
     assert calls == []
 
 
-def test_create_conda_env_rejects_a_non_numeric_prompt_timeout(tmp_path):
+def test_create_conda_env_rejects_a_non_numeric_prompt_timeout(tmp_path: Path) -> None:
     _stdout, recipe = _create_conda_env_recipe(make_vars={"CONDA_PROMPT_TIMEOUT": "abc"})
 
     result, calls = _run_recipe_against_stub_conda(tmp_path, recipe, existing_envs=("holon",), expect_success=False)
@@ -669,7 +694,7 @@ def test_create_conda_env_rejects_a_non_numeric_prompt_timeout(tmp_path):
     assert calls == []
 
 
-def test_makefile_build_images_alias():
+def test_makefile_build_images_alias() -> None:
     result = subprocess.run(
         ["make", "-n", "build-images"],
         cwd=REPO_ROOT,
@@ -682,7 +707,7 @@ def test_makefile_build_images_alias():
     assert "build_image.sh" in result.stdout
 
 
-def test_makefile_tools_inspection():
+def test_makefile_tools_inspection() -> None:
     result = subprocess.run(
         ["make", "-n", "tools"],
         cwd=REPO_ROOT,
@@ -695,7 +720,7 @@ def test_makefile_tools_inspection():
     assert "git jq shellcheck uv gh npx openssl" in result.stdout
 
 
-def test_makefile_lint_and_check_targets():
+def test_makefile_lint_and_check_targets() -> None:
     result_lint = subprocess.run(
         ["make", "-n", "lint"],
         cwd=REPO_ROOT,
@@ -720,7 +745,7 @@ def test_makefile_lint_and_check_targets():
     assert "prettier" in result_check.stdout
 
 
-def test_makefile_pre_commit_check_target():
+def test_makefile_pre_commit_check_target() -> None:
     result = subprocess.run(
         ["make", "-n", "pre-commit-check"],
         cwd=REPO_ROOT,
@@ -733,11 +758,11 @@ def test_makefile_pre_commit_check_target():
     assert "pre_commit_check.py" in result.stdout
 
 
-def _isolated_git_env():
+def _isolated_git_env() -> dict[str, str]:
     return {**ENV_NO_COLOR, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 
 
-def _init_temp_git_repo(tmp_path):
+def _init_temp_git_repo(tmp_path: Path) -> None:
     subprocess.run(
         ["git", "init"],
         cwd=tmp_path,
@@ -749,7 +774,7 @@ def _init_temp_git_repo(tmp_path):
     )
 
 
-def _run_install_hooks(tmp_path, extra_args=()):
+def _run_install_hooks(tmp_path: Path, extra_args: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["make", "-I", str(REPO_ROOT), "-f", str(REPO_ROOT / "Makefile"), *extra_args, "install-hooks"],
         cwd=tmp_path,
@@ -760,7 +785,7 @@ def _run_install_hooks(tmp_path, extra_args=()):
     )
 
 
-def _get_git_hooks_path(tmp_path):
+def _get_git_hooks_path(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "config", "--get", "core.hooksPath"],
         cwd=tmp_path,
@@ -771,7 +796,7 @@ def _get_git_hooks_path(tmp_path):
     )
 
 
-def test_install_hooks_dry_run_does_not_modify_git_config(tmp_path):
+def test_install_hooks_dry_run_does_not_modify_git_config(tmp_path: Path) -> None:
     _init_temp_git_repo(tmp_path)
 
     result = _run_install_hooks(tmp_path, extra_args=("DRY_RUN=1",))
@@ -780,7 +805,7 @@ def test_install_hooks_dry_run_does_not_modify_git_config(tmp_path):
     assert _get_git_hooks_path(tmp_path).returncode != 0
 
 
-def test_install_hooks_configures_hooks_path_idempotently(tmp_path):
+def test_install_hooks_configures_hooks_path_idempotently(tmp_path: Path) -> None:
     _init_temp_git_repo(tmp_path)
     hooks_dir = tmp_path / ".githooks"
     hooks_dir.mkdir()
@@ -798,7 +823,7 @@ def test_install_hooks_configures_hooks_path_idempotently(tmp_path):
     assert configured.stdout.strip() == ".githooks"
 
 
-def test_install_hooks_fails_when_hook_missing_or_not_executable(tmp_path):
+def test_install_hooks_fails_when_hook_missing_or_not_executable(tmp_path: Path) -> None:
     _init_temp_git_repo(tmp_path)
 
     missing_result = _run_install_hooks(tmp_path)

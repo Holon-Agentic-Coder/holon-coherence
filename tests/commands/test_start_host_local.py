@@ -44,7 +44,7 @@ def test_handle_start_unset_or_blank_passes_empty_string(raw: str | None, monkey
 def test_handle_start_uses_injected_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
     monkeypatch.setattr(
-        start_mod.CoherenceSettings,
+        CoherenceSettings,
         "from_env",
         classmethod(lambda cls, environ=None: CoherenceSettings(host_local_hosts="127.0.0.1:8081")),
     )

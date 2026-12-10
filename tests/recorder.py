@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from typing import Any
+
 
 class Recorder:
     def __init__(self, *results: object) -> None:
         self._results = list(results)
         self._repeat: tuple[object] | None = None
-        self.calls: list[tuple[tuple, dict]] = []
+        self.calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     @classmethod
     def returning(cls, result: object) -> Recorder:

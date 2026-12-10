@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -30,7 +31,7 @@ def _raising(exc: Exception) -> Any:
     return raiser
 
 
-def _sse(*payloads: dict | str, prefix: str = "data: ") -> str:
+def _sse(*payloads: dict[str, Any] | str, prefix: str = "data: ") -> str:
     rendered = []
     for payload in payloads:
         body = payload if isinstance(payload, str) else json.dumps(payload)
@@ -241,7 +242,7 @@ class TestMitmAddonLifecycle:
         assert flow.req_data == req_payload
         assert not flow.is_cached
 
-    def test_request_cache_miss_cleans_and_forwards(self, tmp_path) -> None:
+    def test_request_cache_miss_cleans_and_forwards(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         req_payload = {
             "model": "gpt-4",
@@ -260,7 +261,7 @@ class TestMitmAddonLifecycle:
         assert flow.is_cached is False
         assert flow.cleaner_result is not None
 
-    def test_request_cache_hit_synthesizes_response(self, tmp_path) -> None:
+    def test_request_cache_hit_synthesizes_response(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         req_payload = {"model": "gpt-4", "messages": [{"role": "user", "content": "hello cached"}]}
         addon.interceptor.cache_store.put(
@@ -364,7 +365,7 @@ class TestMitmAddonLifecycle:
         flow4.is_cached = True
         addon.response(flow4)
 
-    def test_response_200_json(self, tmp_path) -> None:
+    def test_response_200_json(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         req_payload = {"messages": [{"role": "user", "content": "testing 200"}]}
         resp_payload = {
@@ -384,7 +385,7 @@ class TestMitmAddonLifecycle:
         assert "X-Holon-TTFT-Ms" in flow.response.headers
         flush_wire_logs()
 
-    def test_response_200_sse(self, tmp_path) -> None:
+    def test_response_200_sse(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         req_payload = {"messages": [{"role": "user", "content": "stream test"}]}
         sse_text = _sse(
@@ -406,7 +407,7 @@ class TestMitmAddonLifecycle:
         assert "X-Holon-Output-TPS" in flow.response.headers
         flush_wire_logs()
 
-    def test_response_non_200(self, tmp_path) -> None:
+    def test_response_non_200(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow(
             request=MockRequest(url="https://api.openai.com/v1/chat/completions", text='{"prompt":"fail"}'),
@@ -417,14 +418,14 @@ class TestMitmAddonLifecycle:
         addon.response(flow)
         flush_wire_logs()
 
-    def test_dump_flow_transaction_disabled(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    def test_dump_flow_transaction_disabled(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv("ENABLE_WIRE_LOGGING", "0")
         addon = MitmproxyAddon(wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow()
         addon._dump_flow_transaction(flow, resp_data={"test": 1})
         assert not (tmp_path / "logs").exists()
 
-    def test_dump_flow_transaction_structure(self, tmp_path) -> None:
+    def test_dump_flow_transaction_structure(self, tmp_path: Path) -> None:
         log_dir = str(tmp_path / "wire_logs")
         addon = MitmproxyAddon(wire_log_dir=log_dir)
         flow = MockFlow(
@@ -456,7 +457,7 @@ class TestMitmAddonLifecycle:
 
 
 class TestInterceptorCore:
-    def test_cache_store_property(self, tmp_path) -> None:
+    def test_cache_store_property(self, tmp_path: Path) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         assert interceptor.cache_store is not None
         assert interceptor.cache_store is interceptor.cache_store
@@ -496,7 +497,7 @@ class TestInterceptorCore:
 
         assert interceptor.detect_provider("https://custom.api/run", {}) == "unknown"
 
-    def test_intercept_request_with_stats_streaming_bypasses(self, tmp_path) -> None:
+    def test_intercept_request_with_stats_streaming_bypasses(self, tmp_path: Path) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         req = {"messages": [{"role": "user", "content": "hi"}], "stream": True}
         _cleaned, cached, stats = interceptor.intercept_request_with_stats(
@@ -507,7 +508,7 @@ class TestInterceptorCore:
 
     @pytest.mark.parametrize("exc", CACHE_FAILURES)
     def test_intercept_request_with_stats_cache_exception_bypasses(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch, exc: Exception
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
     ) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         req = {"messages": [{"role": "user", "content": "hi"}]}
@@ -519,7 +520,7 @@ class TestInterceptorCore:
         assert stats is not None
 
     def test_intercept_request_with_stats_propagates_unexpected_cache_errors(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         monkeypatch.setattr(interceptor.cache_store, "get", _raising(RuntimeError("bug")))
@@ -530,7 +531,7 @@ class TestInterceptorCore:
 
     @pytest.mark.parametrize("exc", CACHE_FAILURES)
     def test_intercept_response_cache_store_failure_is_logged(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, exc: Exception
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, exc: Exception
     ) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         monkeypatch.setattr(interceptor.cache_store, "put", _raising(exc))
@@ -543,7 +544,7 @@ class TestInterceptorCore:
         assert "Cache store put failed" in caplog.text
 
     def test_intercept_response_propagates_unexpected_cache_errors(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         monkeypatch.setattr(interceptor.cache_store, "put", _raising(RuntimeError("bug")))
@@ -555,7 +556,7 @@ class TestInterceptorCore:
                 200,
             )
 
-    def test_intercept_response_conditions(self, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_intercept_response_conditions(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         interceptor = MITMProxyInterceptor(cache_dir=str(tmp_path))
         req = {"messages": [{"role": "user", "content": "hi"}]}
         resp = {"choices": [{"message": {"content": "ok"}}]}

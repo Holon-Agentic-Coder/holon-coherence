@@ -69,7 +69,8 @@ def install_sse_tap(flow: Any, response: Any) -> None:
             if chunk:
                 _record_sse_chunk(flow, chunk)
         if callable(existing_stream):
-            return existing_stream(chunk)
+            streamed: bytes = existing_stream(chunk)
+            return streamed
         return chunk
 
     response.stream = sse_stream_wrapper

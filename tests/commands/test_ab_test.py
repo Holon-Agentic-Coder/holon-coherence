@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NoReturn
 
 import pytest
 
@@ -17,7 +18,7 @@ from holon_coherence.commands.ab_test import (
 from tests.recorder import Recorder
 
 
-def test_register_ab_test():
+def test_register_ab_test() -> None:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
     ab_parser = register(subparsers)
@@ -46,7 +47,7 @@ def test_register_ab_test():
     assert args.propagates_exit is True
 
 
-def test_handle_ab_test_no_arguments(capsys):
+def test_handle_ab_test_no_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     args = argparse.Namespace(
         command="ab-test",
         workload_cmd=None,
@@ -64,7 +65,7 @@ def test_handle_ab_test_no_arguments(capsys):
     assert "One of --command" in err
 
 
-def test_handle_ab_test_invalid_fail_under(capsys):
+def test_handle_ab_test_invalid_fail_under(capsys: pytest.CaptureFixture[str]) -> None:
     args = argparse.Namespace(
         command="ab-test",
         workload_cmd="echo test",
@@ -82,7 +83,7 @@ def test_handle_ab_test_invalid_fail_under(capsys):
     assert "must be a valid float" in err
 
 
-def test_handle_ab_test_success_workload(capsys, monkeypatch: pytest.MonkeyPatch):
+def test_handle_ab_test_success_workload(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     args = argparse.Namespace(
         command="ab-test",
         workload_cmd="echo run",
@@ -107,7 +108,7 @@ def test_handle_ab_test_success_workload(capsys, monkeypatch: pytest.MonkeyPatch
     assert '"token_reduction_pct": 25.0' in out
 
 
-def test_run_workload_ab_test_cleans_up_temp_dirs_on_success(monkeypatch: pytest.MonkeyPatch):
+def test_run_workload_ab_test_cleans_up_temp_dirs_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_dirs: list[Path] = []
     mock_scorecard = ABComparisonScorecard(
         total_turns=1,
@@ -116,7 +117,7 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_success(monkeypatch: pytest
         semantic_parity_verified=True,
     )
 
-    def fake_run(_cmd, *, shell, env):
+    def fake_run(_cmd: str, *, shell: bool, env: dict[str, str]) -> SimpleNamespace:
         assert shell is True
         wire_dir = Path(env["WIRE_LOG_DIR"])
         assert wire_dir.is_dir()
@@ -142,10 +143,10 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_success(monkeypatch: pytest
     assert not session_dir.exists()
 
 
-def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception(monkeypatch: pytest.MonkeyPatch):
+def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_dirs: list[Path] = []
 
-    def fake_run(_cmd, *, shell, env):
+    def fake_run(_cmd: str, *, shell: bool, env: dict[str, str]) -> NoReturn:
         assert shell is True
         wire_dir = Path(env["WIRE_LOG_DIR"])
         assert wire_dir.is_dir()

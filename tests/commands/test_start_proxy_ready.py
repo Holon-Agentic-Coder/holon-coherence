@@ -18,7 +18,7 @@ from tests.recorder import Recorder
 class _Raising:
     def __init__(self, exc: BaseException) -> None:
         self.exc = exc
-        self.calls: list[tuple[tuple, dict]] = []
+        self.calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def __call__(self, *args: object, **kwargs: object) -> NoReturn:
         self.calls.append((args, kwargs))
@@ -31,8 +31,8 @@ class _FakeTime:
         self.mono = 0.0
         self.wall_step = wall_step
         self.sleep_step = sleep_step
-        self.time_calls: list[tuple[tuple, dict]] = []
-        self.sleep_calls: list[tuple[tuple, dict]] = []
+        self.time_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        self.sleep_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def time(self) -> float:
         self.time_calls.append(((), {}))

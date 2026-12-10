@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -29,7 +30,7 @@ from holon_coherence.scrubbing import REDACTED_VALUE
 from tests.test_mitm_addon_lifecycle import MockFlow, MockRequest, MockResponse
 
 
-def _sse(*payloads: dict | str, prefix: str = "data: ") -> str:
+def _sse(*payloads: dict[str, Any] | str, prefix: str = "data: ") -> str:
     rendered = []
     for payload in payloads:
         body = payload if isinstance(payload, str) else json.dumps(payload)
@@ -103,7 +104,7 @@ class TestWireLoggingAndUtilities:
         assert exec1 is exec2
         shutdown_wire_logs()
 
-    def test_write_transaction_sync_and_atomic_replace(self, tmp_path) -> None:
+    def test_write_transaction_sync_and_atomic_replace(self, tmp_path: Path) -> None:
         log_dir = str(tmp_path / "sync_logs")
         record = {"turn_id": "test_turn", "flow_id": "flow1", "status": 200}
         _write_transaction_sync(record, log_dir)
@@ -122,7 +123,7 @@ class TestWireLoggingAndUtilities:
         assert get_header_case_insensitive({"Other": "val"}, "X-Test") is None
 
         class FakeHeaders:
-            def items(self):
+            def items(self) -> list[tuple[str, str]]:
                 return [("X-Special", "special_value")]
 
         assert get_header_case_insensitive(FakeHeaders(), "x-special") == "special_value"
@@ -163,10 +164,10 @@ class TestWireLoggingAndUtilities:
         log_telemetry("testing info log")
 
         class FakeLog:
-            def __init__(self):
-                self.messages = []
+            def __init__(self) -> None:
+                self.messages: list[str] = []
 
-            def info(self, msg):
+            def info(self, msg: str) -> None:
                 self.messages.append(msg)
 
         class FakeCtx:
@@ -254,13 +255,13 @@ class TestSSEReassemblyEdgeCases:
     def test_write_transaction_sync_failure(self) -> None:
         _write_transaction_sync({"turn_id": 1}, "/nonexistent/directory/that/cannot/be/created/root")
 
-    def test_dump_flow_transaction_exception_logged(self, tmp_path) -> None:
+    def test_dump_flow_transaction_exception_logged(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow()
         flow.request = cast(Any, None)
         addon._dump_flow_transaction(flow, resp_data={})
 
-    def test_request_cleaner_log_branch(self, tmp_path) -> None:
+    def test_request_cleaner_log_branch(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         req = {
             "messages": [
@@ -275,7 +276,7 @@ class TestSSEReassemblyEdgeCases:
         addon.request(flow)
         assert flow.cleaner_result is not None
 
-    def test_request_exception_handling(self, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_request_exception_handling(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow(request=MockRequest(url="https://api.openai.com/v1/chat/completions", text='{"test": 1}'))
         monkeypatch.setattr(
@@ -286,7 +287,7 @@ class TestSSEReassemblyEdgeCases:
         addon.request(flow)
 
     def test_request_survives_unexpected_cache_error_at_guarded_boundary(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow(request=MockRequest(url="https://api.openai.com/v1/chat/completions", text='{"test": 1}'))
@@ -312,7 +313,7 @@ class TestSSEReassemblyEdgeCases:
         monkeypatch.setattr(flow.response, "get_text", lambda: (_ for _ in ()).throw(RuntimeError("response error")))
         addon.response(flow)
 
-    def test_response_non_200_unparseable(self, tmp_path) -> None:
+    def test_response_non_200_unparseable(self, tmp_path: Path) -> None:
         addon = MitmproxyAddon(cache_dir=str(tmp_path), wire_log_dir=str(tmp_path / "logs"))
         flow = MockFlow(
             request=MockRequest(url="https://api.openai.com/v1/chat/completions", text="raw text not json"),

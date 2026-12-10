@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import TypeGuard
+from typing import Any, TypeGuard
 
 SCHEMA = 1
 RECORD_FILE = "timing.json"
@@ -58,7 +58,7 @@ def _finite_number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _valid_values(data: Mapping) -> bool:
+def _valid_values(data: Mapping[str, Any]) -> bool:
     duration, tests = data.get("duration_s"), data.get("tests", {})
     if not (_finite_number(duration) and duration > 0 and isinstance(tests, dict)):
         return False
