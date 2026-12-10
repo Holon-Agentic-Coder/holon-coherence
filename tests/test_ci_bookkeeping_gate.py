@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_NAME = "unit (ubuntu-latest)"
 SKIP_CONDITION = "steps.bookkeeping_gate.outputs.skip != 'true'"
 MACOS_SKIP_CONDITION = "steps.macos_gate.outputs.skip != 'true'"
+MACOS_EVENT_CONDITION = (
+    "if: github.event_name != 'merge_group' && github.event_name != 'schedule' "
+    "&& github.event_name != 'workflow_dispatch'"
+)
 MERGE_SHA = "m1"
 SYNC_EVENT: dict[str, Any] = {
     "action": "synchronize",
@@ -540,36 +544,31 @@ def test_workflows_wire_bookkeeping_gate_and_permissions(
     assert list(steps)[:2] == [extra_ungated_steps[0], "Bookkeeping-only PR gate"]
 
 
-@pytest.mark.parametrize(
-    ("workflow_rel", "job_id", "expected_macos_check_name"),
-    [
-        (".github/workflows/make.yml", "make", "make (macos-latest)"),
-        (".github/workflows/test-unit.yml", "unit", "unit (macos-latest)"),
-    ],
-)
-def test_macos_workflows_wire_ubuntu_gate_job_and_runner_redirect(
-    workflow_rel: str,
-    job_id: str,
-    expected_macos_check_name: str,
-) -> None:
+MACOS_WORKFLOW_JOBS = [
+    (".github/workflows/make.yml", "make"),
+    (".github/workflows/test-unit.yml", "unit"),
+]
+
+
+@pytest.mark.parametrize(("workflow_rel", "job_id"), MACOS_WORKFLOW_JOBS)
+def test_macos_workflows_wire_ubuntu_gate_job_and_runner_redirect(workflow_rel: str, job_id: str) -> None:
     text = (REPO_ROOT / workflow_rel).read_text(encoding="utf-8")
     jobs = _extract_job_blocks(text)
     assert "gate" in jobs
     gate_job = jobs["gate"]
     assert "name: macOS gate" in gate_job
     assert "runs-on: ubuntu-latest" in gate_job
-    for perm in ("contents: read", "actions: read", "pull-requests: read", "checks: read"):
-        assert perm in gate_job
+    permissions = gate_job.split("permissions:\n", 1)[1].split("outputs:", 1)[0]
+    assert [line.strip() for line in permissions.splitlines() if line.strip()] == ["contents: read"]
     assert "skip: ${{ steps.legs_skipped.outcome == 'success' }}" in gate_job
     gate_steps = _extract_step_blocks(gate_job)
-    assert "Checkout code" in gate_steps
-    bookkeeping_step = gate_steps["Bookkeeping-only PR gate (macOS)"]
-    assert "id: bookkeeping_macos" in bookkeeping_step
-    assert "uses: ./.github/actions/bookkeeping-gate" in bookkeeping_step
-    assert f"check-name: {expected_macos_check_name}" in bookkeeping_step
+    assert list(gate_steps) == ["macOS legs skipped"]
     skipped_step = gate_steps["macOS legs skipped"]
     assert "id: legs_skipped" in skipped_step
-    assert "if: steps.bookkeeping_macos.outputs.skip == 'true'" in skipped_step
+    assert MACOS_EVENT_CONDITION in skipped_step
+    assert "uses:" not in skipped_step
+    assert "bookkeeping" not in gate_job
+    assert "actions/checkout" not in gate_job
 
     matrix_job = jobs[job_id]
     assert "needs: gate" in matrix_job
@@ -586,8 +585,22 @@ def test_macos_workflows_wire_ubuntu_gate_job_and_runner_redirect(
         "MACOS_LEG_SKIPPED: ${{ matrix.os == 'macos-latest' && needs.gate.outputs.skip == 'true' }}" in macos_gate_step
     )
     assert "skip=${MACOS_LEG_SKIPPED}" in macos_gate_step
-    exempt = UNGATED_STEPS | {"Checkout code", "macOS gate decision"}
+    exempt = {"Bookkeeping-only PR gate", "Checkout code", "macOS gate decision"}
     for name, block in matrix_steps.items():
         if name not in exempt:
-            assert SKIP_CONDITION in block
             assert MACOS_SKIP_CONDITION in block
+            if name not in UNGATED_STEPS:
+                assert SKIP_CONDITION in block
+
+
+@pytest.mark.parametrize(("workflow_rel", "job_id"), MACOS_WORKFLOW_JOBS)
+def test_macos_leg_never_records_or_uploads_timing_when_redirected(workflow_rel: str, job_id: str) -> None:
+    text = (REPO_ROOT / workflow_rel).read_text(encoding="utf-8")
+    steps = _extract_step_blocks(_extract_job_blocks(text)[job_id])
+    assert (
+        "if: success() && github.event_name != 'pull_request' && steps.macos_gate.outputs.skip != 'true'"
+        in steps["CI timing gate (record)"]
+    )
+    upload_step = steps["Upload CI timing record (main only)"]
+    for clause in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'", MACOS_SKIP_CONDITION):
+        assert clause in upload_step
