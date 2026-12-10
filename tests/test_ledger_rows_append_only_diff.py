@@ -9,7 +9,15 @@ from scripts.check_ledger_rows_append_only import (
     AppendOnlyCheckError,
     check_ledger_rows_append_only,
     main,
+    pending_fragment_ledger,
+    unpromoted_fragment_rows,
 )
+
+LEDGER = Path("holon-knowledge") / "ledger"
+FRAGMENT_REL = "holon-knowledge/ledger/pending/intents/I-1.jsonl"
+FRAGMENT_ROW = b'{"id":"I-1","pending":true}'
+DELETED_REASON = "base ledger file deleted on head"
+NOT_PROMOTED_REASON = "pending fragment deleted but row is not in intents.jsonl on head"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -90,14 +98,162 @@ def test_deleting_base_row_fails(tmp_path: Path) -> None:
     assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
 
 
-def test_deleting_base_pending_fragment_fails(tmp_path: Path) -> None:
+def test_deleting_base_pending_fragment_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo, base_sha = _create_base_repo(tmp_path)
-    (repo / "holon-knowledge" / "ledger" / "pending" / "intents" / "I-1.jsonl").unlink()
+    (repo / FRAGMENT_REL).unlink()
     head_sha = _commit_all(repo, "delete pending fragment")
     violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
     assert len(violations) == 1
-    assert violations[0].path == "holon-knowledge/ledger/pending/intents/I-1.jsonl"
+    assert violations[0].path == FRAGMENT_REL
+    assert violations[0].row_index == 1
+    assert violations[0].reason == NOT_PROMOTED_REASON
     assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+    assert f"{FRAGMENT_REL}:1: {NOT_PROMOTED_REASON}" in capsys.readouterr().out
+
+
+def _append(repo: Path, rel_path: str, payload: bytes) -> None:
+    target = repo / rel_path
+    target.write_bytes(target.read_bytes() + payload)
+
+
+def _write_fragment(repo: Path, rel_path: str, payload: bytes) -> str:
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(payload)
+    return _commit_all(repo, f"add {rel_path}")
+
+
+def test_deleting_fully_promoted_pending_fragment_passes(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    _append(repo, str(LEDGER / "intents.jsonl"), FRAGMENT_ROW + b"\n")
+    (repo / FRAGMENT_REL).unlink()
+    head_sha = _commit_all(repo, "promote fragment")
+    assert check_ledger_rows_append_only(repo, base_sha, head_sha) == []
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 0
+
+
+def test_promoted_fragment_with_whitespace_crlf_and_blank_rows_passes(tmp_path: Path) -> None:
+    repo, _ = _create_base_repo(tmp_path)
+    fragment = "holon-knowledge/ledger/pending/intents/I-7.jsonl"
+    base_sha = _write_fragment(repo, fragment, b'  {"id":"I-7"}  \r\n\n{"id":"I-8"}\r')
+    _append(repo, str(LEDGER / "intents.jsonl"), b'  {"id":"I-7"}  \n{"id":"I-8"}\n')
+    (repo / fragment).unlink()
+    head_sha = _commit_all(repo, "promote fragment")
+    assert check_ledger_rows_append_only(repo, base_sha, head_sha) == []
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 0
+
+
+def test_partly_promoted_fragment_reports_each_missing_row(tmp_path: Path) -> None:
+    repo, _ = _create_base_repo(tmp_path)
+    fragment = "holon-knowledge/ledger/pending/intents/I-9.jsonl"
+    base_sha = _write_fragment(repo, fragment, b'{"id":"I-9a"}\n{"id":"I-9b"}\n{"id":"I-9c"}\n')
+    _append(repo, str(LEDGER / "intents.jsonl"), b'{"id":"I-9b"}\n')
+    (repo / fragment).unlink()
+    head_sha = _commit_all(repo, "promote one row")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.row_index, v.reason) for v in violations] == [
+        (fragment, 1, NOT_PROMOTED_REASON),
+        (fragment, 3, NOT_PROMOTED_REASON),
+    ]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+def test_reserialised_fragment_row_fails(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    _append(repo, str(LEDGER / "intents.jsonl"), b'{"id": "I-1", "pending": true}\n')
+    (repo / FRAGMENT_REL).unlink()
+    head_sha = _commit_all(repo, "promote reserialised row")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.row_index, v.reason) for v in violations] == [(FRAGMENT_REL, 1, NOT_PROMOTED_REASON)]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+def test_fragment_promoted_into_other_ledger_fails(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    _append(repo, str(LEDGER / "plans.jsonl"), FRAGMENT_ROW + b"\n")
+    (repo / FRAGMENT_REL).unlink()
+    head_sha = _commit_all(repo, "promote into wrong ledger")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.row_index, v.reason) for v in violations] == [(FRAGMENT_REL, 1, NOT_PROMOTED_REASON)]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    [
+        "holon-knowledge/ledger/pending/other/x.jsonl",
+        "holon-knowledge/ledger/pending/intents/nested/x.jsonl",
+        "holon-knowledge/ledger/archive.jsonl",
+    ],
+)
+def test_deleted_file_outside_pending_ledger_dir_fails(tmp_path: Path, rel_path: str) -> None:
+    repo, _ = _create_base_repo(tmp_path)
+    base_sha = _write_fragment(repo, rel_path, b'{"id":"X-1"}\n')
+    _append(repo, str(LEDGER / "intents.jsonl"), b'{"id":"X-1"}\n')
+    (repo / rel_path).unlink()
+    head_sha = _commit_all(repo, "delete file")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.row_index, v.reason) for v in violations] == [(rel_path, None, DELETED_REASON)]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+def test_deleted_canonical_ledger_fails(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    (repo / LEDGER / "plans.jsonl").unlink()
+    head_sha = _commit_all(repo, "delete canonical ledger")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.reason) for v in violations] == [("holon-knowledge/ledger/plans.jsonl", DELETED_REASON)]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+def test_fragment_deleted_with_its_canonical_ledger_fails(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    (repo / LEDGER / "intents.jsonl").unlink()
+    (repo / FRAGMENT_REL).unlink()
+    head_sha = _commit_all(repo, "delete fragment and canonical ledger")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert sorted((v.path, v.reason) for v in violations) == [
+        ("holon-knowledge/ledger/intents.jsonl", DELETED_REASON),
+        (FRAGMENT_REL, DELETED_REASON),
+    ]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+def test_edited_or_reordered_row_fails_alongside_valid_fragment_deletion(tmp_path: Path) -> None:
+    repo, base_sha = _create_base_repo(tmp_path)
+    (repo / LEDGER / "intents.jsonl").write_bytes(b'{"id":"I-1","v":9}\n{"id":"I-2","v":2}\n' + FRAGMENT_ROW + b"\n")
+    (repo / FRAGMENT_REL).unlink()
+    head_sha = _commit_all(repo, "promote fragment and edit row")
+    violations = check_ledger_rows_append_only(repo, base_sha, head_sha)
+    assert [(v.path, v.row_index, v.reason) for v in violations] == [
+        ("holon-knowledge/ledger/intents.jsonl", 1, "base row edited or reordered")
+    ]
+    assert main(["--repo", str(repo), "--base", base_sha, "--head", head_sha]) == 1
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "expected"),
+    [
+        ("holon-knowledge/ledger/pending/intents/I-1.jsonl", "intents"),
+        ("holon-knowledge/ledger/pending/plans/P-1.jsonl", "plans"),
+        ("holon-knowledge/ledger/pending/executions/E-1.jsonl", "executions"),
+        ("holon-knowledge/ledger/pending/other/x.jsonl", None),
+        ("holon-knowledge/ledger/pending/intents/nested/x.jsonl", None),
+        ("holon-knowledge/ledger/pending/x.jsonl", None),
+        ("holon-knowledge/ledger/pending/intents/I-1.json", None),
+        ("holon-knowledge/ledger/intents.jsonl", None),
+        ("holon-knowledge/ledger/archive.jsonl", None),
+        ("other/ledger/pending/intents/I-1.jsonl", None),
+    ],
+)
+def test_pending_fragment_ledger_matches_exact_shape(rel_path: str, expected: str | None) -> None:
+    assert pending_fragment_ledger(rel_path) == expected
+
+
+def test_unpromoted_fragment_rows_compares_exact_bytes() -> None:
+    assert unpromoted_fragment_rows(b"\n a \n", b" a \n") == []
+    assert unpromoted_fragment_rows(b"a\nb\n", b"a\n") == [2]
+    assert unpromoted_fragment_rows(b" a\n", b"a\n") == [1]
 
 
 def test_reordering_existing_base_rows_fails(tmp_path: Path) -> None:
