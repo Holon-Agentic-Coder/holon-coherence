@@ -30,6 +30,7 @@ dev = [
     "pytest==9.1.1",
     "ruff==0.16.7",
     "taskipy>=1.14.1",
+    "ty==1.4.0",
 ]
 
 
@@ -41,6 +42,7 @@ test = "pytest -m 'not integration_test'"
 test-docker = "pytest -m 'integration_test'"
 lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py"
 typecheck = "mypy"
+typecheck-ty = "ty check"
 check-budgets = "python scripts/check_module_budgets.py"
 fix-ruff = "ruff check --fix . && ruff format ."
 clean = "rm -rf build dist *.egg-info .pytest_cache .ruff_cache .coverage htmlcov && find . -type d -name __pycache__ -exec rm -rf {} +"
@@ -73,6 +75,23 @@ warn_return_any = false
 implicit_reexport = true
 strict_equality = false
 extra_checks = false
+
+[tool.ty.environment]
+python-version = "3.13"
+root = ["src", "."]
+
+[tool.ty.src]
+include = ["src", "tests", "scripts"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+# why: hybrid_cache.py is reserved for separate work that rewrites its context manager
+[[tool.ty.overrides]]
+include = ["src/holon_coherence/hybrid_cache.py"]
+
+[tool.ty.overrides.rules]
+deprecated = "ignore"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/holon_coherence"]

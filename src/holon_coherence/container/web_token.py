@@ -4,7 +4,7 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 
 from holon_coherence.file_modes import OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE
 
@@ -35,7 +35,7 @@ def write_private_file(path: str, content: str) -> str:
 
 
 @contextlib.contextmanager
-def web_password_env_file(web_password: str | None) -> Iterator[str | None]:
+def web_password_env_file(web_password: str | None) -> Generator[str | None]:
     if web_password is None:
         yield None
         return
@@ -53,7 +53,7 @@ def web_password_env_file(web_password: str | None) -> Iterator[str | None]:
 
 
 @contextlib.contextmanager
-def mitmweb_password_config(web_password: str | None, confdir: str = MITMPROXY_CONFDIR) -> Iterator[str | None]:
+def mitmweb_password_config(web_password: str | None, confdir: str = MITMPROXY_CONFDIR) -> Generator[str | None]:
     if web_password is None:
         yield None
         return
