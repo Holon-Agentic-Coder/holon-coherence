@@ -5,7 +5,7 @@ import http.client
 import http.server
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,7 +20,7 @@ from holon_coherence.proxy.wire_log import flush_wire_logs
 
 
 @contextlib.contextmanager
-def _local_sse_server(chunks: list[bytes]) -> Iterator[int]:
+def _local_sse_server(chunks: list[bytes]) -> Generator[int]:
     total_length = sum(len(chunk) for chunk in chunks)
 
     class _SSEHandler(http.server.BaseHTTPRequestHandler):

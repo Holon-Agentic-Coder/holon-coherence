@@ -9,7 +9,7 @@ import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -34,7 +34,8 @@ def _config(tmp_path: Path, **overrides: object) -> ProxyLifecycleConfig:
         "cache_dir": str(tmp_path / "cache"),
         "logs_dir": str(tmp_path / "logs"),
     }
-    return ProxyLifecycleConfig(**{**dirs, **overrides})  # type: ignore[arg-type]
+    merged: dict[str, Any] = {**dirs, **overrides}
+    return ProxyLifecycleConfig(**merged)
 
 
 def _mode(path: Path) -> int:

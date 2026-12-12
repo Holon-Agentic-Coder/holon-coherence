@@ -81,8 +81,8 @@ class TestWebTokenHelpers:
             def __exit__(self, *args: Any) -> None:
                 self._inner.__exit__(*args)
 
-        def tracking_open(file: object, *args: object, **kwargs: object) -> object:
-            return _TrackingWriter(real_open(file, *args, **kwargs))  # type: ignore[call-overload]
+        def tracking_open(file: str | int | Path, *args: Any, **kwargs: Any) -> _TrackingWriter:
+            return _TrackingWriter(real_open(file, *args, **kwargs))
 
         with monkeypatch.context() as m:
             m.setattr("holon_coherence.commands.web_token.os.fchmod", tracking_fchmod)

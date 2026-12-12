@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any, cast
 
 import pytest
@@ -28,7 +28,7 @@ def _remove_container_if_present(container_name: str) -> None:
 
 
 @contextlib.contextmanager
-def _start_local_http_target() -> Iterator[int]:
+def _start_local_http_target() -> Generator[int]:
     class _HealthHandler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             body = b"ok"

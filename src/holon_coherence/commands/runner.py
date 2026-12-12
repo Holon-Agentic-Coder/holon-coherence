@@ -20,7 +20,7 @@ NO_PROXY_HOSTS = "localhost,127.0.0.1,::1,169.254.169.254,api.github.com,github.
 
 def merge_no_proxy_values(env: dict[str, str] | None = None) -> str:
     settings = CoherenceSettings.from_env(env)
-    entries = [entry.strip() for entry in NO_PROXY_HOSTS.split(",") if entry.strip()]
+    entries: list[str] = [entry.strip() for entry in NO_PROXY_HOSTS.split(",") if entry.strip()]
     for value in (settings.no_proxy, settings.no_proxy_lower):
         if value:
             entries.extend(entry.strip() for entry in value.split(",") if entry.strip())

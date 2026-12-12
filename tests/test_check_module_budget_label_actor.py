@@ -25,12 +25,7 @@ EVENTS_PATH = f"/repos/{REPO}/issues/{PR}/events"
 INSTRUCTION = {"id": "I-1", "module_budget_change": "Maintainer approved raising cli.py to 260 lines"}
 
 
-class _Response(io.BytesIO):
-    def __enter__(self) -> _Response:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
+_Response = io.BytesIO
 
 
 class FakeOpener:
