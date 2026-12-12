@@ -146,9 +146,9 @@ class TestSSEContentRobustness:
 class TestTokenCountsAndHelpers:
     def test_token_counts_is_a_plain_three_tuple(self) -> None:
         counts = TokenCounts(10, 20, 30, cache_creation_tokens=5, reasoning_tokens=7)
+        assert counts.cache_creation_tokens == 5 and counts.reasoning_tokens == 7
         assert counts == (10, 20, 30)
         assert tuple(counts) == (10, 20, 30)
-        assert cast(TokenCounts, counts).cache_creation_tokens == 5 and cast(TokenCounts, counts).reasoning_tokens == 7
 
     def test_token_counts_defaults_optional_fields(self) -> None:
         counts = TokenCounts(1, 2, 3)
@@ -503,8 +503,13 @@ class TestNonStreamingTokenCounts:
         assert counts.output_tokens == 80 // 4
 
     def test_unparseable_response_never_raises(self) -> None:
-        resp: Any
-        for resp in ({"usage": "not-a-dict"}, {"usage": [1, 2]}, [], None):
+        unparseable: list[Any] = [
+            {"usage": "not-a-dict"},
+            {"usage": [1, 2]},
+            [],
+            None,
+        ]
+        for resp in unparseable:
             counts = extract_token_counts({}, resp, "anthropic")
             assert len(tuple(counts)) == 3
 

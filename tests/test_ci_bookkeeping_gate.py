@@ -331,12 +331,7 @@ def test_evaluate_gate_fails_closed_on_api_errors() -> None:
     assert evaluate_gate(SYNC_EVENT, _pr_env(), runs_err, CHECK_NAME).skip is False
 
 
-class _FakeHttpResponse(io.BytesIO):
-    def __enter__(self) -> _FakeHttpResponse:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
+_FakeHttpResponse = io.BytesIO
 
 
 def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.MonkeyPatch) -> None:

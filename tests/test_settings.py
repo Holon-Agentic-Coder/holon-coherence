@@ -176,7 +176,9 @@ def test_string_and_path_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_settings_instance_is_frozen() -> None:
     settings = CoherenceSettings.from_env({})
     with pytest.raises(FrozenInstanceError):
-        settings.proxy_port = 9999  # type: ignore[misc]
+        # why: the negative test must attempt the frozen write itself
+        # why: the __setattr__ call keeps ty from flagging the deliberately invalid assignment
+        settings.__setattr__("proxy_port", 9999)
 
 
 def test_from_env_reads_dynamically_without_import_freeze(monkeypatch: pytest.MonkeyPatch) -> None:

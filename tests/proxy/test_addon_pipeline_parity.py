@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from types import FunctionType
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -611,7 +612,9 @@ def sc_responseheaders_variants(h: Harness) -> dict[str, Any]:
         flow.provider = "openai"
         flow.response = ParityResponse(200, "", headers)
         if headers is None:
-            flow.response.headers = None
+            # why: the scenario deliberately exercises a response with no headers
+            # why: the __setattr__ call keeps ty from flagging the deliberately invalid write
+            flow.response.__setattr__("headers", None)
         h.addon.responseheaders(flow)
         flows.append(flow)
     unknown = _post(OPENAI_URL, OPENAI_REQ)
@@ -670,7 +673,9 @@ def sc_response_empty_body(h: Harness) -> dict[str, Any]:
 
 def sc_response_guards(h: Harness) -> dict[str, Any]:
     no_req = ParityFlow(ParityRequest(OPENAI_URL))
-    no_req.request = None  # type: ignore[assignment]
+    # why: the scenario deliberately exercises a request-less flow
+    # why: the __setattr__ call keeps ty from flagging the deliberately invalid write
+    no_req.__setattr__("request", None)
     h.addon.request(no_req)
     h.addon.response(no_req)
     no_resp = _post(OPENAI_URL, OPENAI_REQ)
@@ -723,6 +728,7 @@ SCENARIOS: dict[str, ScenarioFn] = {
 
 def _run(name: str, h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     fn = SCENARIOS[name]
+    assert isinstance(fn, FunctionType)
     obs = fn(h, monkeypatch) if fn.__code__.co_argcount == 2 else fn(h)
     text = json.dumps(obs, default=repr).replace(str(h.tmp_path), "<tmp>")
     normalised: dict[str, Any] = json.loads(text)

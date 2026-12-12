@@ -611,7 +611,8 @@ lint: pre-commit-check lint-json lint-yaml lint-shell lint-md
 	if command -v uv >/dev/null 2>&1; then \
 		echo "$(COLOR_BOLD)Running Python linting...$(COLOR_RESET)"; \
 		uv run task lint && \
-		uv run task typecheck; \
+		uv run task typecheck && \
+		uv run task typecheck-ty; \
 	fi
 
 check: pre-commit-check lint

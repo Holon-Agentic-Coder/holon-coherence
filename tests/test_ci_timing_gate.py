@@ -35,7 +35,7 @@ from scripts.ci_timing_gate import (
     read_junit,
     rolling_median,
     select_main_artifacts,
-    test_offenders,
+    slow_test_offenders,
 )
 
 RULES: dict[str, Any] = {"count": 5, "tolerance": 0.5, "min_delta": 30.0, "ceiling": 300.0, "accepted": False}
@@ -319,7 +319,8 @@ def test_label_turns_relative_failure_into_warning(tmp_path: Path, capsys: pytes
 
 
 def test_label_never_overrides_the_ceiling(tmp_path: Path) -> None:
-    assert decide(301, [100] * 5, **{**RULES, "accepted": True}).status == "fail"
+    accepted_rules: dict[str, Any] = {**RULES, "accepted": True}
+    assert decide(301, [100] * 5, **accepted_rules).status == "fail"
     assert run_compare(tmp_path, 301, fake_fetchers([make_record(100)] * 5, labels=(ACCEPT_LABEL,))) == 1
 
 
@@ -370,17 +371,17 @@ def test_non_integer_count_is_rejected(tmp_path: Path, capsys: pytest.CaptureFix
 def test_offenders_ordered_by_delta_with_both_thresholds_and_limit() -> None:
     baseline = [make_record(60, {f"t::{i}": 10.0 for i in range(15)} | {"t::small": 2.0, "t::flat": 20.0})] * 3
     current = {f"t::{i}": 16.0 + i for i in range(15)} | {"t::small": 6.0, "t::flat": 26.0}
-    offenders = test_offenders(current, baseline)
+    offenders = slow_test_offenders(current, baseline)
     assert [o.test for o in offenders] == [f"t::{i}" for i in range(14, 4, -1)]
     assert len(offenders) == 10
     assert {"t::small", "t::flat"}.isdisjoint(o.test for o in offenders)
-    assert len(test_offenders(current, baseline, limit=3)) == 3
+    assert len(slow_test_offenders(current, baseline, limit=3)) == 3
 
 
 def test_offender_boundaries_and_new_tests() -> None:
     baseline = [make_record(60, {"a::x": 10.0})]
-    assert test_offenders({"a::x": 15.0}, baseline) == []
-    assert test_offenders({"a::x": 15.1}, baseline) == [Offender("a::x", 10.0, 15.1)]
+    assert slow_test_offenders({"a::x": 15.0}, baseline) == []
+    assert slow_test_offenders({"a::x": 15.1}, baseline) == [Offender("a::x", 10.0, 15.1)]
     assert count_new_tests({"a::x": 1.0, "a::new": 1.0}, baseline) == 1
 
 
@@ -554,7 +555,8 @@ WORST_HEALTHY_DEVIATIONS = [
 
 @pytest.mark.parametrize(("job", "previous", "latest"), CONSECUTIVE_MAIN_RUNS)
 def test_replay_consecutive_main_runs_pass(job: str, previous: float, latest: float) -> None:
-    assert decide(latest, [previous], **{**RULES, "count": 1}).status == "pass", job
+    single_count_rules: dict[str, Any] = {**RULES, "count": 1}
+    assert decide(latest, [previous], **single_count_rules).status == "pass", job
 
 
 @pytest.mark.parametrize(("job", "median", "current"), WORST_HEALTHY_DEVIATIONS)

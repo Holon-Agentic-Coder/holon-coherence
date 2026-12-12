@@ -10,6 +10,7 @@ from holon_coherence.ab_testing.offline_replay import evaluate_offline_ab_run
 from holon_coherence.ab_testing.paired_runs import evaluate_runs
 from holon_coherence.ab_testing.trace_loading import load_trace_transactions, load_transactions_from_path
 from holon_coherence.cli import main
+from holon_coherence.payload_cleaner import CleaningResult, JSONContextCleaner
 
 REPETITIVE_FILE_CONTENT_REPEATS = 30
 LOW_PASSING_REDUCTION_THRESHOLD_PCT = 5.0
@@ -221,10 +222,14 @@ class TestOfflineABEvaluation:
             }
         ]
 
-        class BrokenCleaner:
-            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
-                from holon_coherence.payload_cleaner import CleaningResult
-
+        class BrokenCleaner(JSONContextCleaner):
+            def process_payload_with_stats(
+                self,
+                payload: dict[str, Any],
+                provider: str = "anthropic",
+                *,
+                copy_payload: bool | None = None,
+            ) -> CleaningResult:
                 empty_messages_payload: dict[str, Any] = {"messages": []}
                 return CleaningResult(
                     payload=empty_messages_payload,
@@ -236,7 +241,7 @@ class TestOfflineABEvaluation:
 
         scorecard = evaluate_offline_ab_run(
             transactions=corrupted_record,
-            cleaner=BrokenCleaner(),  # type: ignore[arg-type]
+            cleaner=BrokenCleaner(),
         )
         assert scorecard.semantic_parity_verified is False
 
@@ -249,10 +254,14 @@ class TestOfflineABEvaluation:
             }
         ]
 
-        class MissingKeyCleaner:
-            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
-                from holon_coherence.payload_cleaner import CleaningResult
-
+        class MissingKeyCleaner(JSONContextCleaner):
+            def process_payload_with_stats(
+                self,
+                payload: dict[str, Any],
+                provider: str = "anthropic",
+                *,
+                copy_payload: bool | None = None,
+            ) -> CleaningResult:
                 payload_missing_messages_key: dict[str, Any] = {}
                 return CleaningResult(
                     payload=payload_missing_messages_key,
@@ -262,7 +271,7 @@ class TestOfflineABEvaluation:
                     chars_saved=50,
                 )
 
-        scorecard = evaluate_offline_ab_run(transactions=record, cleaner=MissingKeyCleaner())  # type: ignore[arg-type]
+        scorecard = evaluate_offline_ab_run(transactions=record, cleaner=MissingKeyCleaner())
         assert scorecard.semantic_parity_verified is False
 
     def test_semantic_parity_failure_on_mutated_active_role(self) -> None:
@@ -281,10 +290,14 @@ class TestOfflineABEvaluation:
             }
         ]
 
-        class RoleMutatingCleaner:
-            def process_payload_with_stats(self, payload: dict[str, Any], provider: str = "anthropic") -> Any:
-                from holon_coherence.payload_cleaner import CleaningResult
-
+        class RoleMutatingCleaner(JSONContextCleaner):
+            def process_payload_with_stats(
+                self,
+                payload: dict[str, Any],
+                provider: str = "anthropic",
+                *,
+                copy_payload: bool | None = None,
+            ) -> CleaningResult:
                 mutated_user_role_response = {"role": "user", "content": "Response 1"}
                 return CleaningResult(
                     payload={
@@ -299,7 +312,7 @@ class TestOfflineABEvaluation:
                     chars_saved=0,
                 )
 
-        scorecard = evaluate_offline_ab_run(transactions=record, cleaner=RoleMutatingCleaner())  # type: ignore[arg-type]
+        scorecard = evaluate_offline_ab_run(transactions=record, cleaner=RoleMutatingCleaner())
         assert scorecard.semantic_parity_verified is False
 
 

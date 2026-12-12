@@ -76,6 +76,11 @@ jobs:
         shell: bash
         run: uv run task typecheck
 
+      - name: Type check with ty
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: uv run task typecheck-ty
+
       - name: Check module line budgets
         if: steps.bookkeeping_gate.outputs.skip != 'true'
         shell: bash

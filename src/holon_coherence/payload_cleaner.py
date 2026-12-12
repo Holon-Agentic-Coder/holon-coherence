@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -23,7 +23,7 @@ _IN_PLACE_MUTATION: ContextVar[bool] = ContextVar("_in_place_mutation", default=
 
 
 @contextmanager
-def in_place_cleaning() -> Iterator[None]:
+def in_place_cleaning() -> Generator[None]:
     token = _IN_PLACE_MUTATION.set(True)
     try:
         yield
