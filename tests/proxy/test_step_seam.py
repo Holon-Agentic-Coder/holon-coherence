@@ -134,6 +134,8 @@ def test_every_registered_step_is_uniquely_named_after_its_function() -> None:
     request_specs = REQUEST_PRELUDE + REQUEST_GUARDED
     response_specs = RESPONSE_SUCCESS + RESPONSE_FAILURE
     names = [spec.name for spec in request_specs] + [spec.name for spec in response_specs]
-    assert all(isinstance(spec.fn, FunctionType) and spec.name == spec.fn.__name__ for spec in request_specs)
-    assert all(isinstance(spec.fn, FunctionType) and spec.name == spec.fn.__name__ for spec in response_specs)
+    assert all(isinstance(spec.fn, FunctionType) for spec in request_specs)
+    assert all(isinstance(spec.fn, FunctionType) for spec in response_specs)
+    assert all(spec.name == spec.fn.__name__ for spec in request_specs)
+    assert all(spec.name == spec.fn.__name__ for spec in response_specs)
     assert len(names) == len(set(names))

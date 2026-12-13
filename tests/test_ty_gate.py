@@ -73,6 +73,7 @@ def test_ty_has_no_top_level_rules_table() -> None:
 
 
 def test_no_ty_ignore_pragmas_anywhere() -> None:
+    # why: concatenated because the scan covers tests/ and would match this file
     marker = "# ty: " + "ignore"
     for directory in ("src", "tests", "scripts"):
         for path in (ROOT / directory).rglob("*.py"):
