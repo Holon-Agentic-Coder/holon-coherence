@@ -13,7 +13,7 @@ EXPECTED_SCAN_ROOTS = ("src/", "scripts/")
 EXPLICIT_WHOLE_TREE_GATE_TESTS = frozenset(
     {
         "tests/test_module_budgets.py",
-        "tests/test_typecheck_gate.py",
+        "tests/test_ty_gate.py",
     }
 )
 
