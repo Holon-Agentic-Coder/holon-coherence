@@ -45,16 +45,14 @@ def test_ty_is_pinned_exactly_in_dev_group() -> None:
     assert pins == ["ty==1.4.0"]
 
 
-def test_ty_environment_mirrors_mypy_python_version() -> None:
-    mypy: dict[str, Any] = _pyproject()["tool"]["mypy"]
+def test_ty_environment_pins_python_and_roots() -> None:
     environment: dict[str, Any] = _ty()["environment"]
-    assert environment["python-version"] == mypy["python_version"] == "3.13"
+    assert environment["python-version"] == "3.13"
     assert environment["root"] == ["src", "."]
 
 
-def test_ty_checks_the_same_file_set_as_mypy() -> None:
-    mypy: dict[str, Any] = _pyproject()["tool"]["mypy"]
-    assert _ty()["src"]["include"] == mypy["files"]
+def test_ty_checks_src_tests_and_scripts() -> None:
+    assert _ty()["src"]["include"] == ["src", "tests", "scripts"]
 
 
 def test_ty_treats_warnings_as_errors() -> None:
@@ -84,21 +82,33 @@ def test_typecheck_task_runs_ty() -> None:
     assert _tasks()["typecheck-ty"] == "ty check"
 
 
-def test_makefile_lint_recipe_runs_typecheck_ty_right_after_typecheck() -> None:
+def test_mypy_is_retired_from_pyproject() -> None:
+    assert "mypy" not in _pyproject()["tool"]
+    assert not any(d.startswith("mypy") for d in _pyproject()["dependency-groups"]["dev"])
+    assert "typecheck" not in _tasks()
+
+
+def test_mypy_absent_from_makefile_and_workflow() -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    workflow = (ROOT / ".github/workflows/test-hygiene.yml").read_text()
+    assert "mypy" not in makefile
+    assert "mypy" not in workflow
+
+
+def test_makefile_lint_recipe_runs_typecheck_ty_right_after_lint() -> None:
     recipe = _lint_recipe()
-    mypy_lines = [i for i, line in enumerate(recipe) if "uv run task typecheck" in line and "typecheck-ty" not in line]
+    lint_lines = [i for i, line in enumerate(recipe) if "uv run task lint &&" in line]
     ty_lines = [i for i, line in enumerate(recipe) if "uv run task typecheck-ty" in line]
-    assert len(mypy_lines) == 1 and len(ty_lines) == 1
-    assert ty_lines[0] == mypy_lines[0] + 1
+    stale_lines = [i for i, line in enumerate(recipe) if "uv run task typecheck" in line and "typecheck-ty" not in line]
+    assert len(lint_lines) == 1 and len(ty_lines) == 1 and stale_lines == []
+    assert ty_lines[0] == lint_lines[0] + 1
 
 
-def test_hygiene_workflow_types_with_ty_directly_after_mypy() -> None:
+def test_hygiene_workflow_types_with_ty_directly_after_lint() -> None:
     blocks = _workflow_block()
     names = list(blocks)
-    assert names.index("Type check with ty") == names.index("Type check with mypy") + 1
-    mypy_block = blocks["Type check with mypy"]
+    assert names.index("Type check with ty") == names.index("Lint with Ruff") + 1
     ty_block = blocks["Type check with ty"]
     assert "run: uv run task typecheck-ty" in ty_block
     if_lines = [line for line in ty_block if line.startswith("if:")]
-    assert if_lines == [line for line in mypy_block if line.startswith("if:")]
     assert if_lines and "bookkeeping_gate" in if_lines[0]

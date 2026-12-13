@@ -26,7 +26,6 @@ dependencies = []
 [dependency-groups]
 dev = [
     "mitmproxy==12.2.3",
-    "mypy==2.4.1",
     "pytest==9.1.1",
     "ruff==0.16.7",
     "taskipy>=1.14.1",
@@ -41,40 +40,10 @@ holon-coherence = "holon_coherence.cli:main"
 test = "pytest -m 'not integration_test'"
 test-docker = "pytest -m 'integration_test'"
 lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py"
-typecheck = "mypy"
 typecheck-ty = "ty check"
 check-budgets = "python scripts/check_module_budgets.py"
 fix-ruff = "ruff check --fix . && ruff format ."
 clean = "rm -rf build dist *.egg-info .pytest_cache .ruff_cache .coverage htmlcov && find . -type d -name __pycache__ -exec rm -rf {} +"
-
-[tool.mypy]
-python_version = "3.13"
-ignore_missing_imports = true
-mypy_path = "src"
-explicit_package_bases = true
-files = ["src", "tests", "scripts"]
-strict = true
-
-# why: endpoints and docker_run_args keep implicit re-exports that nine readers use until import-path work repoints
-# them to the defining modules; hybrid_cache and its test are reserved for separate work that types them
-[[tool.mypy.overrides]]
-module = [
-    "holon_coherence.commands.endpoints",
-    "holon_coherence.container.docker_run_args",
-    "holon_coherence.hybrid_cache",
-    "tests.test_hybrid_cache",
-]
-disallow_any_generics = false
-disallow_subclassing_any = false
-disallow_untyped_calls = false
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-disallow_untyped_decorators = false
-warn_unused_ignores = false
-warn_return_any = false
-implicit_reexport = true
-strict_equality = false
-extra_checks = false
 
 [tool.ty.environment]
 python-version = "3.13"
