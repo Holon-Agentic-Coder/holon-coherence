@@ -3,6 +3,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from scripts import check_self_explaining as checker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +61,10 @@ def test_line_based_comment_inside_quotes_is_not_a_comment() -> None:
     assert checker.check_line_based('echo "a # b" # why: literal hash stays inside quotes\n') == []
 
 
+def test_escaped_double_quote_does_not_close_the_string() -> None:
+    assert checker.check_line_based('echo "a \\" #b c\\" done\n') == []
+
+
 def test_shell_parameter_expansion_is_not_a_comment() -> None:
     assert checker.check_line_based("while [[ $# -gt 0 ]]; do\n") == []
 
@@ -87,6 +93,17 @@ def test_shebang_kind_detects_extensionless_shell_scripts(tmp_path: Path) -> Non
     plain = tmp_path / "notes"
     plain.write_text("hello\n")
     assert checker._shebang_kind(plain) is None
+
+
+def test_main_reports_a_diagnostic_outside_a_git_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise subprocess.CalledProcessError(128, "git ls-files", stderr=b"fatal: not a git repository")
+
+    monkeypatch.setattr(checker.subprocess, "run", fail)
+    assert checker.main(["--root", str(tmp_path)]) == 2
+    assert "fatal: not a git repository" in capsys.readouterr().err
 
 
 def test_scan_skips_excluded_trees(tmp_path: Path) -> None:

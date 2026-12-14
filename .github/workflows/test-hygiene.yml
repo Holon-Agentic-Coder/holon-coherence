@@ -103,7 +103,7 @@ jobs:
       - name: Check self-explaining code tree
         if: steps.bookkeeping_gate.outputs.skip != 'true'
         shell: bash
-        run: python scripts/check_self_explaining.py
+        run: python3 scripts/check_self_explaining.py
 
       - name: Shellcheck shell scripts
         if: steps.bookkeeping_gate.outputs.skip != 'true'
