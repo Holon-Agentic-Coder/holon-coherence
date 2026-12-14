@@ -10,27 +10,31 @@ from pathlib import Path
 
 try:
     from scripts.self_explaining_policy import (
-        ALLOWED_OWN_LINE_COMMENT_PREFIXES,
+        ALLOWED_INLINE_COMMENT_PREFIXES,
         ALLOWED_PYTHON_COMMENT_PREFIXES,
-        ALLOWED_YAML_INLINE_COMMENT_PREFIXES,
         REPO_ROOT,
         YAML_BLOCK_SCALAR_MARKERS,
         _discover_build_and_shell_files,
         _discover_github_yaml_files,
         _discover_python_files,
         _discover_toml_files,
+        _find_inline_comment,
+        _find_toml_comment_violations,
+        _is_allowed_own_line_comment,
     )
 except ModuleNotFoundError:
     from self_explaining_policy import (  # type: ignore[no-redef]
-        ALLOWED_OWN_LINE_COMMENT_PREFIXES,
+        ALLOWED_INLINE_COMMENT_PREFIXES,
         ALLOWED_PYTHON_COMMENT_PREFIXES,
-        ALLOWED_YAML_INLINE_COMMENT_PREFIXES,
         REPO_ROOT,
         YAML_BLOCK_SCALAR_MARKERS,
         _discover_build_and_shell_files,
         _discover_github_yaml_files,
         _discover_python_files,
         _discover_toml_files,
+        _find_inline_comment,
+        _find_toml_comment_violations,
+        _is_allowed_own_line_comment,
     )
 
 
@@ -64,12 +68,6 @@ def _find_python_comment_violations(source: str, rel_path: str) -> list[str]:
     return violations
 
 
-def _is_allowed_own_line_comment(stripped: str, line_no: int) -> bool:
-    if line_no == 1 and stripped.startswith("#!"):
-        return True
-    return stripped.startswith(ALLOWED_OWN_LINE_COMMENT_PREFIXES)
-
-
 def _find_build_comment_violations(source: str, rel_path: str) -> list[str]:
     violations: list[str] = []
     for line_no, line in enumerate(source.splitlines(), start=1):
@@ -77,32 +75,6 @@ def _find_build_comment_violations(source: str, rel_path: str) -> list[str]:
         if stripped.startswith(("#", "//", "/*")) and not _is_allowed_own_line_comment(stripped, line_no):
             violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
     return violations
-
-
-def _find_inline_comment(line: str) -> str | None:
-    in_single = False
-    in_double = False
-    escaped = False
-    for index, ch in enumerate(line):
-        if escaped:
-            escaped = False
-            continue
-        if ch == "\\" and in_double:
-            escaped = True
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double and index > 0 and line[index - 1].isspace():
-            return line[index:]
-    return None
-
-
-def _starts_yaml_block_scalar(code_part: str) -> bool:
-    if ":" not in code_part:
-        return False
-    return code_part.rpartition(":")[2].strip() in YAML_BLOCK_SCALAR_MARKERS
 
 
 def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
@@ -120,7 +92,7 @@ def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
         if block_indent is not None or not stripped:
             continue
         inline = _find_inline_comment(line)
-        if inline is not None and not inline.startswith(ALLOWED_YAML_INLINE_COMMENT_PREFIXES):
+        if inline is not None and not inline.startswith(ALLOWED_INLINE_COMMENT_PREFIXES):
             violations.append(f"{rel_path}:{line_no}: disallowed inline comment: {inline}")
         code_part = line[: len(line) - len(inline)] if inline is not None else line
         if _starts_yaml_block_scalar(code_part):
@@ -128,18 +100,10 @@ def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
     return violations
 
 
-def _find_toml_comment_violations(source: str, rel_path: str) -> list[str]:
-    violations: list[str] = []
-    for line_no, line in enumerate(source.splitlines(), start=1):
-        stripped = line.lstrip()
-        if stripped.startswith("#"):
-            if not _is_allowed_own_line_comment(stripped, line_no):
-                violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
-            continue
-        inline = _find_inline_comment(line)
-        if inline is not None and not inline.startswith(ALLOWED_YAML_INLINE_COMMENT_PREFIXES):
-            violations.append(f"{rel_path}:{line_no}: disallowed inline comment: {inline}")
-    return violations
+def _starts_yaml_block_scalar(code_part: str) -> bool:
+    if ":" not in code_part:
+        return False
+    return code_part.rpartition(":")[2].strip() in YAML_BLOCK_SCALAR_MARKERS
 
 
 def _collect_violations(root: Path) -> list[str]:

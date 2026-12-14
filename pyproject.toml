@@ -39,7 +39,7 @@ holon-coherence = "holon_coherence.cli:main"
 [tool.taskipy.tasks]
 test = "pytest -m 'not integration_test'"
 test-docker = "pytest -m 'integration_test'"
-lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py && python3 scripts/check_self_explaining.py"
+lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py && python scripts/check_self_explaining.py"
 typecheck-ty = "ty check"
 check-budgets = "python scripts/check_module_budgets.py"
 fix-ruff = "ruff check --fix . && ruff format ."

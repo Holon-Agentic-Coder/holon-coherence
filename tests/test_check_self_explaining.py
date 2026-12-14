@@ -27,6 +27,18 @@ def test_toml_checker_ignores_hash_inside_quoted_values() -> None:
     assert _find_toml_comment_violations(quoted, "pyproject.toml") == []
 
 
+def test_toml_checker_ignores_hash_lines_inside_multiline_strings() -> None:
+    multi = '[tool.x]\nbio = """\n# not a comment\nstill text"""\nafter = 1 # plain reason\n'
+    assert _find_toml_comment_violations(multi, "pyproject.toml") == [
+        "pyproject.toml:5: disallowed inline comment: # plain reason",
+    ]
+
+
+def test_toml_checker_ignores_multiline_literal_string_content() -> None:
+    multi = "[tool.x]\nbio = '''\n# why: looks allowed but is string content\n'''\n"
+    assert _find_toml_comment_violations(multi, "pyproject.toml") == []
+
+
 def test_repo_root_cli_exit_code_is_zero() -> None:
     assert main([]) == 0
 
