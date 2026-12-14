@@ -284,8 +284,7 @@ def test_check_prerequisites_probes_when_no_dry_run_was_asked_for(tmp_path: Path
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-# why: installing targets express the recursion as a prerequisite, so the dry-run guarantee does not depend on the
-# why: detector
+# why: installing targets recurse via a prerequisite, so the dry-run guarantee does not depend on the detector
 def test_installing_recipes_never_reference_make() -> None:
     for target in INSTALLING_TARGETS:
         offenders = [command for command in _makefile_recipe_lines(target) if "$(MAKE)" in command]
