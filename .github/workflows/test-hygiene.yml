@@ -100,6 +100,18 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
 
+      - name: Check self-explaining code tree
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: python scripts/check_self_explaining.py
+
+      - name: Shellcheck shell scripts
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(git ls-files -z '*.sh' '.githooks/*')
+          shellcheck "${scripts[@]}"
+
       - name: Check markdown formatting with Prettier
         run: npx --yes prettier@3.8.4 --check "**/*.md"
 

@@ -39,7 +39,7 @@ holon-coherence = "holon_coherence.cli:main"
 [tool.taskipy.tasks]
 test = "pytest -m 'not integration_test'"
 test-docker = "pytest -m 'integration_test'"
-lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py"
+lint = "ruff check . && ruff format --check . && python scripts/check_module_budgets.py && python scripts/check_self_explaining.py"
 typecheck-ty = "ty check"
 check-budgets = "python scripts/check_module_budgets.py"
 fix-ruff = "ruff check --fix . && ruff format ."
@@ -56,7 +56,7 @@ include = ["src", "tests", "scripts"]
 error-on-warning = true
 
 # why: src/holon_coherence/hybrid_cache.py is reserved for separate work that will rewrite its context
-# manager; the deprecated Generator annotation is fixed there, not here.
+# why: manager; the deprecated Generator annotation is fixed there, not here.
 [[tool.ty.overrides]]
 include = ["src/holon_coherence/hybrid_cache.py"]
 rules = { deprecated = "ignore" }
@@ -79,6 +79,7 @@ select = [
     "C4",
     "SIM",
     "RUF",
+    "ERA",
     "C901",
     "PLR0911",
     "PLR0912",
