@@ -137,11 +137,7 @@ def _line_comment_violations(line_no: int, line: str, rel_path: str) -> list[str
 def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
     violations: list[str] = []
     block_indent: int | None = None
-    in_string = False
     for line_no, line in enumerate(source.splitlines(), start=1):
-        in_string = in_string if line.count('"""') % 2 == 0 else not in_string
-        if in_string:
-            continue
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
         if block_indent is not None and stripped and indent <= block_indent:
