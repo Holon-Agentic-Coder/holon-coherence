@@ -1,201 +1,26 @@
 from __future__ import annotations
 
 import ast
-import io
-import os
-import tokenize
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-
-EXCLUDED_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "__pycache__",
-        ".pytest_cache",
-        ".ruff_cache",
-        "plans",
-        "executions",
-        "docs",
-        "holon-knowledge",
-        "holon-config",
-        "tmp",
-        "scratch",
-        "build",
-        "dist",
-        "venv",
-        "env",
-        "ENV",
-        ".sandbox",
-        ".holon",
-        ".holon-cache",
-    }
+from scripts.check_self_explaining import (
+    _find_build_comment_violations,
+    _find_python_comment_violations,
+    _find_python_docstring_violations,
+    _find_yaml_comment_violations,
+)
+from scripts.self_explaining_policy import (
+    REPO_ROOT,
+    _discover_build_and_shell_files,
+    _discover_github_yaml_files,
+    _discover_python_files,
 )
 
-ALLOWED_PYTHON_COMMENT_PREFIXES = (
-    "# noqa",
-    "# type: ignore",
-    "# pragma: no cover",
-    "# pyright:",
-    "# mypy:",
-    "# -*-",
-    "# vim:",
-    "# SPDX-License-Identifier:",
-    "# why: ",
-)
-
-ALLOWED_BUILD_DIRECTIVE_PREFIXES = (
-    "# syntax=",
-    "# escape=",
-    "# check=",
-    "# shellcheck ",
-    "# -*-",
-    "# vim:",
-    "# SPDX-License-Identifier:",
-)
-
-ALLOWED_OWN_LINE_COMMENT_PREFIXES = (*ALLOWED_BUILD_DIRECTIVE_PREFIXES, "# why: ")
-
-ALLOWED_YAML_INLINE_COMMENT_PREFIXES = (*ALLOWED_BUILD_DIRECTIVE_PREFIXES, "# why: ")
-
-YAML_BLOCK_SCALAR_MARKERS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
-
-
-def _walk_repo_files() -> Iterator[tuple[Path, str]]:
-    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
-        dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS)
-        base = Path(dirpath)
-        for filename in sorted(filenames):
-            path = base / filename
-            if path.is_file():
-                yield path, path.relative_to(REPO_ROOT).as_posix()
-
-
-def _discover_python_files() -> tuple[str, ...]:
-    return tuple(sorted(rel for path, rel in _walk_repo_files() if path.suffix == ".py"))
-
-
-def _is_build_or_shell_file(path: Path) -> bool:
-    name = path.name
-    return (
-        name.startswith("Makefile")
-        or name.startswith("Dockerfile")
-        or path.suffix in {".mk", ".sh"}
-        or name == "docker-bake.hcl"
-    )
-
-
-def _discover_build_and_shell_files() -> tuple[str, ...]:
-    return tuple(sorted(rel for path, rel in _walk_repo_files() if _is_build_or_shell_file(path)))
-
-
-def _discover_github_yaml_files() -> tuple[str, ...]:
-    discovered: list[str] = []
-    for subdir in (REPO_ROOT / ".github" / "workflows", REPO_ROOT / ".github" / "actions"):
-        if not subdir.exists():
-            continue
-        for path in subdir.rglob("*"):
-            if path.is_file() and path.suffix in {".yml", ".yaml"}:
-                discovered.append(path.relative_to(REPO_ROOT).as_posix())
-    return tuple(sorted(discovered))
-
-
-def _find_python_docstring_violations(source: str, rel_path: str) -> list[str]:
-    tree = ast.parse(source, filename=rel_path)
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-            and ast.get_docstring(node, clean=False) is not None
-        ):
-            lineno = getattr(node, "lineno", 1)
-            violations.append(f"{rel_path}:{lineno}: docstring on {type(node).__name__}")
-    return violations
-
-
-def _is_allowed_python_comment(comment: str, line_no: int) -> bool:
-    if line_no == 1 and comment.startswith("#!"):
-        return True
-    return comment.startswith(ALLOWED_PYTHON_COMMENT_PREFIXES)
-
-
-def _find_python_comment_violations(source: str, rel_path: str) -> list[str]:
-    violations: list[str] = []
-    tokens = tokenize.generate_tokens(io.StringIO(source).readline)
-    for token in tokens:
-        if token.type != tokenize.COMMENT:
-            continue
-        if not _is_allowed_python_comment(token.string, token.start[0]):
-            violations.append(f"{rel_path}:{token.start[0]}: disallowed comment: {token.string}")
-    return violations
-
-
-def _is_allowed_own_line_comment(stripped: str, line_no: int) -> bool:
-    if line_no == 1 and stripped.startswith("#!"):
-        return True
-    return stripped.startswith(ALLOWED_OWN_LINE_COMMENT_PREFIXES)
-
-
-def _find_build_comment_violations(source: str, rel_path: str) -> list[str]:
-    violations: list[str] = []
-    for line_no, line in enumerate(source.splitlines(), start=1):
-        stripped = line.lstrip()
-        if stripped.startswith(("#", "//", "/*")) and not _is_allowed_own_line_comment(stripped, line_no):
-            violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
-    return violations
-
-
-def _find_yaml_inline_comment(line: str) -> str | None:
-    in_single = False
-    in_double = False
-    escaped = False
-    for index, ch in enumerate(line):
-        if escaped:
-            escaped = False
-            continue
-        if ch == "\\" and in_double:
-            escaped = True
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double and index > 0 and line[index - 1].isspace():
-            return line[index:]
-    return None
-
-
-def _starts_yaml_block_scalar(code_part: str) -> bool:
-    if ":" not in code_part:
-        return False
-    return code_part.rpartition(":")[2].strip() in YAML_BLOCK_SCALAR_MARKERS
-
-
-def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
-    violations: list[str] = []
-    block_indent: int | None = None
-    for line_no, line in enumerate(source.splitlines(), start=1):
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if block_indent is not None and stripped and indent <= block_indent:
-            block_indent = None
-        if stripped.startswith("#"):
-            if not _is_allowed_own_line_comment(stripped, line_no):
-                violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
-            continue
-        if block_indent is not None or not stripped:
-            continue
-        inline = _find_yaml_inline_comment(line)
-        if inline is not None and not inline.startswith(ALLOWED_YAML_INLINE_COMMENT_PREFIXES):
-            violations.append(f"{rel_path}:{line_no}: disallowed inline comment: {inline}")
-        code_part = line[: len(line) - len(inline)] if inline is not None else line
-        if _starts_yaml_block_scalar(code_part):
-            block_indent = indent
-    return violations
+NON_WHY_PYTHON_COMMENT_PREFIXES = frozenset({"# noqa", "# type: ignore", "# pragma: no cover", "# pyright:", "# mypy:"})
+WHY_PYTHON_COMMENT_PREFIX = "# why: "
+ALLOWLIST_SCAN_ROOTS = ("tests/", "scripts/")
+SELF_DOC_GATE_PATH = "tests/test_repo_self_doc.py"
 
 
 def test_repo_discovery_finds_expected_code_categories() -> None:
@@ -343,12 +168,6 @@ def test_repo_self_doc_is_the_sole_self_doc_test_file() -> None:
         if path.is_file()
     )
     assert self_doc_tests == ["tests/test_repo_self_doc.py"]
-
-
-NON_WHY_PYTHON_COMMENT_PREFIXES = frozenset({"# noqa", "# type: ignore", "# pragma: no cover", "# pyright:", "# mypy:"})
-WHY_PYTHON_COMMENT_PREFIX = "# why: "
-ALLOWLIST_SCAN_ROOTS = ("tests/", "scripts/")
-SELF_DOC_GATE_PATH = "tests/test_repo_self_doc.py"
 
 
 def _string_elements(node: ast.Tuple | ast.List | ast.Set) -> frozenset[str]:

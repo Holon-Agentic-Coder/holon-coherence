@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import ast
+import io
+import sys
+import tokenize
+from pathlib import Path
+
+try:
+    from scripts.self_explaining_policy import (
+        ALLOWED_INLINE_COMMENT_PREFIXES,
+        ALLOWED_PYTHON_COMMENT_PREFIXES,
+        REPO_ROOT,
+        YAML_BLOCK_SCALAR_MARKERS,
+        _discover_build_and_shell_files,
+        _discover_github_yaml_files,
+        _discover_python_files,
+        _discover_toml_files,
+        _find_inline_comment,
+        _find_toml_comment_violations,
+        _is_allowed_own_line_comment,
+    )
+except ModuleNotFoundError:
+    from self_explaining_policy import (  # type: ignore[no-redef]
+        ALLOWED_INLINE_COMMENT_PREFIXES,
+        ALLOWED_PYTHON_COMMENT_PREFIXES,
+        REPO_ROOT,
+        YAML_BLOCK_SCALAR_MARKERS,
+        _discover_build_and_shell_files,
+        _discover_github_yaml_files,
+        _discover_python_files,
+        _discover_toml_files,
+        _find_inline_comment,
+        _find_toml_comment_violations,
+        _is_allowed_own_line_comment,
+    )
+
+
+def _find_python_docstring_violations(source: str, rel_path: str) -> list[str]:
+    tree = ast.parse(source, filename=rel_path)
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and ast.get_docstring(node, clean=False) is not None
+        ):
+            lineno = getattr(node, "lineno", 1)
+            violations.append(f"{rel_path}:{lineno}: docstring on {type(node).__name__}")
+    return violations
+
+
+def _is_allowed_python_comment(comment: str, line_no: int) -> bool:
+    if line_no == 1 and comment.startswith("#!"):
+        return True
+    return comment.startswith(ALLOWED_PYTHON_COMMENT_PREFIXES)
+
+
+def _find_python_comment_violations(source: str, rel_path: str) -> list[str]:
+    violations: list[str] = []
+    tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+    for token in tokens:
+        if token.type != tokenize.COMMENT:
+            continue
+        if not _is_allowed_python_comment(token.string, token.start[0]):
+            violations.append(f"{rel_path}:{token.start[0]}: disallowed comment: {token.string}")
+    return violations
+
+
+def _find_build_comment_violations(source: str, rel_path: str) -> list[str]:
+    violations: list[str] = []
+    for line_no, line in enumerate(source.splitlines(), start=1):
+        stripped = line.lstrip()
+        if stripped.startswith(("#", "//", "/*")) and not _is_allowed_own_line_comment(stripped, line_no):
+            violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
+    return violations
+
+
+def _find_yaml_comment_violations(source: str, rel_path: str) -> list[str]:
+    violations: list[str] = []
+    block_indent: int | None = None
+    for line_no, line in enumerate(source.splitlines(), start=1):
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
+        if block_indent is not None and stripped and indent <= block_indent:
+            block_indent = None
+        if stripped.startswith("#"):
+            if not _is_allowed_own_line_comment(stripped, line_no):
+                violations.append(f"{rel_path}:{line_no}: disallowed comment: {stripped}")
+            continue
+        if block_indent is not None or not stripped:
+            continue
+        inline = _find_inline_comment(line)
+        if inline is not None and not inline.startswith(ALLOWED_INLINE_COMMENT_PREFIXES):
+            violations.append(f"{rel_path}:{line_no}: disallowed inline comment: {inline}")
+        code_part = line[: len(line) - len(inline)] if inline is not None else line
+        if _starts_yaml_block_scalar(code_part):
+            block_indent = indent
+    return violations
+
+
+def _starts_yaml_block_scalar(code_part: str) -> bool:
+    if ":" not in code_part:
+        return False
+    return code_part.rpartition(":")[2].strip() in YAML_BLOCK_SCALAR_MARKERS
+
+
+def _collect_violations(root: Path) -> list[str]:
+    violations: list[str] = []
+    for rel_path in _discover_python_files(root):
+        source = (root / rel_path).read_text(encoding="utf-8")
+        violations += _find_python_docstring_violations(source, rel_path)
+        violations += _find_python_comment_violations(source, rel_path)
+    for rel_path in _discover_build_and_shell_files(root):
+        source = (root / rel_path).read_text(encoding="utf-8")
+        violations += _find_build_comment_violations(source, rel_path)
+    for rel_path in _discover_github_yaml_files(root):
+        source = (root / rel_path).read_text(encoding="utf-8")
+        violations += _find_yaml_comment_violations(source, rel_path)
+    for rel_path in _discover_toml_files(root):
+        source = (root / rel_path).read_text(encoding="utf-8")
+        violations += _find_toml_comment_violations(source, rel_path)
+    return violations
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="check_self_explaining")
+    parser.add_argument("--root", default=REPO_ROOT.as_posix())
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    violations = _collect_violations(Path(args.root))
+    for violation in violations:
+        print(violation)
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
