@@ -79,6 +79,20 @@ def test_js_checker_ignores_regex_literals() -> None:
     assert _find_js_comment_violations(regexes, "app.js") == []
 
 
+def test_js_checker_flags_comments_after_division_following_postfix_increment() -> None:
+    division = "let i = 0;\nconst x = y++ / 2;\nlet t = 3; // explanatory\n"
+    assert _find_js_comment_violations(division, "app.js") == [
+        "app.js:3: disallowed JS comment: // explanatory",
+    ]
+
+
+def test_js_checker_keeps_line_numbers_after_multiline_template_literals() -> None:
+    template = "const a = `line one\nline two\nline three`;\nlet t = 1;\n// explanatory\n"
+    assert _find_js_comment_violations(template, "app.js") == [
+        "app.js:5: disallowed JS comment: // explanatory",
+    ]
+
+
 def test_html_checker_flags_script_comments_and_ignores_markup() -> None:
     page = "<html>\n<!-- html comment -->\n<script>\nlet a = 1; // explanatory\n</script>\n</html>\n"
     assert _find_html_js_violations(page, "page.html") == [

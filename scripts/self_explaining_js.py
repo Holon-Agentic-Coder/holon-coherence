@@ -26,21 +26,29 @@ def _tracked_files(root: Path, pattern: str) -> tuple[str, ...]:
 
 def _is_regex_position(source: str, index: int) -> bool:
     prefix = source[:index].rstrip()
-    return not prefix or prefix[-1] in "=([{,:;!&|?+-*%~^<>" or bool(_REGEX_PREFIX_KEYWORDS.search(prefix))
+    if not prefix:
+        return True
+    last = prefix[-1]
+    if last not in "=([{,:;!&|?+-*%~^<>":
+        return bool(_REGEX_PREFIX_KEYWORDS.search(prefix))
+    return not (last in "+-" and len(prefix) >= 2 and prefix[-2] == last)
 
 
-def _skip_string(source: str, index: int) -> int:
+def _skip_string(source: str, index: int) -> tuple[int, int]:
     quote = source[index]
     index += 1
+    newlines = 0
     while index < len(source):
         ch = source[index]
         if ch == "\\":
             index += 2
             continue
         if ch == quote:
-            return index + 1
+            return index + 1, newlines
+        if ch == "\n":
+            newlines += 1
         index += 1
-    return index
+    return index, newlines
 
 
 def _skip_regex(source: str, index: int) -> int:
@@ -91,7 +99,8 @@ def _find_js_comment_violations(source: str, rel_path: str, line_offset: int = 0
             index += 1
             continue
         if ch in "\"'`":
-            index = _skip_string(source, index)
+            index, newlines = _skip_string(source, index)
+            line += newlines
             continue
         if ch == "/" and index + 1 < length:
             nxt = source[index + 1]
