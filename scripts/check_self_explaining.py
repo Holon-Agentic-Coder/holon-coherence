@@ -9,6 +9,7 @@ import tokenize
 from pathlib import Path
 
 try:
+    from scripts.self_explaining_js import _collect_js_violations
     from scripts.self_explaining_policy import (
         ALLOWED_INLINE_COMMENT_PREFIXES,
         ALLOWED_PYTHON_COMMENT_PREFIXES,
@@ -23,6 +24,7 @@ try:
         _is_allowed_own_line_comment,
     )
 except ModuleNotFoundError:
+    from self_explaining_js import _collect_js_violations  # type: ignore[no-redef]
     from self_explaining_policy import (  # type: ignore[no-redef]
         ALLOWED_INLINE_COMMENT_PREFIXES,
         ALLOWED_PYTHON_COMMENT_PREFIXES,
@@ -121,6 +123,7 @@ def _collect_violations(root: Path) -> list[str]:
     for rel_path in _discover_toml_files(root):
         source = (root / rel_path).read_text(encoding="utf-8")
         violations += _find_toml_comment_violations(source, rel_path)
+    violations += _collect_js_violations(root)
     return violations
 
 
