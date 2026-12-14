@@ -105,6 +105,21 @@ jobs:
         shell: bash
         run: python3 scripts/check_self_explaining.py
 
+      - name: Install shellcheck when absent
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+
+      - name: Lint shell scripts with shellcheck
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: |
+          git ls-files -z -- '*.sh' | xargs -0 -r shellcheck
+
       - name: Check markdown formatting with Prettier
         run: npx --yes prettier@3.8.4 --check "**/*.md"
 
