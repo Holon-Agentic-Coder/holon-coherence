@@ -11,6 +11,6 @@
     "tests/test_return_annotation_ratchet.py",
     "tests/test_shallow_wrapper_ratchet.py",
     "tests/test_sys_exit_ratchet.py",
-    "tests/test_typecheck_gate.py"
+    "tests/test_ty_gate.py"
   ]
 }

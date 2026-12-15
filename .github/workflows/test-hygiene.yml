@@ -71,10 +71,10 @@ jobs:
         shell: bash
         run: uv run task lint
 
-      - name: Type check with mypy
+      - name: Type check with ty
         if: steps.bookkeeping_gate.outputs.skip != 'true'
         shell: bash
-        run: uv run task typecheck
+        run: uv run task typecheck-ty
 
       - name: Check module line budgets
         if: steps.bookkeeping_gate.outputs.skip != 'true'
@@ -99,6 +99,26 @@ jobs:
             python3 scripts/check_module_budget_label_actor.py --pr "$PULL_REQUEST_NUMBER" \
               --repo "$GITHUB_REPOSITORY" --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
+
+      - name: Check self-explaining comments
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/check_self_explaining.py
+
+      - name: Install shellcheck when absent
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+
+      - name: Lint shell scripts with shellcheck
+        if: steps.bookkeeping_gate.outputs.skip != 'true'
+        shell: bash
+        run: |
+          git ls-files -z -- '*.sh' | xargs -0 -r shellcheck
 
       - name: Check markdown formatting with Prettier
         run: npx --yes prettier@3.8.4 --check "**/*.md"

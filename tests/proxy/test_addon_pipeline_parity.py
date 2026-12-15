@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from types import FunctionType
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -78,7 +79,7 @@ class ParityRequest:
 class ParityResponse:
     def __init__(self, status_code: int = 200, text: str = "", headers: dict[str, str] | None = None):
         self.status_code = status_code
-        self.headers = headers if headers is not None else {"Content-Type": "application/json"}
+        self.headers: dict[str, str] | None = headers if headers is not None else {"Content-Type": "application/json"}
         self._text = text
         self.stream: Any = None
 
@@ -129,8 +130,7 @@ def _response_of(flow: Any) -> dict[str, Any] | None:
     except Exception as exc:
         body = f"<get_text raised {type(exc).__name__}>"
     headers = _headers_of(resp)
-    # why: content-length tracks a body that may embed the per-run tmp path, so consistency is pinned instead of the
-    # why: value
+    # why: content-length tracks a body that may embed the per-run tmp path, so it is pinned instead
     if headers is not None and "content-length" in headers:
         content_length_matches_utf8_body = int(headers["content-length"]) == len(body.encode("utf-8"))
         headers["content-length"] = "<body length>" if content_length_matches_utf8_body else headers["content-length"]
@@ -670,7 +670,7 @@ def sc_response_empty_body(h: Harness) -> dict[str, Any]:
 
 def sc_response_guards(h: Harness) -> dict[str, Any]:
     no_req = ParityFlow(ParityRequest(OPENAI_URL))
-    no_req.request = None  # type: ignore[assignment]
+    no_req.__setattr__("request", None)
     h.addon.request(no_req)
     h.addon.response(no_req)
     no_resp = _post(OPENAI_URL, OPENAI_REQ)
@@ -723,7 +723,7 @@ SCENARIOS: dict[str, ScenarioFn] = {
 
 def _run(name: str, h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     fn = SCENARIOS[name]
-    obs = fn(h, monkeypatch) if fn.__code__.co_argcount == 2 else fn(h)
+    obs = fn(h, monkeypatch) if isinstance(fn, FunctionType) and fn.__code__.co_argcount == 2 else fn(h)
     text = json.dumps(obs, default=repr).replace(str(h.tmp_path), "<tmp>")
     normalised: dict[str, Any] = json.loads(text)
     return normalised

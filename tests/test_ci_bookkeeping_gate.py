@@ -331,14 +331,6 @@ def test_evaluate_gate_fails_closed_on_api_errors() -> None:
     assert evaluate_gate(SYNC_EVENT, _pr_env(), runs_err, CHECK_NAME).skip is False
 
 
-class _FakeHttpResponse(io.BytesIO):
-    def __enter__(self) -> _FakeHttpResponse:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-
 def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     green = {"name": CHECK_NAME, "status": "completed", "conclusion": "success"}
     responses: list[dict[str, Any]] = [
@@ -350,11 +342,11 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
     ]
     seen_urls: list[str] = []
 
-    def fake_urlopen(req: urllib.request.Request, timeout: int = 15) -> _FakeHttpResponse:
+    def fake_urlopen(req: urllib.request.Request, timeout: int = 15) -> io.BytesIO:
         seen_urls.append(req.full_url)
         assert req.get_header("Authorization") == "Bearer tok"
         payload = json.dumps(responses.pop(0)).encode("utf-8")
-        return _FakeHttpResponse(payload)
+        return io.BytesIO(payload)
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     client = GitHubBookkeepingClient(api_url="https://api.github.com", repo="org/repo", token="tok")
@@ -371,7 +363,7 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
     with pytest.raises(GitHubApiError):
         client.list_check_runs("c0", CHECK_NAME)
 
-    def failing_urlopen(req: urllib.request.Request, timeout: int = 15) -> _FakeHttpResponse:
+    def failing_urlopen(req: urllib.request.Request, timeout: int = 15) -> io.BytesIO:
         raise urllib.error.URLError("offline")
 
     monkeypatch.setattr(urllib.request, "urlopen", failing_urlopen)
@@ -384,8 +376,8 @@ def test_github_client_parses_responses_and_wraps_errors(monkeypatch: pytest.Mon
     [[], {}, {"parents": None}, {"parents": ["b0", "c1"]}, {"parents": [{"sha": "b0"}, {"sha": ""}]}, {"parents": [7]}],
 )
 def test_github_client_rejects_malformed_commit_parents(monkeypatch: pytest.MonkeyPatch, payload: Any) -> None:
-    def fake_urlopen(req: urllib.request.Request, timeout: int = 15) -> _FakeHttpResponse:
-        return _FakeHttpResponse(json.dumps(payload).encode("utf-8"))
+    def fake_urlopen(req: urllib.request.Request, timeout: int = 15) -> io.BytesIO:
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     client = GitHubBookkeepingClient(api_url="https://api.github.com", repo="org/repo", token="tok")

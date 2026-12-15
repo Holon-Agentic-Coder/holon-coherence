@@ -25,26 +25,18 @@ EVENTS_PATH = f"/repos/{REPO}/issues/{PR}/events"
 INSTRUCTION = {"id": "I-1", "module_budget_change": "Maintainer approved raising cli.py to 260 lines"}
 
 
-class _Response(io.BytesIO):
-    def __enter__(self) -> _Response:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-
 class FakeOpener:
     def __init__(self, responses: dict[str, Any]) -> None:
         self.responses = responses
         self.requests: list[urllib.request.Request] = []
 
-    def open(self, request: urllib.request.Request, timeout: float) -> _Response:
+    def open(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         self.requests.append(request)
         assert request.full_url in self.responses, f"unexpected URL {request.full_url}"
         answer = self.responses[request.full_url]
         if isinstance(answer, int):
             raise urllib.error.HTTPError(request.full_url, answer, "error", email.message.Message(), None)
-        return _Response(json.dumps(answer).encode("utf-8"))
+        return io.BytesIO(json.dumps(answer).encode("utf-8"))
 
     def urls(self) -> list[str]:
         return [request.full_url for request in self.requests]

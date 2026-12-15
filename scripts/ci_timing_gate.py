@@ -41,7 +41,7 @@ try:
         decide,
         format_offenders,
         rolling_median,
-        test_offenders,
+        slow_test_offenders,
     )
 except ModuleNotFoundError:
     _scripts_dir = str(Path(__file__).resolve().parent)
@@ -70,7 +70,7 @@ except ModuleNotFoundError:
         decide,
         format_offenders,
         rolling_median,
-        test_offenders,
+        slow_test_offenders,
     )
 
 __all__ = [
@@ -87,7 +87,7 @@ __all__ = [
     "parse_junit",
     "read_junit",
     "rolling_median",
-    "test_offenders",
+    "slow_test_offenders",
 ]
 
 HTTP_TIMEOUT_S = 20
@@ -304,7 +304,7 @@ def _test_report(args: argparse.Namespace, current: TimingRecord, baseline: list
         return []
     if not baseline:
         return ["no main baseline yet; per-test comparison skipped"]
-    offenders = test_offenders(
+    offenders = slow_test_offenders(
         current.tests, baseline, tolerance=args.test_tolerance, min_delta=args.test_min_delta, limit=args.test_limit
     )
     lines = format_offenders(offenders, args.test_tolerance, args.test_min_delta)

@@ -140,10 +140,11 @@ def test_structural_protocol_conformance_and_validation() -> None:
     assert isinstance(builtin_pass, ReductionPass)
 
     registry = ReductionPassRegistry()
-    for invalid_pass in (_MissingNamePass(), _MissingAppliesPass(), _MissingApplyPass()):
+    invalid_passes: list[Any] = [_MissingNamePass(), _MissingAppliesPass(), _MissingApplyPass()]
+    for invalid_pass in invalid_passes:
         assert not isinstance(invalid_pass, ReductionPass)
         with pytest.raises(TypeError):
-            registry.register(invalid_pass)  # type: ignore[arg-type]
+            registry.register(invalid_pass)
 
     with pytest.raises(ValueError):
         registry.register(_BlankNamePass())

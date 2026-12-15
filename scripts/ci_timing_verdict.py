@@ -94,7 +94,7 @@ def _test_median(test: str, records: list[TimingRecord]) -> float | None:
     return rolling_median(times) if times else None
 
 
-def test_offenders(
+def slow_test_offenders(
     current: Mapping[str, float],
     baseline_records: list[TimingRecord],
     *,
@@ -108,9 +108,6 @@ def test_offenders(
         if median is not None and seconds > median * (1 + tolerance) and seconds - median > min_delta:
             offenders.append(Offender(test, median, seconds))
     return sorted(offenders, key=lambda offender: offender.delta, reverse=True)[:limit]
-
-
-test_offenders.__test__ = False  # type: ignore[attr-defined]
 
 
 def count_new_tests(current: Mapping[str, float], baseline_records: list[TimingRecord]) -> int:
