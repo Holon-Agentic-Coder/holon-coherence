@@ -55,27 +55,35 @@ jobs:
           if count > 0:
               message = (
                   f"HOLON_LEDGER_BOT_TOKEN is unset or empty; {count} pending ledger "
-                  f"fragment(s) under holon-knowledge/ledger/pending/ remain unpromoted."
+                  "fragment(s) under holon-knowledge/ledger/pending/ are promoted by "
+                  "post-merge promotion pull requests; this scheduled run is an optional "
+                  "fallback that promotes only when HOLON_LEDGER_BOT_TOKEN is set."
               )
               print(f"::warning::{message}")
               summary_lines = [
-                  "### Pending Ledger Promotion Skipped (Missing Token)",
+                  "### Pending Ledger Promotion (Missing Token)",
                   "",
                   "- **Status:** Warning — `HOLON_LEDGER_BOT_TOKEN` is unset or empty.",
-                  f"- **Unpromoted pending fragments:** {count}",
+                  f"- **Pending fragments:** {count}",
+                  "- **Promotion path:** post-merge promotion pull requests promote pending fragments.",
+                  "- **Fallback:** this scheduled run is an optional fallback that promotes only when `HOLON_LEDGER_BOT_TOKEN` is set.",
                   "",
               ]
           else:
               message = (
                   "HOLON_LEDGER_BOT_TOKEN is unset or empty; 0 pending ledger "
-                  "fragments under holon-knowledge/ledger/pending/."
+                  "fragments under holon-knowledge/ledger/pending/; post-merge promotion "
+                  "pull requests are the promotion path, and this scheduled run is an "
+                  "optional fallback that promotes only when HOLON_LEDGER_BOT_TOKEN is set."
               )
               print(f"::notice::{message}")
               summary_lines = [
-                  "### Pending Ledger Promotion Skipped (Missing Token)",
+                  "### Pending Ledger Promotion (Missing Token)",
                   "",
                   "- **Status:** Notice — `HOLON_LEDGER_BOT_TOKEN` is unset or empty.",
-                  "- **Unpromoted pending fragments:** 0",
+                  "- **Pending fragments:** 0",
+                  "- **Promotion path:** post-merge promotion pull requests promote pending fragments.",
+                  "- **Fallback:** this scheduled run is an optional fallback that promotes only when `HOLON_LEDGER_BOT_TOKEN` is set.",
                   "",
               ]
 
