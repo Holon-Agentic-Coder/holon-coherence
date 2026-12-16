@@ -199,9 +199,17 @@ def test_missing_token_emits_warning_when_pending_fragments_exist(tmp_path: Path
     assert "::warning::" in result.stdout
     assert "3 pending ledger" in result.stdout
     assert "::notice::" not in result.stdout
+    assert "post-merge promotion pull request" in result.stdout
+    assert "optional fallback" in result.stdout
+    assert "HOLON_LEDGER_BOT_TOKEN" in result.stdout
+    assert "remain unpromoted" not in result.stdout
     summary_text = summary_file.read_text(encoding="utf-8")
     assert "3" in summary_text
     assert "HOLON_LEDGER_BOT_TOKEN" in summary_text
+    assert "post-merge promotion pull request" in summary_text
+    assert "optional fallback" in summary_text
+    assert "remain unpromoted" not in summary_text
+    assert "Unpromoted" not in summary_text
 
 
 def test_missing_token_emits_notice_when_no_pending_fragments(tmp_path: Path) -> None:
@@ -223,9 +231,17 @@ def test_missing_token_emits_notice_when_no_pending_fragments(tmp_path: Path) ->
     assert "::notice::" in result.stdout
     assert "0 pending ledger" in result.stdout
     assert "::warning::" not in result.stdout
+    assert "post-merge promotion pull request" in result.stdout
+    assert "optional fallback" in result.stdout
+    assert "HOLON_LEDGER_BOT_TOKEN" in result.stdout
+    assert "remain unpromoted" not in result.stdout
     summary_text = summary_file.read_text(encoding="utf-8")
     assert "0" in summary_text
     assert "HOLON_LEDGER_BOT_TOKEN" in summary_text
+    assert "post-merge promotion pull request" in summary_text
+    assert "optional fallback" in summary_text
+    assert "remain unpromoted" not in summary_text
+    assert "Unpromoted" not in summary_text
 
 
 @pytest.mark.parametrize("heads", ["holon-ledger-promote/run-7", "feature/x\nholon-ledger-promote/run-7"])
