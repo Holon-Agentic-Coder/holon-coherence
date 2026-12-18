@@ -17,6 +17,7 @@ from holon_coherence.commands.agent_profiles import (
     AgentProfile,
     _apply_openai_compatible_env,
     agent_profile,
+    loopback_gateway_diagnostic,
 )
 from holon_coherence.commands.agents import AGENT_BINARY_MAP, build_agent_env, register, resolve_agent_binary
 
@@ -26,12 +27,17 @@ _SHARED_OPTION_DESTS = ("ephemeral", "port", "model", "local_llm_base", "local_l
 
 @pytest.fixture
 def clean_agent_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    for var in ("HOLON_AGENT_KEY", "HOLON_LOCAL_LLM_BASE", "ANTHROPIC_API_KEY", "USER"):
+    for var in ("HOLON_AGENT_KEY", "HOLON_LOCAL_LLM_BASE", "ANTHROPIC_API_KEY", "USER", "AGY_GATEWAY_URL"):
         monkeypatch.delenv(var, raising=False)
     for profile in AGENT_PROFILES.values():
         for var in profile.auth_key_env_vars:
             monkeypatch.delenv(var, raising=False)
     return monkeypatch
+
+
+@pytest.fixture
+def quiet_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holon_coherence.commands.agents.build_proxy_env", lambda url, drop_no_proxy=(): {})
 
 
 def test_registry_lists_each_supported_agent_sorted() -> None:
@@ -71,6 +77,76 @@ def test_agy_gets_gateway_and_placeholder_keys(clean_agent_env: pytest.MonkeyPat
     env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
     assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
     assert env["GEMINI_API_KEY"] == env["AGY_USER_TOKEN"] == "dummy-local-key"
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://127.0.0.53:80",
+        "http://[::1]:8080",
+        "http://agy.localhost:8080",
+        "localhost:8080",
+    ],
+)
+def test_loopback_gateway_diagnostic_flags_each_loopback_spelling(gateway_url: str) -> None:
+    message = loopback_gateway_diagnostic(gateway_url)
+    assert message is not None
+    assert gateway_url in message
+    assert "proxy" in message
+    assert "127.0.0.1.nip.io" in message
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://127.0.0.1.nip.io:8080",
+        "http://host.docker.internal:8080",
+        "http://192.168.2.13:8080",
+        "https://example.com",
+        "",
+        "http://",
+    ],
+)
+def test_loopback_gateway_diagnostic_accepts_non_loopback_spellings(gateway_url: str) -> None:
+    assert loopback_gateway_diagnostic(gateway_url) is None
+
+
+def test_agy_env_applier_warns_when_environment_names_loopback_gateway(
+    clean_agent_env: pytest.MonkeyPatch, quiet_proxy_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean_agent_env.setenv("AGY_GATEWAY_URL", "http://localhost:9999")
+    env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+    stderr = capsys.readouterr().err
+    assert "http://localhost:9999" in stderr
+    assert "proxy" in stderr
+    assert "127.0.0.1.nip.io" in stderr
+
+
+@pytest.mark.parametrize("preexisting", [None, "http://127.0.0.1.nip.io:7777"])
+def test_agy_env_applier_is_silent_for_unset_or_non_loopback_gateway(
+    preexisting: str | None,
+    clean_agent_env: pytest.MonkeyPatch,
+    quiet_proxy_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if preexisting is not None:
+        clean_agent_env.setenv("AGY_GATEWAY_URL", preexisting)
+    env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("agent_name", ["claude", "codex"])
+def test_other_agents_never_emit_gateway_diagnostic(
+    agent_name: str, clean_agent_env: pytest.MonkeyPatch, quiet_proxy_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean_agent_env.setenv("AGY_GATEWAY_URL", "http://localhost:9999")
+    env = build_agent_env(agent_name, 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://localhost:9999"
+    assert capsys.readouterr().err == ""
 
 
 def test_unknown_agent_resolves_own_binary_and_gets_no_agent_env(clean_agent_env: pytest.MonkeyPatch) -> None:
