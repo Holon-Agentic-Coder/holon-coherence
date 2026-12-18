@@ -37,7 +37,7 @@ def clean_agent_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
 
 @pytest.fixture
 def quiet_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("holon_coherence.commands.agents.build_proxy_env", lambda url, drop_no_proxy=(): {})
+    monkeypatch.setattr("holon_coherence.commands.agents.build_proxy_env", lambda *args, **kwargs: {})
 
 
 def test_registry_lists_each_supported_agent_sorted() -> None:
@@ -107,6 +107,8 @@ def test_loopback_gateway_diagnostic_flags_each_loopback_spelling(gateway_url: s
         "https://example.com",
         "",
         "http://",
+        "http://[::1",
+        "http://ag[y:8080",
     ],
 )
 def test_loopback_gateway_diagnostic_accepts_non_loopback_spellings(gateway_url: str) -> None:

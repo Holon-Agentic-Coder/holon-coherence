@@ -26,7 +26,10 @@ def _apply_anthropic_env(env: dict[str, str], port: int, model: str | None, holo
 
 
 def loopback_gateway_diagnostic(gateway_url: str) -> str | None:
-    host = urlsplit(gateway_url if "://" in gateway_url else f"http://{gateway_url}").hostname
+    try:
+        host = urlsplit(gateway_url if "://" in gateway_url else f"http://{gateway_url}").hostname
+    except ValueError:
+        return None
     if not host or not is_loopback_host(host):
         return None
     return (
