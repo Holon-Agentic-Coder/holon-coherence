@@ -82,8 +82,9 @@ def test_normalize_anthropic_request_deletes_beta_headers_case_insensitively(bet
 
 def test_normalize_anthropic_request_returns_clean_payload_unchanged() -> None:
     data = {"model": "m", "messages": _baseline_messages()}
+    pristine = copy.deepcopy(data)
     result, is_local = normalize_anthropic_request(_flow_stub(), data, True)
-    assert result == data
+    assert result == pristine
     assert is_local is True
 
 

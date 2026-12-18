@@ -17,6 +17,14 @@ CLEARED_ENV_VARS: tuple[str, ...] = (
     "AGY_USER_TOKEN",
     "OPENCODE_API_KEY",
     "PI_API_KEY",
+    # why: build_agent_env copies os.environ, so ambient endpoint/model exports must be cleared.
+    "ANTHROPIC_BASE_URL",
+    "AGY_GATEWAY_URL",
+    "OPENAI_BASE_URL",
+    "GOOGLE_GEMINI_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "AGY_MODEL",
+    "OPENAI_MODEL",
 )
 
 AGY_GATEWAY_URL_WITH_PROXY_PORT = "http://127.0.0.1.nip.io:8080"
