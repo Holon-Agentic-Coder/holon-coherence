@@ -21,50 +21,115 @@ REQUIRED_CONTEXTS: tuple[str, ...] = (
     "commit-trailers",
 )
 
+# why: workflows are authored with either suffix; globbing only one would let a duplicate hide.
+WORKFLOW_GLOBS: tuple[str, ...] = ("*.yml", "*.yaml")
+
+JOBS_BLOCK_LINE = re.compile(r"^jobs:\s*(#.*)?$")
 JOB_ID_LINE = re.compile(r"^  ([a-z][a-z0-9_-]*):$")
-JOB_NAME_LINE = re.compile(r"^    name: (.+)$")
-OS_LIST_LINE = re.compile(r"^        os: \[(.*)\]$")
+JOB_NAME_LINE = re.compile(r"^    name:\s*(.*?)\s*(#.*)?$")
+RUNS_ON_LINE = re.compile(r"^    runs-on:\s*(.*?)\s*(#.*)?$")
+MATRIX_BLOCK_LINE = re.compile(r"^      matrix:\s*(#.*)?$")
+MATRIX_OS_INLINE_LINE = re.compile(r"^        os:\s*\[(.*)\]\s*(#.*)?$")
+MATRIX_OS_KEY_LINE = re.compile(r"^        os:")
 
 
 class _Job:
     def __init__(self, job_id: str) -> None:
         self.job_id = job_id
         self.name: str | None = None
+        self.runs_on: str | None = None
         self.os_values: list[str] | None = None
 
 
-def _jobs_from_text(text: str) -> list[_Job]:
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
+def _jobs_block_lines(text: str) -> list[str]:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if JOBS_BLOCK_LINE.match(line):
+            body: list[str] = []
+            for follow in lines[index + 1 :]:
+                if follow.strip() == "":
+                    continue
+                if not follow.startswith(" "):
+                    break
+                body.append(follow)
+            return body
+    return []
+
+
+def _parse_job_line(job: _Job, line: str, matrix_open: bool, source: str) -> bool:
+    if line.startswith("    ") and not line.startswith("      "):
+        matrix_open = False
+    if MATRIX_BLOCK_LINE.match(line):
+        return True
+    match = JOB_NAME_LINE.match(line)
+    if match:
+        job.name = _unquote(match.group(1).strip())
+        return matrix_open
+    match = RUNS_ON_LINE.match(line)
+    if match:
+        job.runs_on = _unquote(match.group(1).strip())
+        return matrix_open
+    if not matrix_open:
+        return False
+    inline = MATRIX_OS_INLINE_LINE.match(line)
+    if inline is not None:
+        job.os_values = [_unquote(value.strip()) for value in inline.group(1).split(",") if value.strip()]
+        return True
+    if MATRIX_OS_KEY_LINE.match(line):
+        raise AssertionError(
+            f"{source}: unsupported matrix os shape for job {job.job_id!r}: {line!r} "
+            "(author the matrix as an inline `os: [value]` list)"
+        )
+    return matrix_open
+
+
+def _validate(jobs: list[_Job], source: str) -> None:
+    if not jobs:
+        raise AssertionError(f"{source}: jobs: block produced no parsable jobs")
+    for job in jobs:
+        if job.runs_on is not None and "matrix.os" in job.runs_on and job.os_values is None:
+            raise AssertionError(f"{source}: job {job.job_id!r} runs on matrix.os with no parsable os matrix")
+
+
+def _jobs_from_text(text: str, source: str) -> list[_Job]:
     jobs: list[_Job] = []
     current: _Job | None = None
-    in_jobs_block = False
-    for line in text.splitlines():
-        if line == "jobs:":
-            in_jobs_block = True
-            continue
-        if not in_jobs_block:
-            continue
-        if line and not line.startswith(" "):
-            break
-        match = JOB_ID_LINE.match(line)
-        if match:
+    matrix_open = False
+    for line in _jobs_block_lines(text):
+        if line.startswith("  ") and not line.startswith("   "):
+            # why: only job ids are legal at two-space indent, so an unknown shape must fail loudly
+            match = JOB_ID_LINE.match(line)
+            if match is None:
+                raise AssertionError(f"{source}: unrecognised jobs-block entry: {line!r}")
             current = _Job(match.group(1))
             jobs.append(current)
+            matrix_open = False
             continue
         if current is None:
             continue
-        match = JOB_NAME_LINE.match(line)
-        if match:
-            current.name = match.group(1).strip()
-            continue
-        match = OS_LIST_LINE.match(line)
-        if match:
-            current.os_values = [value.strip().strip("'\"") for value in match.group(1).split(",")]
+        matrix_open = _parse_job_line(current, line, matrix_open, source)
+    _validate(jobs, source)
     return jobs
+
+
+def _workflow_paths() -> list[Path]:
+    seen: dict[str, Path] = {}
+    for pattern in WORKFLOW_GLOBS:
+        for path in WORKFLOWS_DIR.glob(pattern):
+            if path.is_file():
+                seen[path.name] = path
+    return sorted(seen.values(), key=lambda path: path.name)
 
 
 def _display_names(workflow: str, text: str) -> list[tuple[str, str, str]]:
     produced: list[tuple[str, str, str]] = []
-    for job in _jobs_from_text(text):
+    for job in _jobs_from_text(text, workflow):
         base = job.name if job.name is not None else job.job_id
         if job.os_values:
             for os_value in job.os_values:
@@ -87,7 +152,7 @@ def _collisions(pairs: list[tuple[str, str, str]]) -> dict[str, list[tuple[str, 
 
 def _produced_pairs() -> list[tuple[str, str, str]]:
     pairs: list[tuple[str, str, str]] = []
-    for path in sorted(WORKFLOWS_DIR.glob("*.yml")):
+    for path in _workflow_paths():
         pairs.extend(_display_names(path.name, path.read_text(encoding="utf-8")))
     return pairs
 
@@ -108,6 +173,22 @@ def test_every_required_context_has_exactly_one_producer() -> None:
     assert missing == [], f"required contexts no workflow produces: {missing}"
     duplicated = {name: producers for name, producers in counts.items() if len(producers) > 1}
     assert duplicated == {}, f"required contexts produced by more than one job: {duplicated}"
+
+
+def test_all_workflow_suffixes_are_scanned() -> None:
+    scanned = {path.name for path in _workflow_paths()}
+    on_disk = {path.name for pattern in WORKFLOW_GLOBS for path in WORKFLOWS_DIR.glob(pattern) if path.is_file()}
+    assert scanned == on_disk, f"workflow files skipped by the scanner: {on_disk - scanned}"
+
+
+def test_unparsable_matrix_shape_fails_loudly() -> None:
+    fixture = "jobs:\n  unit:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os:\n"
+    try:
+        _display_names("c.yaml", fixture)
+    except AssertionError as error:
+        assert "matrix" in str(error)
+    else:
+        raise AssertionError("unparsable matrix os shape was skipped instead of failing loudly")
 
 
 def test_collision_helper_is_not_vacuous() -> None:
