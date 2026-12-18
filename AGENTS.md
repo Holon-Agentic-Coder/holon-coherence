@@ -44,6 +44,14 @@ When contributing or executing tasks in `holon-coherence`:
 
 ---
 
+## Work Items
+
+Work items live in GitHub Issues and are referenced as `#N` in commit messages and pull request text.
+Pull request bodies use `Closes #N` to close an issue when the merge lands, or `Refs #N` to reference without
+closing. Only the host-side flow engine reads and writes issues. See [docs/issue_tracking.md](docs/issue_tracking.md).
+
+---
+
 ## 🔒 Behavioral Invariants
 
 1. **Zero Synthetic / Mock Data for Benchmarking**: Absolutely never use synthetic data, canned payloads, mock stream
