@@ -176,9 +176,14 @@ def test_every_required_context_has_exactly_one_producer() -> None:
 
 
 def test_all_workflow_suffixes_are_scanned() -> None:
+    # why: pinned independently of WORKFLOW_GLOBS so dropping a suffix cannot keep this test green
+    assert set(WORKFLOW_GLOBS) == {"*.yml", "*.yaml"}, f"unexpected workflow glob set: {WORKFLOW_GLOBS}"
     scanned = {path.name for path in _workflow_paths()}
-    on_disk = {path.name for pattern in WORKFLOW_GLOBS for path in WORKFLOWS_DIR.glob(pattern) if path.is_file()}
-    assert scanned == on_disk, f"workflow files skipped by the scanner: {on_disk - scanned}"
+    on_disk = {
+        pattern: sorted(path.name for path in WORKFLOWS_DIR.glob(pattern) if path.is_file())
+        for pattern in WORKFLOW_GLOBS
+    }
+    assert scanned == {name for names in on_disk.values() for name in names}, f"scanner missed: {on_disk}"
 
 
 def test_unparsable_matrix_shape_fails_loudly() -> None:
