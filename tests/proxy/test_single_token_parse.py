@@ -58,6 +58,13 @@ class _Addon:
     default_passive = False
     total_requests = 1
     cache_hits = 0
+    _base_wire_log_dir: str | None = None
+    wire_log_dir = "/tmp/holon-wire-test"
+    metrics: Any = None
+    interceptor: Any = None
+
+    def _proxy_own_ports(self) -> tuple[int, ...]:
+        return ()
 
     def __init__(self) -> None:
         self.captured: list[dict[str, Any]] = []
