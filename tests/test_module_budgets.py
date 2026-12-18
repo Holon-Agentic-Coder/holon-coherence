@@ -12,6 +12,12 @@ from scripts.check_module_budgets import DEFAULT_CONFIG_REL_PATH, evaluate_budge
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _isolate_budget_change_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # why: a leaked HOLON_ALLOW_MODULE_BUDGET_CHANGE flips env-sensitive budget tests without the test asking
+    monkeypatch.delenv("HOLON_ALLOW_MODULE_BUDGET_CHANGE", raising=False)
+
+
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],

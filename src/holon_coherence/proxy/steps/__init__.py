@@ -3,6 +3,7 @@ from __future__ import annotations
 from holon_coherence.proxy.steps.apply_cache import serve_cached, store_response
 from holon_coherence.proxy.steps.base import ErrorPolicy, RequestContext, ResponseContext, StepSpec
 from holon_coherence.proxy.steps.clean_payload import clean_payload, passthrough_payload, snapshot_request
+from holon_coherence.proxy.steps.failure_record import record_failure
 from holon_coherence.proxy.steps.identify_provider import identify_provider, parse_request_body
 from holon_coherence.proxy.steps.load_exchange import load_request, load_response, require_payloads
 from holon_coherence.proxy.steps.record_metrics import (
@@ -10,7 +11,6 @@ from holon_coherence.proxy.steps.record_metrics import (
     dump_miss_transaction,
     inject_miss_headers,
     log_miss_telemetry,
-    record_failure,
     record_response_metrics,
 )
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, route_local_target

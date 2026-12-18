@@ -74,6 +74,8 @@ def _install_forwarding_signal(
 
 class TestBuildProxyEnv:
     def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for var in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(var, raising=False)  # why: ambient proxy vars must not leak into exact-match assertions
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(_MERGE, Recorder.returning("/path/merged.crt"))
         env = build_proxy_env("http://127.0.0.1:8888")
@@ -219,6 +221,8 @@ class TestRunnerRegistrationAndDispatch:
 
 class TestProxyEnvironmentInjectionAndMergedCA:
     def test_proxy_routing_variables_injected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for var in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(var, raising=False)  # why: ambient proxy vars must not leak into exact-match assertions
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(_MERGE, Recorder.returning("/mock/merged.crt"))
         env = build_agent_env("claude", port=9090)
@@ -238,6 +242,8 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         assert env["GIT_SSL_CAINFO"] == "/mock/merged.crt"
 
     def test_proxy_routing_preserves_existing_no_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for var in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("NO_PROXY", "internal.corp.com,*.local")
         env = build_agent_env("claude", port=9090)
         assert env["NO_PROXY"] == f"{NO_PROXY_HOSTS},internal.corp.com,*.local"
@@ -279,6 +285,8 @@ class TestProxyEnvironmentInjectionAndMergedCA:
         monkeypatch.setenv("HOLON_CA_CERT", str(ca))
         for var in CA_ENV_VARS:
             monkeypatch.setenv(var, "/nonexistent/stale-bundle.crt")
+        for var in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(var, raising=False)  # why: leaked proxy vars must not skew merged-CA assertions
         monkeypatch.setattr(_MERGE, lambda _p: str(merged))
 
         env = build_agent_env("claude", port=9090)
@@ -287,6 +295,8 @@ class TestProxyEnvironmentInjectionAndMergedCA:
             assert env[var] == str(merged), f"{var} kept the inherited path instead of the resolved bundle"
 
     def test_build_proxy_env_sets_all_proxy_vars_and_node_extra_ca_certs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for var in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(var, raising=False)  # why: ambient proxy vars must not leak into exact-match assertions
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(_MERGE, Recorder.returning("/path/merged.crt"))
         env = build_proxy_env("http://127.0.0.1:8888")

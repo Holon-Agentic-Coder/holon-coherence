@@ -8,6 +8,7 @@ from typing import Any
 
 from holon_coherence.parsers.sse import extract_sse_content
 from holon_coherence.parsers.tokens import extract_detailed_token_counts
+from holon_coherence.providers._common import TokenCounts
 from holon_coherence.proxy.steps.base import ProxyAddon
 from holon_coherence.proxy.timing import derive_turn_id, get_header_case_insensitive
 from holon_coherence.proxy.wire_log import is_flow_passive
@@ -27,6 +28,7 @@ class WireTransaction:
     tail_prefill_tps: float | None = None
     decode_tps: float | None = None
     generation_time: float | None = None
+    token_counts: TokenCounts | None = None
 
 
 def _identity(flow: Any, flow_headers: Any) -> tuple[str, str, str]:
@@ -63,8 +65,17 @@ def _delta(raw_req: Any, cleaned_req: Any, clean_res: Any) -> dict[str, int]:
     }
 
 
-def _usage(raw_req: Any, cleaned_req: Any, resp_data: Any, provider: str, is_hit: bool) -> dict[str, Any]:
-    if is_hit:
+def _usage(raw_req: Any, cleaned_req: Any, resp_data: Any, provider: str, tx: WireTransaction) -> dict[str, Any]:
+    token_counts = tx.token_counts
+    if token_counts is not None:
+        return {
+            "input_tokens": token_counts[0],
+            "cache_creation_input_tokens": getattr(token_counts, "cache_creation_tokens", 0),
+            "cache_read_input_tokens": token_counts[2],
+            "output_tokens": token_counts[1],
+            "reasoning_tokens": getattr(token_counts, "reasoning_tokens", 0),
+        }
+    if tx.is_hit:
         detailed_tokens = extract_detailed_token_counts(raw_req, resp_data, provider)
         detailed_tokens["cache_read_input_tokens"] = detailed_tokens["input_tokens"]
     else:
@@ -125,7 +136,7 @@ def build_wire_record(
     cleaned_req = getattr(flow, "req_data", None) or raw_req
     turn_id = derive_turn_id(flow_headers, raw_req, addon.total_requests)
     delta = _delta(raw_req, cleaned_req, getattr(flow, "cleaner_result", None))
-    usage = _usage(raw_req, cleaned_req, resp_data, provider, tx.is_hit)
+    usage = _usage(raw_req, cleaned_req, resp_data, provider, tx)
     content_val = _content(resp_data, provider, tx.is_sse)
 
     return {
