@@ -265,6 +265,15 @@ holon-coherence claude -- --dangerously-skip-permissions
   child subprocesses transparently inherit existing host authentication sessions (such as `~/.gemini`, `~/.claude.json`,
   or native OAuth tokens).
 
+#### Claude Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`)
+
+`holon-coherence claude` (and `holon-coherence run-agent claude`) sets `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` by default
+for the child process. Any caller-supplied value is preserved; to disable it for an invocation, pass `0` inline:
+
+```bash
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 holon-coherence claude
+```
+
 #### Proxy Lifecycle & Teardown Policy
 
 - **Background Daemon Mode (Default)**: The proxy container starts once in detached mode and stays running across
