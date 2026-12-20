@@ -66,6 +66,7 @@ class AgentProfile:
     apply_local_llm_env: LocalLlmEnvApplier = _apply_no_local_llm_env
     auth_key_env_vars: tuple[str, ...] = ()
     auth_key_keeps_existing: bool = False
+    default_env_vars: tuple[tuple[str, str], ...] = ()
 
     def apply_auth_key_env(self, env: dict[str, str], holon_key: str) -> None:
         for var in self.auth_key_env_vars:
@@ -73,6 +74,10 @@ class AgentProfile:
                 env.setdefault(var, holon_key)
             else:
                 env[var] = holon_key
+
+    def apply_default_env(self, env: dict[str, str]) -> None:
+        for key, value in self.default_env_vars:
+            env.setdefault(key, value)
 
 
 AGENT_PROFILES: Mapping[str, AgentProfile] = MappingProxyType(
@@ -92,6 +97,7 @@ AGENT_PROFILES: Mapping[str, AgentProfile] = MappingProxyType(
                     apply_local_llm_env=_apply_anthropic_env,
                     auth_key_env_vars=("ANTHROPIC_API_KEY",),
                     auth_key_keeps_existing=True,
+                    default_env_vars=(("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "1"),),
                 ),
                 AgentProfile(
                     name="codex",

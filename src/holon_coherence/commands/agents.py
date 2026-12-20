@@ -48,6 +48,7 @@ def build_agent_env(
     _apply_proxy_and_ca_env(env, port, drop_no_proxy)
     holon_key = env.get("HOLON_AGENT_KEY")
     profile = agent_profile(agent_name)
+    profile.apply_default_env(env)
     if local_llm_base or CoherenceSettings.from_env().local_llm_base:
         env.setdefault("USER", "holon")
         profile.apply_local_llm_env(env, port, model, holon_key)
