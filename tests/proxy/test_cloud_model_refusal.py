@@ -4,12 +4,12 @@ import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from holon_coherence.proxy.addon import MitmproxyAddon
-from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
 from holon_coherence.proxy.steps.route_local_target import route_local_target
 from tests.recorder import Recorder
 
@@ -76,7 +76,7 @@ class _StubAddon:
 
 
 def _ctx(flow: SimpleNamespace) -> RequestContext:
-    return RequestContext.from_flow(_StubAddon(), flow)  # type: ignore[arg-type]
+    return RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), flow)
 
 
 def _snapshot(request: _StubRequest) -> tuple[str, str, int, str, str, str]:
