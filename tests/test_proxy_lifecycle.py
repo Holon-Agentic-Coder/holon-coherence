@@ -702,10 +702,14 @@ class TestProxyLifecycleLocalModelReconcile:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         run = Recorder()
-        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", "a")
+        stop, model = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", "a")
+        host_spec = Recorder.returning("localhost:8081")
+        monkeypatch.setattr(f"{LIFECYCLE}.container_host_local_spec", host_spec)
         lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model="b"))
         assert lifecycle.start(recreate_if_mismatch=False) is False
         assert stop.calls == []
+        assert host_spec.calls == []
+        assert model.calls == []
 
 
 class TestContainerLocalModelProbe:

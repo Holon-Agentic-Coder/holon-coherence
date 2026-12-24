@@ -265,9 +265,9 @@ class ProxyLifecycle:
             )
 
     def _reconcile_bound_container(self, recreate_if_mismatch: bool) -> _Existing:
-        merged_spec = self._uncovered_host_spec()
         if not recreate_if_mismatch:
             return _Existing.REUSE
+        merged_spec = self._uncovered_host_spec()
         model_change = self._replaced_local_model()
         if merged_spec is None and model_change is None:
             return _Existing.REUSE
