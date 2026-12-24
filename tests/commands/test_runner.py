@@ -650,6 +650,12 @@ class TestUnverifiedLocalRouteRefusalOnRun:
     def _args(cmd: list[str]) -> argparse.Namespace:
         return argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
 
+    @classmethod
+    def _run(cls, cmd: list[str], builder: Recorder, execute: Recorder) -> int:
+        env_builder: Any = builder
+        exec_proc: Any = execute
+        return handle_run(cls._args(cmd), env_builder_fn=env_builder, exec_proc_fn=exec_proc)
+
     @staticmethod
     def _install_cli_spies(monkeypatch: pytest.MonkeyPatch) -> tuple[Recorder, Recorder]:
         builder = Recorder.returning({})
@@ -674,7 +680,7 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         builder = Recorder.returning({})
         execute = Recorder.returning(0)
         with pytest.raises(CommandExit) as exc_info:
-            handle_run(self._args(cmd), env_builder_fn=builder, exec_proc_fn=execute)
+            self._run(cmd, builder, execute)
         assert exc_info.value.exit_code == 1
         message = exc_info.value.message or ""
         assert f"no verified way to make '{program_name}' use the local model server 'localhost:8081'" in message
@@ -708,13 +714,13 @@ class TestUnverifiedLocalRouteRefusalOnRun:
     def test_agy_without_declared_endpoint_runs_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         builder = Recorder.returning({})
         execute = Recorder.returning(0)
-        assert handle_run(self._args(["agy", "-p", "x"]), env_builder_fn=builder, exec_proc_fn=execute) == 0
+        assert self._run(["agy", "-p", "x"], builder, execute) == 0
         assert [call[0][0] for call in execute.calls] == [["agy", "-p", "x"]]
 
     def test_other_program_with_declared_endpoint_runs_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
         builder = Recorder.returning({})
         execute = Recorder.returning(0)
-        assert handle_run(self._args(["curl", "-s", "x"]), env_builder_fn=builder, exec_proc_fn=execute) == 0
+        assert self._run(["curl", "-s", "x"], builder, execute) == 0
         assert len(builder.calls) == 1
         assert [call[0][0] for call in execute.calls] == [["curl", "-s", "x"]]
