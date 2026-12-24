@@ -687,7 +687,7 @@ class TestProxyLifecycleLocalModelReconcile:
         assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in docker_run
         assert "HOLON_LOCAL_MODEL=a" in docker_run
 
-    def test_host_recreation_for_non_local_caller_never_reads_model(
+    def test_host_recreation_for_non_local_caller_keeps_running_model(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         run = Recorder.returning(_completed())
@@ -695,8 +695,8 @@ class TestProxyLifecycleLocalModelReconcile:
         lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081"))
         assert lifecycle.start() is False
         assert len(stop.calls) == 1
-        assert model.calls == []
-        assert not any("HOLON_LOCAL_MODEL" in token for token in _docker_run_cmd(run))
+        assert len(model.calls) == 1
+        assert "HOLON_LOCAL_MODEL=a" in _docker_run_cmd(run)
 
     def test_model_mismatch_reused_when_recreation_disabled(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

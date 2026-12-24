@@ -300,7 +300,7 @@ class ProxyLifecycle:
 
     def _extend_intercepted_hosts(self, merged_spec: str, keep_running_model: bool) -> None:
         self.config = replace(self.config, host_local_spec=merged_spec)
-        if keep_running_model and self.config.local_model == "":
+        if keep_running_model and not self.config.local_model:
             running = container_local_model(self.container_name)
             self.config = replace(self.config, local_model=running or "")
         print(
