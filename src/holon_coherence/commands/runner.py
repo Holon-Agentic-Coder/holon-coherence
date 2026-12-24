@@ -12,7 +12,7 @@ from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
-from holon_coherence.commands.unverified_route import unverified_local_route_refusal
+from holon_coherence.commands.unverified_route import launch_argument_route_refusal
 from holon_coherence.host_local import parse_no_proxy
 from holon_coherence.settings import CoherenceSettings
 
@@ -141,7 +141,7 @@ def handle_run(
         raw_cmd = raw_cmd[1:]
     if not raw_cmd:
         raise CommandExit(1, "Error: No command specified after '--'.")
-    refusal = unverified_local_route_refusal(raw_cmd[0], CoherenceSettings.from_env().local_llm_base)
+    refusal = launch_argument_route_refusal(raw_cmd[0], CoherenceSettings.from_env().local_llm_base)
     if refusal:
         raise CommandExit(1, refusal)
 

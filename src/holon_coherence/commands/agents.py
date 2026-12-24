@@ -5,18 +5,18 @@ import os
 import shutil
 import sys
 from collections.abc import Callable
-from typing import Any, TypedDict, Unpack
+from typing import Any, NamedTuple, TypedDict, Unpack
 
 from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
 from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, agent_profile
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
+from holon_coherence.commands.agy_gateway_route import AgyGatewayRoute, plan_agy_gateway_route
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
-from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings, parse_port
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()}
@@ -118,9 +118,14 @@ def _plan_agent_route(
     return True, route
 
 
-def _setup_agent_local_route(route: LocalLlmRoute | None) -> tuple[str, ...]:
+class AgentLocalRouteSetup(NamedTuple):
+    drop_no_proxy: tuple[str, ...]
+    reachable: bool
+
+
+def _setup_agent_local_route(route: LocalLlmRoute | None) -> AgentLocalRouteSetup:
     if route is None:
-        return ()
+        return AgentLocalRouteSetup((), True)
     if route.target.port is None:
         print(
             "⚠️  --local-llm-base without a port skips the container reachability preflight; "
@@ -130,7 +135,7 @@ def _setup_agent_local_route(route: LocalLlmRoute | None) -> tuple[str, ...]:
         reachable, detail = True, "preflight skipped (no port given)"
     else:
         reachable, detail = probe_host_local_reachable(route.target.port)
-    return report_local_llm_route(route, reachable, detail)
+    return AgentLocalRouteSetup(report_local_llm_route(route, reachable, detail), reachable)
 
 
 def _execute_agent_with_cleanup(cmd: list[str], env: dict[str, str], teardown: bool) -> int:
@@ -151,6 +156,17 @@ def _ensure_agent_proxy(agent_name: str, port: int, route: LocalLlmRoute | None,
     )
 
 
+def _refuse_unreachable_gateway_route(agent_name: str, route: LocalLlmRoute, teardown: bool) -> int:
+    print(
+        f"Error: the proxy container cannot reach the local endpoint {route.target.canonical}, so {agent_name} "
+        "was not started and nothing was sent.",
+        file=sys.stderr,
+    )
+    if teardown:
+        stop_proxy_container()
+    return 1
+
+
 def run_agent(
     agent_name: str,
     agent_args: list[str],
@@ -164,11 +180,6 @@ def run_agent(
         return 1
 
     local_llm_base = _resolve_local_llm_base(options.get("local_llm_base"))
-    refusal = unverified_local_route_refusal(agent_name, local_llm_base)
-    if refusal:
-        print(refusal, file=sys.stderr)
-        return 1
-
     binary_path = resolve_agent_binary(agent_name)
     if not binary_path:
         _report_missing_binary(agent_name)
@@ -177,18 +188,33 @@ def run_agent(
     route_ok, route = _plan_agent_route(local_llm_base, port, plan_local_llm_route)
     if not route_ok:
         return 1
+    model = options.get("model")
+    gateway_route: AgyGatewayRoute | str | None = None
+    if route is not None and agent_profile(agent_name).local_route_needs_launch_arguments:
+        gateway_route = plan_agy_gateway_route(
+            binary_path=binary_path, agent_args=agent_args, model=model, port=port, route=route
+        )
+    if isinstance(gateway_route, str):
+        print(gateway_route, file=sys.stderr)
+        return 1
 
-    container_started = _ensure_agent_proxy(agent_name, port, route, options.get("model"))
-    drop_no_proxy = _setup_agent_local_route(route)
+    container_started = _ensure_agent_proxy(agent_name, port, route, model)
+    teardown = bool(options.get("ephemeral", False) and container_started)
+    local_route = _setup_agent_local_route(route)
+    if gateway_route is not None and route is not None and not local_route.reachable:
+        return _refuse_unreachable_gateway_route(agent_name, route, teardown)
     child_env = build_agent_env(
         agent_name,
         port,
-        drop_no_proxy=drop_no_proxy,
-        model=options.get("model"),
+        drop_no_proxy=local_route.drop_no_proxy,
+        model=model,
         local_llm_base=local_llm_base,
     )
-    teardown = bool(options.get("ephemeral", False) and container_started)
-    return _execute_agent_with_cleanup([binary_path, *agent_args], child_env, teardown)
+    agent_command = [binary_path, *agent_args]
+    if gateway_route is not None:
+        child_env.update(gateway_route.env_overrides())
+        agent_command = gateway_route.launch_command(binary_path, agent_args)
+    return _execute_agent_with_cleanup(agent_command, child_env, teardown)
 
 
 def handle(args: Any) -> int:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
-from holon_coherence.commands.unverified_route import UNVERIFIED_LOCAL_ROUTE_PROFILES
+from holon_coherence.commands.agy_gateway_route import OLDEST_PROVEN_AGY_VERSION_TEXT
+from holon_coherence.commands.unverified_route import LAUNCH_ARGUMENT_ROUTE_PROFILES
 from holon_coherence.host_local import GATEWAY_HOSTNAME
 from holon_coherence.settings import DEFAULT_PROXY_PORT
 
@@ -24,10 +25,12 @@ def _print_agent_run_options() -> None:
     print("  --local-llm-endpoint ENDPOINT Alias for --local-llm-base\n")
     print("note:")
     print("  Use '--' to pass flags directly to the underlying agent (e.g. '-- --help').")
-    for profile in UNVERIFIED_LOCAL_ROUTE_PROFILES:
+    for profile in LAUNCH_ARGUMENT_ROUTE_PROFILES:
         print(
-            f"  {profile.name} is refused when a local endpoint is declared (--local-llm-base, --local-llm-endpoint"
-            " or HOLON_LOCAL_LLM_BASE): it has no verified local route."
+            "  With a local endpoint declared (--local-llm-base, --local-llm-endpoint or HOLON_LOCAL_LLM_BASE),\n"
+            f"  {profile.name} starts only through its model gateway setting pointed at the proxy. It needs\n"
+            f"  --model, {profile.name} {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer and a reachable endpoint with a\n"
+            "  port; otherwise it is refused, and 'holon-coherence run' always refuses it."
         )
 
 

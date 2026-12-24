@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
 
-from holon_coherence.commands.agents import build_agent_env
+from holon_coherence.commands.agents import build_agent_env, run_agent
+from tests.commands.test_agy_gateway_route import EXPECTED_GATEWAY_ENV, GATEWAY_MODULE, install_fake_agy
+from tests.recorder import Recorder
 
 CLEARED_ENV_VARS: tuple[str, ...] = (
     "HOLON_AGENT_KEY",
@@ -25,6 +30,7 @@ CLEARED_ENV_VARS: tuple[str, ...] = (
     "ANTHROPIC_MODEL",
     "AGY_MODEL",
     "OPENAI_MODEL",
+    *EXPECTED_GATEWAY_ENV,
 )
 
 AGY_GATEWAY_URL_WITH_PROXY_PORT = "http://127.0.0.1.nip.io:8080"
@@ -117,3 +123,48 @@ def test_agy_gateway_url_uses_non_loopback_nip_io_alias() -> None:
     assert gateway.hostname not in ("127.0.0.1", "localhost", "::1")
     assert gateway.hostname.endswith(".nip.io")
     assert gateway.port == 8080
+
+
+LAUNCH_MATRIX: tuple[tuple[str, str | None, dict[str, str] | None], ...] = (
+    ("agy", None, None),
+    ("agy", "local-model", {**EXPECTED_GATEWAY_ENV, "AGY_LLM_GATEWAY_MODELS": "local-model"}),
+    ("claude", "local-model", {"ANTHROPIC_BASE_URL": ANTHROPIC_BASE_URL_WITH_PROXY_PORT}),
+    ("codex", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
+    ("opencode", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
+    ("pi", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
+)
+
+
+@pytest.mark.parametrize(("agent", "model", "expected_vars"), LAUNCH_MATRIX)
+def test_run_agent_with_local_llm_base_launches_through_the_harness_route(
+    agent: str,
+    model: str | None,
+    expected_vars: dict[str, str] | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var, value in (("HOME", tmp_path), ("CACHE_DIR", tmp_path / "cache"), ("WIRE_LOG_DIR", tmp_path / "logs")):
+        monkeypatch.setenv(var, str(value))
+    monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+    binary = install_fake_agy(tmp_path, binary_name=agent)
+    monkeypatch.setenv("PATH", f"{binary.parent}{os.pathsep}{os.defpath}")
+    execute = Recorder.returning(0)
+    ensure = Recorder.returning(False)
+    agents_module = "holon_coherence.commands.agents"
+    monkeypatch.setattr(f"{agents_module}.ensure_proxy_running", ensure)
+    monkeypatch.setattr(f"{agents_module}.probe_host_local_reachable", Recorder.returning((True, "")))
+    monkeypatch.setattr(f"{agents_module}.execute_interactive_process", execute)
+    monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+    monkeypatch.setattr(f"{GATEWAY_MODULE}.endpoint_reachable_from_host", Recorder.returning(True))
+    options: dict[str, Any] = {"port": 8080, "local_llm_base": "localhost:8081", "model": model}
+    code = run_agent(agent, ["-p", "x"], **options)
+    if expected_vars is None:
+        assert code == 1
+        assert ensure.calls == []
+        assert execute.calls == []
+        return
+    assert code == 0
+    ((command, env),) = [call[0] for call in execute.calls]
+    gateway_args = ["--model", "local-model", "--no-server"] if agent == "agy" else []
+    assert command == [str(binary), *gateway_args, "-p", "x"]
+    assert {var: env.get(var) for var in expected_vars} == expected_vars
