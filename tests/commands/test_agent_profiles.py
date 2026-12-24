@@ -21,9 +21,9 @@ from holon_coherence.commands.agent_profiles import (
 )
 from holon_coherence.commands.agents import AGENT_BINARY_MAP, build_agent_env, register, resolve_agent_binary
 from holon_coherence.commands.unverified_route import (
-    LAUNCH_ARGUMENT_ROUTE_PROFILES,
-    LAUNCH_ARGUMENT_ROUTE_PROGRAMS,
-    launch_argument_route_refusal,
+    UNVERIFIED_LOCAL_ROUTE_PROFILES,
+    UNVERIFIED_LOCAL_ROUTE_PROGRAMS,
+    unverified_local_route_refusal,
 )
 
 _COMMANDS_DIR = Path(agent_profiles.__file__).parent
@@ -238,9 +238,9 @@ def test_declared_local_model_only_names_an_id_for_translating_agents(agent_name
 
 
 def test_only_agy_needs_launch_arguments_for_its_local_route() -> None:
-    assert [name for name, profile in AGENT_PROFILES.items() if profile.local_route_needs_launch_arguments] == ["agy"]
-    assert [profile.name for profile in LAUNCH_ARGUMENT_ROUTE_PROFILES] == ["agy"]
-    assert {"agy", "antigravity"} == LAUNCH_ARGUMENT_ROUTE_PROGRAMS
+    assert [name for name, profile in AGENT_PROFILES.items() if not profile.verifies_local_route] == ["agy"]
+    assert [profile.name for profile in UNVERIFIED_LOCAL_ROUTE_PROFILES] == ["agy"]
+    assert {"agy", "antigravity"} == UNVERIFIED_LOCAL_ROUTE_PROGRAMS
 
 
 @pytest.mark.parametrize(
@@ -253,7 +253,7 @@ def test_only_agy_needs_launch_arguments_for_its_local_route() -> None:
     ],
 )
 def test_run_refuses_agy_programs_with_endpoint(program: str, program_name: str) -> None:
-    refusal = launch_argument_route_refusal(program, "localhost:8081")
+    refusal = unverified_local_route_refusal(program, "localhost:8081")
     assert refusal is not None
     assert f"cannot pass the launch arguments that keep '{program_name}' on the local model server" in refusal
     assert "'localhost:8081'" in refusal
@@ -274,4 +274,4 @@ def test_run_refuses_agy_programs_with_endpoint(program: str, program_name: str)
     ],
 )
 def test_run_allows_other_programs_and_undeclared_endpoint(program: str, local_llm_base: str | None) -> None:
-    assert launch_argument_route_refusal(program, local_llm_base) is None
+    assert unverified_local_route_refusal(program, local_llm_base) is None

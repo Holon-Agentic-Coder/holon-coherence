@@ -21,6 +21,7 @@ AGY_MODEL_FLAGS: frozenset[str] = frozenset({"--model", "-m"})
 AGY_REFUSED_FLAG_WORDS: tuple[str, ...] = ("settings", "config", "server")
 AGY_KEPT_SERVER_FLAG = "--no-server"
 HOST_REACHABILITY_TIMEOUT_SECONDS = 3.0
+MISSING_MODEL_REASON = "no local model id is declared (pass --model <id>)"
 
 _VERSION_PATTERN = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 _CHANGELOG_HEADING = re.compile(r"^#+\s*\[?v?(\d+\.\d+\.\d+)\]?(?:\s|$)")
@@ -105,9 +106,8 @@ def installed_agy_version(binary_path: str) -> tuple[int, int, int] | None:
     readers = (("package.json", _version_from_package_json), ("CHANGELOG.md", _version_from_changelog))
     for directory in (install_dir, install_dir.parent):
         for file_name, read_version in readers:
-            candidate = directory / file_name
-            if candidate.is_file():
-                return read_version(candidate)
+            if (directory / file_name).is_file():
+                return read_version(directory / file_name)
     return None
 
 
@@ -162,17 +162,17 @@ def _version_refusal(binary_path: str) -> str | None:
     if version is None:
         return f"no readable version was found for {binary_path}; agy {oldest} or newer is required"
     if version < OLDEST_PROVEN_AGY_VERSION:
-        found = ".".join(map(str, version))
-        return f"agy {found} is older than {oldest}, the oldest version proven to use the gateway"
+        return f"agy {'.'.join(map(str, version))} is older than {oldest}, the oldest version proven to use the gateway"
     return None
 
 
 def agy_gateway_refusal_message(reason: str) -> str:
     return (
         f"Error: agy cannot be routed to the local model server: {reason}.\n"
-        "Nothing was started and nothing was sent.\n"
-        "agy uses a local endpoint only through its model gateway, which needs --model <id>, agy "
-        f"{OLDEST_PROVEN_AGY_VERSION_TEXT} or newer and an endpoint with a port that the host can reach."
+        "Nothing was started and nothing was sent.\nThere is no verified way to make 'agy' use a local endpoint "
+        f"except its model gateway, which needs --model <id>, agy {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer and an "
+        "endpoint with a port that the host can reach.\nTo use the cloud deliberately, run it again without "
+        '--local-llm-base, --local-llm-endpoint and HOLON_LOCAL_LLM_BASE, e.g. holon-coherence agy -p "..."'
     )
 
 
@@ -185,7 +185,7 @@ def plan_agy_gateway_route(
     route: LocalLlmRoute | None,
 ) -> AgyGatewayRoute | str:
     if not model:
-        return agy_gateway_refusal_message("no local model id is declared (pass --model <id>)")
+        return agy_gateway_refusal_message(MISSING_MODEL_REASON)
     argument_conflict = agy_argument_conflict(agent_args, model)
     if argument_conflict:
         return agy_gateway_refusal_message(argument_conflict)

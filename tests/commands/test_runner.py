@@ -637,7 +637,7 @@ class TestChildProcessExecutionAndExitCodes:
         assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err
 
 
-class TestLaunchArgumentRouteRefusalOnRun:
+class TestUnverifiedLocalRouteRefusalOnRun:
     @pytest.fixture(autouse=True)
     def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))

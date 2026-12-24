@@ -11,7 +11,12 @@ from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
 from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, agent_profile
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
-from holon_coherence.commands.agy_gateway_route import AgyGatewayRoute, plan_agy_gateway_route
+from holon_coherence.commands.agy_gateway_route import (
+    MISSING_MODEL_REASON,
+    AgyGatewayRoute,
+    agy_gateway_refusal_message,
+    plan_agy_gateway_route,
+)
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
@@ -167,6 +172,16 @@ def _refuse_unreachable_gateway_route(agent_name: str, route: LocalLlmRoute, tea
     return 1
 
 
+def _resolve_launchable_binary(agent_name: str, needs_gateway_route: bool, model: str | None) -> str | None:
+    if needs_gateway_route and not model:
+        print(agy_gateway_refusal_message(MISSING_MODEL_REASON), file=sys.stderr)
+        return None
+    binary_path = resolve_agent_binary(agent_name)
+    if not binary_path:
+        _report_missing_binary(agent_name)
+    return binary_path
+
+
 def run_agent(
     agent_name: str,
     agent_args: list[str],
@@ -180,17 +195,17 @@ def run_agent(
         return 1
 
     local_llm_base = _resolve_local_llm_base(options.get("local_llm_base"))
-    binary_path = resolve_agent_binary(agent_name)
+    model = options.get("model")
+    needs_gateway_route = bool(local_llm_base) and not agent_profile(agent_name).verifies_local_route
+    binary_path = _resolve_launchable_binary(agent_name, needs_gateway_route, model)
     if not binary_path:
-        _report_missing_binary(agent_name)
         return 1
 
     route_ok, route = _plan_agent_route(local_llm_base, port, plan_local_llm_route)
     if not route_ok:
         return 1
-    model = options.get("model")
     gateway_route: AgyGatewayRoute | str | None = None
-    if route is not None and agent_profile(agent_name).local_route_needs_launch_arguments:
+    if route is not None and needs_gateway_route:
         gateway_route = plan_agy_gateway_route(
             binary_path=binary_path, agent_args=agent_args, model=model, port=port, route=route
         )
