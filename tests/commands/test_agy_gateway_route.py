@@ -157,6 +157,14 @@ def test_argument_conflicts_are_named(agent_args: list[str]) -> None:
     assert agy_argument_conflict(agent_args, "qwen-x") is not None
 
 
+@pytest.mark.parametrize("agent_args", [["-p", "x", "--model"], ["-m"]])
+def test_trailing_model_flag_without_value_has_its_own_reason(agent_args: list[str]) -> None:
+    reason = agy_argument_conflict(agent_args, "qwen-x")
+    assert reason is not None
+    assert "no model value" in reason
+    assert "None" not in reason
+
+
 @pytest.mark.parametrize(
     "agent_args",
     [[], ["--model", "qwen-x"], ["--model=qwen-x"], ["-m", "qwen-x"], ["-p", "use --config"], ["--no-server"]],

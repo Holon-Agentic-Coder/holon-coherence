@@ -71,10 +71,7 @@ def _without_declared_model(args: list[str], model: str) -> list[str]:
 
 def parse_agy_version(text: str) -> tuple[int, int, int] | None:
     match = _VERSION_PATTERN.fullmatch(text.strip())
-    if match is None:
-        return None
-    major, minor, patch = match.groups()
-    return int(major), int(minor), int(patch)
+    return (int(match[1]), int(match[2]), int(match[3])) if match else None
 
 
 def _version_from_package_json(path: Path) -> tuple[int, int, int] | None:
@@ -124,6 +121,8 @@ def agy_argument_conflict(agent_args: Sequence[str], model: str) -> str | None:
         flag, inline_value = _flag_and_inline_value(arg)
         if flag in AGY_MODEL_FLAGS:
             named_model = inline_value if inline_value is not None else next(iter(args[index + 1 :]), None)
+            if named_model is None:
+                return f"the arguments for agy end with {flag} but give it no model value"
             if named_model != model:
                 return f"the arguments for agy name the model '{named_model}' instead of the declared '{model}'"
             continue
