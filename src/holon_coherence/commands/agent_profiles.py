@@ -67,6 +67,7 @@ class AgentProfile:
     auth_key_env_vars: tuple[str, ...] = ()
     auth_key_keeps_existing: bool = False
     default_env_vars: tuple[tuple[str, str], ...] = ()
+    proxy_translates_local_requests: bool = False
 
     def apply_auth_key_env(self, env: dict[str, str], holon_key: str) -> None:
         for var in self.auth_key_env_vars:
@@ -79,6 +80,11 @@ class AgentProfile:
         for key, value in self.default_env_vars:
             env.setdefault(key, value)
 
+    def declared_local_model(self, model: str | None) -> str:
+        if not self.proxy_translates_local_requests:
+            return ""
+        return model or ""
+
 
 AGENT_PROFILES: Mapping[str, AgentProfile] = MappingProxyType(
     {
@@ -90,6 +96,7 @@ AGENT_PROFILES: Mapping[str, AgentProfile] = MappingProxyType(
                     binaries=("agy", "antigravity"),
                     apply_local_llm_env=_apply_gemini_gateway_env,
                     auth_key_env_vars=("GEMINI_API_KEY", "AGY_USER_TOKEN"),
+                    proxy_translates_local_requests=True,
                 ),
                 AgentProfile(
                     name="claude",

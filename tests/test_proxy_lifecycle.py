@@ -17,7 +17,7 @@ from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_C
 from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.start import ensure_proxy_running, wait_for_proxy_ready
-from holon_coherence.container.docker_probe import get_container_name
+from holon_coherence.container.docker_probe import container_local_model, get_container_name
 from holon_coherence.container.docker_run_args import ProxyLifecycleConfig, is_start_passive
 from holon_coherence.container.lifecycle import ProxyLifecycle, is_in_container
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
@@ -614,3 +614,117 @@ class TestDockerfileUserTraversal:
         content = dockerfile.read_text(encoding="utf-8")
         assert "chmod 0755 /home/mitmproxy" in content
         assert "chmod 1777 /home/mitmproxy/.holon /tmp/wire_logs" in content
+
+
+def _stub_bound_container(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run: Recorder, host_spec: str, running_model: object
+) -> tuple[Recorder, Recorder]:
+    stop = Recorder.returning(True)
+    model = Recorder.returning(running_model)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _stub_fresh_start(monkeypatch, run)
+    _stub_docker_ready(monkeypatch, Recorder(True, False, False), Recorder.returning(True))
+    monkeypatch.setattr(f"{LIFECYCLE}.is_container_bound_to_port", Recorder.returning(True))
+    monkeypatch.setattr(f"{LIFECYCLE}.container_host_local_spec", Recorder.returning(host_spec))
+    monkeypatch.setattr(f"{LIFECYCLE}.container_local_model", model)
+    monkeypatch.setattr(ProxyLifecycle, "stop", stop)
+    monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+    return stop, model
+
+
+def _docker_run_cmd(run: Recorder) -> list[str]:
+    return next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+
+
+class TestProxyLifecycleLocalModelReconcile:
+    def test_same_model_reuses_container(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder()
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model="a"))
+        assert lifecycle.start() is False
+        assert stop.calls == []
+        assert run.calls == []
+
+    @pytest.mark.parametrize(
+        ("running_model", "running_label"),
+        [("a", "'a'"), ("", "none"), (None, "unknown")],
+    )
+    def test_other_or_unconfirmed_model_recreates_with_warning(
+        self,
+        running_model: str | None,
+        running_label: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        run = Recorder.returning(_completed())
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", running_model)
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model="b"))
+        assert lifecycle.start() is False
+        assert len(stop.calls) == 1
+        out = capsys.readouterr().out
+        assert f"forwards local model {running_label}; recreating it to forward 'b'" in out
+        assert "Other sessions sharing this proxy" in out
+        assert "HOLON_LOCAL_MODEL=b" in _docker_run_cmd(run)
+
+    def test_local_run_without_model_reuses_without_reading_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder()
+        stop, model = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model=""))
+        assert lifecycle.start() is False
+        assert stop.calls == []
+        assert model.calls == []
+
+    def test_host_recreation_keeps_running_model(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        run = Recorder.returning(_completed())
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:11434", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model=""))
+        assert lifecycle.start() is False
+        assert len(stop.calls) == 1
+        docker_run = _docker_run_cmd(run)
+        assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in docker_run
+        assert "HOLON_LOCAL_MODEL=a" in docker_run
+
+    def test_host_recreation_for_non_local_caller_keeps_running_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder.returning(_completed())
+        stop, model = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:11434", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081"))
+        assert lifecycle.start() is False
+        assert len(stop.calls) == 1
+        assert len(model.calls) == 1
+        assert "HOLON_LOCAL_MODEL=a" in _docker_run_cmd(run)
+
+    def test_model_mismatch_reused_when_recreation_disabled(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder()
+        stop, model = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081", "a")
+        host_spec = Recorder.returning("localhost:8081")
+        monkeypatch.setattr(f"{LIFECYCLE}.container_host_local_spec", host_spec)
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model="b"))
+        assert lifecycle.start(recreate_if_mismatch=False) is False
+        assert stop.calls == []
+        assert host_spec.calls == []
+        assert model.calls == []
+
+
+class TestContainerLocalModelProbe:
+    @pytest.mark.parametrize(
+        ("result", "expected"),
+        [
+            (_completed(stdout="PATH=/usr/bin\nHOLON_LOCAL_MODEL=qwen-x\n"), "qwen-x"),
+            (_completed(stdout="PATH=/usr/bin\n"), ""),
+            (_completed(returncode=1, stdout="HOLON_LOCAL_MODEL=stale\n"), None),
+            (OSError("docker missing"), None),
+            (subprocess.TimeoutExpired(cmd="docker", timeout=5), None),
+        ],
+    )
+    def test_reads_running_container_model(
+        self, result: object, expected: str | None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(subprocess, "run", Recorder(result))
+        assert container_local_model("box") == expected

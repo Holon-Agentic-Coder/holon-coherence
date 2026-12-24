@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -140,3 +141,45 @@ class TestStartCommandRegistrationAndDispatch:
         register(parser.add_subparsers(dest="command"))
         args = parser.parse_args(["start"])
         assert args.port == DEFAULT_PROXY_PORT
+
+
+class TestStartLocalModelSuite:
+    def test_ensure_proxy_running_hands_local_model_to_lifecycle(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        configs: list[object] = []
+
+        def capture_start(lifecycle: ProxyLifecycle) -> bool:
+            configs.append(lifecycle.config)
+            return True
+
+        monkeypatch.setattr(ProxyLifecycle, "start", capture_start)
+        assert ensure_proxy_running(port=8080, local_model="qwen-x") is True
+        assert [getattr(config, "local_model", None) for config in configs] == ["qwen-x"]
+
+    def test_start_command_never_forwards_local_model(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("HOLON_LOCAL_MODEL", "qwen-x")
+        monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
+        args = argparse.Namespace(
+            command="start",
+            port=8080,
+            detach=True,
+            image="holon-coherence:latest",
+            passive=False,
+            build=False,
+            local_llm_base="localhost:8081",
+            web=False,
+            name=None,
+        )
+        run = Recorder.returning(SimpleNamespace(returncode=0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr("holon_coherence.container.lifecycle.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr("holon_coherence.commands.start.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.container.lifecycle.ensure_docker_image", Recorder.returning(None))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(subprocess, "run", run)
+        assert handle(args) == 0
+        docker_run = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+        assert any(token.startswith("HOLON_HOST_LOCAL_HOSTS=") for token in docker_run)
+        assert not any("HOLON_LOCAL_MODEL" in token for token in docker_run)

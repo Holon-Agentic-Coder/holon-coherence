@@ -101,11 +101,13 @@ def ensure_proxy_running(
     image: str = DEFAULT_IMAGE,
     host_local_spec: str = "",
     container_name: str | None = None,
+    local_model: str | None = None,
 ) -> bool:
     config = ProxyLifecycleConfig(
         port=port,
         image=image,
         host_local_spec=host_local_spec,
+        local_model=local_model,
         container_name=container_name,
         world_accessible_mounts=False,
     )
