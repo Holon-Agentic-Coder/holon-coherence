@@ -310,33 +310,43 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
 - **Automatic Runner Environment Configuration**:
   - **Claude Code (`claude`)**: The runner sets `ANTHROPIC_BASE_URL` to route through the proxy, supplies a dummy
     `ANTHROPIC_AUTH_TOKEN="local"`, sets `USER="holon"`, and disables telemetry / prompt caching fallbacks.
-  - **Antigravity (`agy`)**: The runner routes to the proxy using `AGY_GATEWAY_URL="http://127.0.0.1.nip.io:{port}"`.
-    Go's `net/http` client standard library automatically bypasses `HTTP_PROXY` for literal `localhost` and `127.0.0.1`;
-    using the `127.0.0.1.nip.io` alias ensures Go routes all requests through the proxy while resolving to loopback.
+  - **Antigravity (`agy`) is refused**: the inspected `agy` binaries (bundled changelogs ending at 1.6.2 and 1.6.3)
+    contain no `AGY_GATEWAY_URL` setting, and no `agy` version or sign-in state (API key or Google account sign-in) is
+    verified to honour it. `agy` would therefore keep sending prompts to Google's cloud while you believe a local model
+    serves them. holon-coherence refuses `agy` on every launch form when a local endpoint is declared with
+    `--local-llm-base`, `--local-llm-endpoint` or `HOLON_LOCAL_LLM_BASE`: `holon-coherence agy`,
+    `holon-coherence run-agent agy`, and `holon-coherence run` with a program named `agy` or `antigravity` (by name or
+    full path; for `run`, only `HOLON_LOCAL_LLM_BASE` declares an endpoint). Each exits non-zero before any container
+    starts or any process runs. `holon-coherence agy --help` and `holon-coherence run-agent --help` state this rule.
+    - Limit: a command that starts `agy` indirectly (for example `holon-coherence run sh -c agy`, or a wrapper script)
+      is not detected.
+    - A proxy started with a local endpoint does not declare one for a later run. `agy` run without a declared endpoint
+      uses Google's cloud even on such a proxy, and the proxy forwards Google model requests from any session
+      unchanged.
 - **Anthropic Protocol Normaliser**: Local OpenAI/Anthropic-compatible engines often reject proprietary Claude API
   parameters. The proxy automatically normalises outbound requests targeting local endpoints by stripping unsupported
   fields (`thinking`, `output_config`, `context_management`, prompt caching `cache_control` annotations) and removing
   `anthropic-beta` headers.
-- **Gemini v1beta <-> OpenAI ChatCompletions Bridge**: For agents emitting Google Gemini v1beta REST requests (such as
-  `agy`) targeting OpenAI-compatible local engines:
+- **Gemini v1beta <-> OpenAI ChatCompletions Bridge**: For Gemini v1beta REST requests addressed to the proxy itself
+  (`http://127.0.0.1.nip.io:<port>`) and served by OpenAI-compatible local engines. No supported agent is verified to
+  send them there today:
   - Translates `generateContent` and `streamGenerateContent` into OpenAI `/v1/chat/completions`.
   - Translates function calling declarations (`tools[].functionDeclarations`) to OpenAI `tools[].function`.
   - Translates assistant tool calls (`functionCall`) and user tool outputs (`functionResponse`) bidirectionally.
   - Translates OpenAI Server-Sent Events (SSE) streaming chunks and final finish reasons back to Gemini candidates
     format.
   - Zero modifications to cloud Gemini API calls (`generativelanguage.googleapis.com`).
-  - Forwards the `--model` id to the local server: the runner sets it as `HOLON_LOCAL_MODEL` on the proxy container,
-    and the bridge names it in the forwarded request instead of the model in the request path. When a later invocation
-    declares a different id, the shared proxy container is recreated with a warning; other sessions sharing the proxy
-    briefly lose interception and use the new id afterwards. A local invocation without `--model` keeps the running
-    id.
+  - Names the model set as `HOLON_LOCAL_MODEL` on the proxy container in the forwarded request instead of the model in
+    the request path. This forwarding is currently unused: `agy` was the only agent that declared a local model id.
+    When a later start declares a different id, the shared proxy container is recreated with a warning; other sessions
+    sharing the proxy briefly lose interception and use the new id afterwards.
 
 ```bash
 # Run Claude Code with local model server
 holon-coherence claude --local-llm-base http://localhost:8000/v1 --model qwen2.5-coder-32b
 
-# Run AGY with local model server
-holon-coherence agy --local-llm-base http://localhost:8000/v1 --model qwen2.5-coder-32b
+# AGY runs against Google's cloud only; adding a local endpoint is refused
+holon-coherence agy -p "Refactor authentication flow"
 
 # Run Pi with local model server
 holon-coherence pi --local-llm-base localhost:11434 --model ollama/llama3

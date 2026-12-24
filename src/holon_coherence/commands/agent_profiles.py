@@ -68,6 +68,8 @@ class AgentProfile:
     auth_key_keeps_existing: bool = False
     default_env_vars: tuple[tuple[str, str], ...] = ()
     proxy_translates_local_requests: bool = False
+    # why: inspected agy builds read no AGY_GATEWAY_URL, so the gateway env cannot enforce a local route
+    verifies_local_route: bool = True
 
     def apply_auth_key_env(self, env: dict[str, str], holon_key: str) -> None:
         for var in self.auth_key_env_vars:
@@ -97,6 +99,7 @@ AGENT_PROFILES: Mapping[str, AgentProfile] = MappingProxyType(
                     apply_local_llm_env=_apply_gemini_gateway_env,
                     auth_key_env_vars=("GEMINI_API_KEY", "AGY_USER_TOKEN"),
                     proxy_translates_local_requests=True,
+                    verifies_local_route=False,
                 ),
                 AgentProfile(
                     name="claude",

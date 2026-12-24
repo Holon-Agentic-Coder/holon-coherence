@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from holon_coherence.cli import main
-from holon_coherence.commands.start import plan_local_llm_route
+from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.proxy.addon import MITMProxyInterceptor
 from holon_coherence.proxy.metrics import CumulativeMetrics
@@ -73,6 +73,7 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
     for var in ("AGY_MODEL", "HOLON_LOCAL_MODEL", "HOLON_LOCAL_LLM_BASE", "HOLON_PROXY_PORT", "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
@@ -146,10 +147,28 @@ def _forwarded_model(container_env: dict[str, str], monkeypatch: pytest.MonkeyPa
     return model
 
 
+def _start_local_proxy(local_model: str) -> None:
+    ensure_proxy_running(port=8080, host_local_spec=_local_route_spec(), local_model=local_model)
+
+
 @pytest.mark.usefixtures("isolated_home")
-def test_model_flag_reaches_forwarded_request_through_container_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_agy_with_local_endpoint_starts_no_container_and_forwards_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     host = _fake_host(monkeypatch)
-    _run_cli(["agy", "--local-llm-base", "localhost:8081", "--model", "qwen-x"])
+    with pytest.raises(SystemExit) as exc_info:
+        main(["agy", "--local-llm-base", "localhost:8081", "--model", "qwen-x"])
+    assert exc_info.value.code != 0
+    assert host.run.calls == []
+    assert _docker_run_cmds(host) == []
+    assert host.stop.calls == []
+    assert "no verified way" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("isolated_home")
+def test_declared_model_reaches_forwarded_request_through_container_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = _fake_host(monkeypatch)
+    _start_local_proxy("qwen-x")
     (docker_cmd,) = _docker_run_cmds(host)
     container_env = _container_env(docker_cmd)
     assert container_env["HOLON_LOCAL_MODEL"] == "qwen-x"
@@ -157,11 +176,11 @@ def test_model_flag_reaches_forwarded_request_through_container_env(monkeypatch:
 
 
 @pytest.mark.usefixtures("isolated_home")
-def test_second_invocation_with_other_id_recreates_and_forwards_it(
+def test_second_start_with_other_id_recreates_and_forwards_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host = _fake_host(monkeypatch, running_model="qwen-x")
-    _run_cli(["agy", "--local-llm-base", "localhost:8081", "--model", "llama-y"])
+    _start_local_proxy("llama-y")
     assert len(host.stop.calls) == 1
     out = capsys.readouterr().out
     assert "'qwen-x'" in out
@@ -175,7 +194,7 @@ def test_second_invocation_with_other_id_recreates_and_forwards_it(
 @pytest.mark.usefixtures("isolated_home")
 def test_same_id_reuses_running_container(monkeypatch: pytest.MonkeyPatch) -> None:
     host = _fake_host(monkeypatch, running_model="qwen-x")
-    _run_cli(["agy", "--local-llm-base", "localhost:8081", "--model", "qwen-x"])
+    _start_local_proxy("qwen-x")
     assert host.stop.calls == []
     assert _docker_run_cmds(host) == []
 

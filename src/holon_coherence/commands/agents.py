@@ -16,6 +16,7 @@ from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
+from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings, parse_port
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()}
@@ -162,12 +163,17 @@ def run_agent(
     if port is None:
         return 1
 
+    local_llm_base = _resolve_local_llm_base(options.get("local_llm_base"))
+    refusal = unverified_local_route_refusal(agent_name, local_llm_base)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+
     binary_path = resolve_agent_binary(agent_name)
     if not binary_path:
         _report_missing_binary(agent_name)
         return 1
 
-    local_llm_base = _resolve_local_llm_base(options.get("local_llm_base"))
     route_ok, route = _plan_agent_route(local_llm_base, port, plan_local_llm_route)
     if not route_ok:
         return 1

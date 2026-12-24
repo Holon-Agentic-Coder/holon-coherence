@@ -20,6 +20,11 @@ from holon_coherence.commands.agent_profiles import (
     loopback_gateway_diagnostic,
 )
 from holon_coherence.commands.agents import AGENT_BINARY_MAP, build_agent_env, register, resolve_agent_binary
+from holon_coherence.commands.unverified_route import (
+    UNVERIFIED_LOCAL_ROUTE_PROFILES,
+    UNVERIFIED_LOCAL_ROUTE_PROGRAMS,
+    unverified_local_route_refusal,
+)
 
 _COMMANDS_DIR = Path(agent_profiles.__file__).parent
 _SHARED_OPTION_DESTS = ("ephemeral", "port", "model", "local_llm_base", "local_llm_endpoint", "agent_args")
@@ -230,3 +235,44 @@ def test_declared_local_model_only_names_an_id_for_translating_agents(agent_name
     expected = "qwen-x" if profile.proxy_translates_local_requests else ""
     assert profile.declared_local_model("qwen-x") == expected
     assert profile.declared_local_model(None) == ""
+
+
+def test_only_agy_lacks_a_verified_local_route() -> None:
+    assert [name for name, profile in AGENT_PROFILES.items() if not profile.verifies_local_route] == ["agy"]
+    assert [profile.name for profile in UNVERIFIED_LOCAL_ROUTE_PROFILES] == ["agy"]
+    assert {"agy", "antigravity"} == UNVERIFIED_LOCAL_ROUTE_PROGRAMS
+
+
+@pytest.mark.parametrize(
+    ("program", "program_name"),
+    [
+        ("agy", "agy"),
+        ("/usr/local/bin/agy", "agy"),
+        ("./antigravity", "antigravity"),
+        ("/opt/bin/antigravity", "antigravity"),
+    ],
+)
+def test_unverified_route_refuses_agy_programs_with_endpoint(program: str, program_name: str) -> None:
+    refusal = unverified_local_route_refusal(program, "localhost:8081")
+    assert refusal is not None
+    assert f"no verified way to make '{program_name}' use the local model server 'localhost:8081'" in refusal
+    assert "Nothing was started and nothing was sent." in refusal
+    assert 'holon-coherence agy -p "..."' in refusal
+
+
+@pytest.mark.parametrize(
+    ("program", "local_llm_base"),
+    [
+        ("agy2", "localhost:8081"),
+        ("pagy", "localhost:8081"),
+        ("agy.sh", "localhost:8081"),
+        ("curl", "localhost:8081"),
+        ("claude", "localhost:8081"),
+        ("agy", None),
+        ("agy", ""),
+    ],
+)
+def test_unverified_route_allows_other_programs_and_undeclared_endpoint(
+    program: str, local_llm_base: str | None
+) -> None:
+    assert unverified_local_route_refusal(program, local_llm_base) is None

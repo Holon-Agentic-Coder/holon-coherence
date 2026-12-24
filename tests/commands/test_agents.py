@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agent_flags import extract_runner_flags
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
@@ -18,7 +19,9 @@ from holon_coherence.commands.agents import (
     run_agent,
 )
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
+from holon_coherence.commands.start import ensure_proxy_running
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
+from tests.commands.test_local_model_forwarding import LIFECYCLE, _docker_run_cmds, _fake_host, _local_route_spec
 from tests.recorder import Recorder
 
 
@@ -520,9 +523,8 @@ class TestAgentProxyLocalModel:
     @pytest.mark.parametrize(
         ("agent_name", "options", "expected"),
         [
-            ("agy", {"local_llm_base": "localhost:8081", "model": "qwen-x"}, "qwen-x"),
-            ("agy", {"local_llm_base": "localhost:8081"}, ""),
             ("claude", {"local_llm_base": "localhost:8081", "model": "m"}, ""),
+            ("codex", {"local_llm_base": "localhost:8081", "model": "m"}, ""),
         ],
     )
     def test_local_route_declares_profile_model(
@@ -541,8 +543,8 @@ class TestAgentProxyLocalModel:
     def test_local_endpoint_from_env_counts_as_local(self, monkeypatch: pytest.MonkeyPatch) -> None:
         ensure = self._stub_runner(monkeypatch)
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
-        assert run_agent("agy", [], port=8080, model="qwen-x") == 0
-        assert ensure.calls[0][1]["local_model"] == "qwen-x"
+        assert run_agent("claude", [], port=8080, model="m") == 0
+        assert ensure.calls[0][1]["host_local_spec"] != ""
 
     @staticmethod
     def _stub_runner(monkeypatch: pytest.MonkeyPatch) -> Recorder:
@@ -555,3 +557,154 @@ class TestAgentProxyLocalModel:
         monkeypatch.setattr("holon_coherence.commands.agents.build_agent_env", lambda *a, **k: {})
         monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
         return ensure
+
+
+_AGENTS_MODULE = "holon_coherence.commands.agents"
+_LOCAL_ENDPOINT_ARGV: list[tuple[list[str], dict[str, str]]] = [
+    (["agy", "--local-llm-base", "localhost:8081"], {}),
+    (["agy", "--local-llm-endpoint", "localhost:8081"], {}),
+    (["run-agent", "agy", "--local-llm-base", "localhost:8081"], {}),
+    (["run-agent", "agy", "--local-llm-endpoint", "http://localhost:11434/v1"], {}),
+    (["agy"], {"HOLON_LOCAL_LLM_BASE": "localhost:8081"}),
+    (["run-agent", "agy"], {"HOLON_LOCAL_LLM_BASE": "localhost:8081"}),
+]
+
+
+class _RunnerSpies:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, binary: str | None = "/opt/bin/agent") -> None:
+        self.resolve = Recorder.returning(binary)
+        self.ensure = Recorder.returning(False)
+        self.execute = Recorder.returning(0)
+        self.probe = Recorder.returning((True, ""))
+        self.stop = Recorder.returning(None)
+        self.docker = Recorder.returning(None)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.resolve_agent_binary", self.resolve)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.ensure_proxy_running", self.ensure)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", self.execute)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.probe_host_local_reachable", self.probe)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.stop_proxy_container", self.stop)
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr("subprocess.run", self.docker)
+        monkeypatch.setattr("subprocess.call", self.docker)
+
+    def all_calls(self) -> list[Any]:
+        spies = (self.resolve, self.ensure, self.execute, self.probe, self.stop, self.docker)
+        return [call for spy in spies for call in spy.calls]
+
+
+def _cli_exit_code(argv: list[str]) -> int | str | None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(argv)
+    return exc_info.value.code
+
+
+class TestUnverifiedLocalRouteRefusal:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+        monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+        monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+        for var in ("HOLON_LOCAL_LLM_BASE", "HOLON_HOST_LOCAL_HOSTS", "HOLON_PROXY_PORT", "HOLON_AGENT_KEY"):
+            monkeypatch.delenv(var, raising=False)
+
+    @pytest.mark.parametrize(("argv", "env"), _LOCAL_ENDPOINT_ARGV)
+    def test_agy_with_local_endpoint_refuses_before_anything_starts(
+        self,
+        argv: list[str],
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        spies = _RunnerSpies(monkeypatch)
+        assert _cli_exit_code(argv) != 0
+        err = capsys.readouterr().err
+        assert "no verified way" in err
+        assert "Nothing was started and nothing was sent" in err
+        assert 'holon-coherence agy -p "..."' in err
+        assert spies.all_calls() == []
+
+    def test_refusal_holds_when_antigravity_binary_would_resolve(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spies = _RunnerSpies(monkeypatch, binary="/opt/bin/antigravity")
+        assert run_agent("agy", ["-p", "x"], port=8080, local_llm_base="localhost:8081") == 1
+        assert "no verified way" in capsys.readouterr().err
+        assert spies.resolve.calls == []
+        assert spies.all_calls() == []
+
+    def test_missing_binary_does_not_mask_refusal(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _RunnerSpies(monkeypatch, binary=None)
+        assert run_agent("agy", [], port=8080, local_llm_base="localhost:8081") == 1
+        err = capsys.readouterr().err
+        assert "no verified way" in err
+        assert "not found on PATH" not in err
+
+    def test_empty_local_endpoint_does_not_refuse(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        spies = _RunnerSpies(monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "")
+        assert run_agent("agy", ["-p", "x"], port=8080) == 0
+        assert len(spies.execute.calls) == 1
+
+    def test_agy_without_local_endpoint_runs_as_before(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spies = _RunnerSpies(monkeypatch)
+        assert run_agent("agy", ["-p", "x"], port=8080) == 0
+        assert spies.ensure.calls == [((), {"port": 8080, "host_local_spec": ""})]
+        assert len(spies.execute.calls) == 1
+        assert spies.execute.calls[0][0][0] == ["/opt/bin/agent", "-p", "x"]
+        assert "no verified way" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize("agent_name", ["claude", "codex", "opencode", "pi"])
+    def test_other_harnesses_with_local_endpoint_run_as_before(
+        self, agent_name: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spies = _RunnerSpies(monkeypatch)
+        assert _cli_exit_code([agent_name, "--port", "8080", "--local-llm-base", "localhost:8081"]) == 0
+        assert len(spies.ensure.calls) == 1
+        assert spies.ensure.calls[0][1]["host_local_spec"] != ""
+        assert len(spies.execute.calls) == 1
+        assert "no verified way" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize("argv", [["agy", "--help"], ["run-agent", "--help"]])
+    def test_help_states_agy_refusal(self, argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+        assert _cli_exit_code(argv) == 0
+        out = capsys.readouterr().out
+        assert "agy is refused when a local endpoint is declared" in out
+        assert "HOLON_LOCAL_LLM_BASE" in out
+
+    @pytest.mark.parametrize("argv", [["agy"], ["run-agent", "agy"], ["run", "agy"]])
+    def test_agy_refused_after_local_proxy_start(
+        self, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+        host = _fake_host(monkeypatch)
+        ensure_proxy_running(port=8080, host_local_spec=_local_route_spec())
+        assert len(_docker_run_cmds(host)) == 1
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        resolve = Recorder.returning("/opt/bin/agy")
+        execute = Recorder.returning(0)
+        popen = Recorder.returning(None)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.resolve_agent_binary", resolve)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        monkeypatch.setattr("subprocess.Popen", popen)
+        assert _cli_exit_code(argv) not in (0, None)
+        assert "no verified way to make 'agy'" in capsys.readouterr().err
+        assert len(_docker_run_cmds(host)) == 1
+        assert resolve.calls == []
+        assert execute.calls == []
+        assert popen.calls == []
+
+    def test_agy_without_endpoint_on_proxy_holding_local_target_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", _local_route_spec())
+        spies = _RunnerSpies(monkeypatch)
+        assert run_agent("agy", ["-p", "x"], port=8080) == 0
+        assert spies.ensure.calls == [((), {"port": 8080, "host_local_spec": ""})]
+        assert spies.execute.calls[0][0][0] == ["/opt/bin/agent", "-p", "x"]
+        assert len(spies.execute.calls) == 1
