@@ -267,27 +267,24 @@ class ProxyLifecycle:
     def _reconcile_bound_container(self, recreate_if_mismatch: bool) -> _Existing:
         if not recreate_if_mismatch:
             return _Existing.REUSE
-        merged_spec = self._uncovered_host_spec()
+        declared_spec = self.config.host_local_spec
         model_change = self._replaced_local_model()
-        if merged_spec is None and model_change is None:
+        if not declared_spec and model_change is None:
+            return _Existing.REUSE
+        running_spec = container_host_local_spec(self.container_name)
+        hosts_missing = not host_local_covered(declared_spec, running_spec)
+        if not hosts_missing and model_change is None:
             return _Existing.REUSE
 
-        if merged_spec is not None:
-            self._extend_intercepted_hosts(merged_spec, keep_running_model=model_change is None)
+        joined_spec = encode_targets((*decode_targets(running_spec), *decode_targets(declared_spec)))
+        self.config = replace(self.config, host_local_spec=joined_spec)
+        if hosts_missing:
+            self._announce_missing_hosts(keep_running_model=model_change is None)
         if model_change is not None:
             print(model_change.warning())
         self.stop(self.container_name)
         self._wait_for_port_release()
         return _Existing.RECREATE
-
-    def _uncovered_host_spec(self) -> str | None:
-        required_spec = self.config.host_local_spec
-        if not required_spec:
-            return None
-        existing_spec = container_host_local_spec(self.container_name)
-        if host_local_covered(required_spec, existing_spec):
-            return None
-        return encode_targets((*decode_targets(existing_spec), *decode_targets(required_spec)))
 
     def _replaced_local_model(self) -> _LocalModelChange | None:
         declared = self.config.local_model
@@ -298,13 +295,12 @@ class ProxyLifecycle:
             return None
         return _LocalModelChange(running=running, declared=declared)
 
-    def _extend_intercepted_hosts(self, merged_spec: str, keep_running_model: bool) -> None:
-        self.config = replace(self.config, host_local_spec=merged_spec)
+    def _announce_missing_hosts(self, keep_running_model: bool) -> None:
         if keep_running_model and not self.config.local_model:
             running = container_local_model(self.container_name)
             self.config = replace(self.config, local_model=running or "")
         print(
-            f"♻️  Running proxy container does not intercept {merged_spec}; recreating it. "
+            f"♻️  Running proxy container does not intercept {self.config.host_local_spec}; recreating it. "
             "Other sessions sharing this proxy will briefly lose interception."
         )
 

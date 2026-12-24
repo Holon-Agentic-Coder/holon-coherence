@@ -711,6 +711,51 @@ class TestProxyLifecycleLocalModelReconcile:
         assert host_spec.calls == []
         assert model.calls == []
 
+    @pytest.mark.parametrize("declared_spec", ["localhost:11434", ""])
+    def test_model_recreation_keeps_every_running_host(
+        self,
+        declared_spec: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        run = Recorder.returning(_completed())
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081,localhost:11434", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec=declared_spec, local_model="b"))
+        assert lifecycle.start() is False
+        assert len(stop.calls) == 1
+        docker_run = _docker_run_cmd(run)
+        assert f"{HOST_LOCAL_ENV_VAR}=localhost:8081,localhost:11434" in docker_run
+        assert "HOLON_LOCAL_MODEL=b" in docker_run
+        out = capsys.readouterr().out
+        assert "recreating it to forward 'b'" in out
+        assert "does not intercept" not in out
+
+    def test_missing_host_and_model_change_join_both_host_sets(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        run = Recorder.returning(_completed())
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:11434", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:8081", local_model="b"))
+        assert lifecycle.start() is False
+        assert len(stop.calls) == 1
+        docker_run = _docker_run_cmd(run)
+        assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in docker_run
+        assert "HOLON_LOCAL_MODEL=b" in docker_run
+        out = capsys.readouterr().out
+        assert "does not intercept localhost:11434,localhost:8081" in out
+        assert "recreating it to forward 'b'" in out
+
+    def test_covered_hosts_with_same_model_reuse_container(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder()
+        stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, "localhost:8081,localhost:11434", "a")
+        lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec="localhost:11434", local_model="a"))
+        assert lifecycle.start() is False
+        assert stop.calls == []
+        assert run.calls == []
+
 
 class TestContainerLocalModelProbe:
     @pytest.mark.parametrize(
