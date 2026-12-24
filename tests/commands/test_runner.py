@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agents import build_agent_env
 from holon_coherence.commands.ca import CA_ENV_VARS, find_system_ca_bundle, get_or_create_merged_ca_bundle
@@ -22,6 +23,7 @@ from holon_coherence.commands.runner import (
     build_proxy_env,
     execute_interactive_process,
     handle,
+    handle_run,
     register,
 )
 from tests.recorder import Recorder
@@ -633,3 +635,86 @@ class TestChildProcessExecutionAndExitCodes:
         assert code == 126
         captured = capsys.readouterr()
         assert "Error: Failed to execute '/usr/local/bin/nonexecutable': Permission denied" in captured.err
+
+
+class TestUnverifiedLocalRouteRefusalOnRun:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+        monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+        monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+
+    @staticmethod
+    def _args(cmd: list[str]) -> argparse.Namespace:
+        return argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+
+    @staticmethod
+    def _install_cli_spies(monkeypatch: pytest.MonkeyPatch) -> tuple[Recorder, Recorder]:
+        builder = Recorder.returning({})
+        execute = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.runner.build_proxy_env", builder)
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        return builder, execute
+
+    @pytest.mark.parametrize(
+        ("cmd", "program_name"),
+        [
+            (["agy", "-p", "x"], "agy"),
+            (["--", "agy"], "agy"),
+            (["/usr/local/bin/agy"], "agy"),
+            (["antigravity"], "antigravity"),
+        ],
+    )
+    def test_agy_program_with_declared_endpoint_runs_nothing(
+        self, cmd: list[str], program_name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        builder = Recorder.returning({})
+        execute = Recorder.returning(0)
+        with pytest.raises(CommandExit) as exc_info:
+            handle_run(self._args(cmd), env_builder_fn=builder, exec_proc_fn=execute)
+        assert exc_info.value.exit_code == 1
+        message = exc_info.value.message or ""
+        assert f"no verified way to make '{program_name}' use the local model server 'localhost:8081'" in message
+        assert "Nothing was started and nothing was sent" in message
+        assert builder.calls == []
+        assert execute.calls == []
+
+    def test_cli_run_agy_with_declared_endpoint_exits_non_zero(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        builder, execute = self._install_cli_spies(monkeypatch)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "agy"])
+        assert exc_info.value.code == 1
+        assert "no verified way to make 'agy'" in capsys.readouterr().err
+        assert builder.calls == []
+        assert execute.calls == []
+
+    def test_run_rejects_local_llm_base_flag_before_running(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        builder, execute = self._install_cli_spies(monkeypatch)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "--local-llm-base", "localhost:8081", "agy"])
+        assert exc_info.value.code not in (0, None)
+        capsys.readouterr()
+        assert builder.calls == []
+        assert execute.calls == []
+
+    def test_agy_without_declared_endpoint_runs_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        builder = Recorder.returning({})
+        execute = Recorder.returning(0)
+        assert handle_run(self._args(["agy", "-p", "x"]), env_builder_fn=builder, exec_proc_fn=execute) == 0
+        assert [call[0][0] for call in execute.calls] == [["agy", "-p", "x"]]
+
+    def test_other_program_with_declared_endpoint_runs_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        builder = Recorder.returning({})
+        execute = Recorder.returning(0)
+        assert handle_run(self._args(["curl", "-s", "x"]), env_builder_fn=builder, exec_proc_fn=execute) == 0
+        assert len(builder.calls) == 1
+        assert [call[0][0] for call in execute.calls] == [["curl", "-s", "x"]]

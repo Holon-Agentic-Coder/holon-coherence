@@ -4,7 +4,7 @@ import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -21,26 +21,8 @@ GEMINI_BODY = json.dumps({"contents": [{"role": "user", "parts": [{"text": "proj
 CLOUD_MODEL_HOSTS = [
     "cloudcode-pa.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
-    "daily-cloudcode-pa.sandbox.googleapis.com",
-    "autopush-cloudcode-pa.sandbox.googleapis.com",
-    "aicode.googleapis.com",
-    "daily-aicode.googleapis.com",
     "generativelanguage.googleapis.com",
-    "GenerativeLanguage.googleapis.com.",
-    "aiplatform.googleapis.com",
     "us-central1-aiplatform.googleapis.com",
-    "europe-west4-aiplatform.googleapis.com",
-]
-
-NOT_MODEL_HOSTS = [
-    "oauth2.googleapis.com",
-    "storage.googleapis.com",
-    "www.googleapis.com",
-    "accounts.google.com",
-    "generativelanguage.googleapis.com.example.net",
-    "evilgenerativelanguage.googleapis.com",
-    "generativelanguage-googleapis.com",
-    "cloudcode-pa.googleapis.co",
 ]
 
 
@@ -83,11 +65,6 @@ def _snapshot(request: _StubRequest) -> tuple[str, str, int, str, str, str]:
     return (request.host, request.pretty_host, request.port, request.scheme, request.path, request.text)
 
 
-def _response_body(flow: SimpleNamespace) -> dict[str, Any]:
-    body: dict[str, Any] = json.loads(flow.response.content)
-    return body
-
-
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -106,46 +83,7 @@ def local_target_declared(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("local_target_declared")
 @pytest.mark.parametrize("host", CLOUD_MODEL_HOSTS)
-def test_cloud_model_host_is_refused_while_local_target_declared(host: str) -> None:
-    request = _StubRequest(host)
-    before = _snapshot(request)
-    flow = _flow(request)
-    assert route_local_target(_ctx(flow)) is Outcome.HALT
-    assert flow.response.status_code == 403
-    error = _response_body(flow)["error"]
-    assert error["status"] == "PERMISSION_DENIED"
-    assert host in error["message"]
-    assert "local model endpoint is declared" in error["message"]
-    assert _snapshot(request) == before
-
-
-@pytest.mark.usefixtures("local_target_declared")
-@pytest.mark.parametrize(
-    ("host", "pretty_host"),
-    [
-        ("generativelanguage.googleapis.com", "api.example.net"),
-        ("203.0.113.7", "generativelanguage.googleapis.com"),
-    ],
-)
-def test_either_connection_host_or_host_header_triggers_refusal(host: str, pretty_host: str) -> None:
-    flow = _flow(_StubRequest(host, pretty_host=pretty_host))
-    assert route_local_target(_ctx(flow)) is Outcome.HALT
-    assert flow.response.status_code == 403
-
-
-@pytest.mark.parametrize("host", CLOUD_MODEL_HOSTS)
-def test_cloud_model_host_passes_through_without_local_target(host: str) -> None:
-    request = _StubRequest(host)
-    before = _snapshot(request)
-    flow = _flow(request)
-    assert route_local_target(_ctx(flow)) is Outcome.CONTINUE
-    assert flow.response is None
-    assert _snapshot(request) == before
-
-
-@pytest.mark.usefixtures("local_target_declared")
-@pytest.mark.parametrize("host", NOT_MODEL_HOSTS)
-def test_unrelated_and_look_alike_hosts_are_not_refused(host: str) -> None:
+def test_cloud_model_request_passes_unchanged_while_local_target_held(host: str) -> None:
     request = _StubRequest(host)
     before = _snapshot(request)
     flow = _flow(request)
@@ -164,7 +102,7 @@ def test_request_to_proxy_own_port_is_still_rewritten_to_local_target() -> None:
 
 
 @pytest.mark.usefixtures("local_target_declared")
-def test_addon_pipeline_halts_cloud_model_request_before_cleaning(
+def test_addon_pipeline_forwards_cloud_model_request_while_local_target_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     telemetry = Recorder.returning(None)
@@ -181,13 +119,12 @@ def test_addon_pipeline_halts_cloud_model_request_before_cleaning(
     monkeypatch.setattr(addon.interceptor, "intercept_request", intercept)
     request = _StubRequest("cloudcode-pa.googleapis.com")
     request.path = "/v1internal:generateContent"
-    before = _snapshot(request)
     flow = _flow(request)
     addon.request(flow)
-    assert flow.response.status_code == 403
-    assert "cloudcode-pa.googleapis.com" in _response_body(flow)["error"]["message"]
-    assert intercept.calls == []
-    assert telemetry.calls == []
-    assert addon.total_requests == 0
-    assert not hasattr(flow, "provider")
-    assert _snapshot(request) == before
+    assert flow.response is None
+    assert (request.host, request.pretty_host, request.port, request.scheme) == (
+        "cloudcode-pa.googleapis.com",
+        "cloudcode-pa.googleapis.com",
+        443,
+        "https",
+    )

@@ -9,21 +9,17 @@ from typing import Any, TypedDict, Unpack
 
 from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
 from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
-from holon_coherence.commands.agent_profiles import AGENT_PROFILES, _apply_gemini_gateway_env, agent_profile
+from holon_coherence.commands.agent_profiles import AGENT_PROFILES, agent_profile
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
+from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings, parse_port
 
 AGENT_BINARY_MAP: dict[str, list[str]] = {name: list(profile.binaries) for name, profile in AGENT_PROFILES.items()}
-
-# why: inspected agy builds read no AGY_GATEWAY_URL, so the gateway env cannot enforce a local route
-_AGENTS_WITHOUT_VERIFIED_LOCAL_ROUTE: frozenset[str] = frozenset(
-    name for name, profile in AGENT_PROFILES.items() if profile.apply_local_llm_env is _apply_gemini_gateway_env
-)
 
 
 def resolve_agent_binary(agent_name: str) -> str | None:
@@ -89,16 +85,6 @@ def _report_missing_binary(agent_name: str) -> None:
     print(
         f"Error: Agent CLI binary '{primary_bin}' not found on PATH.\n"
         f"Please install '{primary_bin}' and ensure it is accessible in your PATH.",
-        file=sys.stderr,
-    )
-
-
-def _report_unverified_local_route(agent_name: str, local_llm_base: str) -> None:
-    print(
-        f"Error: there is no verified way to make '{agent_name}' use the local model server '{local_llm_base}'.\n"
-        "Nothing was started and nothing was sent.\n"
-        "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
-        f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {agent_name} -p "..."',
         file=sys.stderr,
     )
 
@@ -178,8 +164,9 @@ def run_agent(
         return 1
 
     local_llm_base = _resolve_local_llm_base(options.get("local_llm_base"))
-    if local_llm_base and agent_name in _AGENTS_WITHOUT_VERIFIED_LOCAL_ROUTE:
-        _report_unverified_local_route(agent_name, local_llm_base)
+    refusal = unverified_local_route_refusal(agent_name, local_llm_base)
+    if refusal:
+        print(refusal, file=sys.stderr)
         return 1
 
     binary_path = resolve_agent_binary(agent_name)

@@ -19,7 +19,9 @@ from holon_coherence.commands.agents import (
     run_agent,
 )
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
+from holon_coherence.commands.start import ensure_proxy_running
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
+from tests.commands.test_local_model_forwarding import LIFECYCLE, _docker_run_cmds, _fake_host, _local_route_spec
 from tests.recorder import Recorder
 
 
@@ -668,3 +670,41 @@ class TestUnverifiedLocalRouteRefusal:
         assert spies.ensure.calls[0][1]["host_local_spec"] != ""
         assert len(spies.execute.calls) == 1
         assert "no verified way" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize("argv", [["agy", "--help"], ["run-agent", "--help"]])
+    def test_help_states_agy_refusal(self, argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+        assert _cli_exit_code(argv) == 0
+        out = capsys.readouterr().out
+        assert "agy is refused when a local endpoint is declared" in out
+        assert "HOLON_LOCAL_LLM_BASE" in out
+
+    @pytest.mark.parametrize("argv", [["agy"], ["run-agent", "agy"], ["run", "agy"]])
+    def test_agy_refused_after_local_proxy_start(
+        self, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+        host = _fake_host(monkeypatch)
+        ensure_proxy_running(port=8080, host_local_spec=_local_route_spec())
+        assert len(_docker_run_cmds(host)) == 1
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        resolve = Recorder.returning("/opt/bin/agy")
+        execute = Recorder.returning(0)
+        popen = Recorder.returning(None)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.resolve_agent_binary", resolve)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        monkeypatch.setattr("subprocess.Popen", popen)
+        assert _cli_exit_code(argv) not in (0, None)
+        assert "no verified way to make 'agy'" in capsys.readouterr().err
+        assert len(_docker_run_cmds(host)) == 1
+        assert resolve.calls == []
+        assert execute.calls == []
+        assert popen.calls == []
+
+    def test_agy_without_endpoint_on_proxy_holding_local_target_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", _local_route_spec())
+        spies = _RunnerSpies(monkeypatch)
+        assert run_agent("agy", ["-p", "x"], port=8080) == 0
+        assert spies.ensure.calls == [((), {"port": 8080, "host_local_spec": ""})]
+        assert spies.execute.calls[0][0][0] == ["/opt/bin/agent", "-p", "x"]
+        assert len(spies.execute.calls) == 1

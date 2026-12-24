@@ -8,45 +8,21 @@ from typing import Any
 from holon_coherence.host_local import GATEWAY_HOSTNAME, targets_from_env
 from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.routing import _make_http_response
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.settings import CoherenceSettings, in_container
 
 __all__ = ["LocalProtocolAdapter", "adapt_local_protocol", "register_local_protocol_adapter", "route_local_target"]
 
 _SELF_HOSTS = ("127.0.0.1", "localhost", "127.0.0.1.nip.io", "localhost.nip.io")
-_CLOUD_MODEL_HOST = re.compile(
-    r"^(?:[a-z0-9-]+-)?(?:cloudcode-pa|aicode|generativelanguage|aiplatform)(?:\.[a-z0-9-]+)*\.googleapis\.com$"
-)
-
-
-def _is_cloud_model_host(raw_host: str) -> bool:
-    return _CLOUD_MODEL_HOST.match(raw_host.lower().rstrip(".")) is not None
-
-
-def _refuse_cloud_model_request(ctx: RequestContext, host: str) -> Outcome:
-    message = (
-        f"holon-coherence refused a cloud model request to {host}: "
-        "a local model endpoint is declared, so cloud model hosts are blocked"
-    )
-    payload = {"error": {"code": 403, "status": "PERMISSION_DENIED", "message": message}}
-    ctx.flow.response = _make_http_response(
-        ctx.flow, 403, json.dumps(payload).encode("utf-8"), {"Content-Type": "application/json"}
-    )
-    return Outcome.HALT
 
 
 def route_local_target(ctx: RequestContext) -> Outcome:
     request = ctx.flow.request
-    targets = targets_from_env()
-    if targets:
-        for host in (getattr(request, "host", "") or "", getattr(request, "pretty_host", "") or ""):
-            if _is_cloud_model_host(host):
-                return _refuse_cloud_model_request(ctx, host)
     req_host = (getattr(request, "pretty_host", "") or getattr(request, "host", "")).lower()
     req_port = getattr(request, "port", None)
     if req_host not in _SELF_HOSTS or req_port not in ctx.addon._proxy_own_ports():
         return Outcome.CONTINUE
+    targets = targets_from_env()
     if not targets:
         return Outcome.CONTINUE
     target = targets[0]
