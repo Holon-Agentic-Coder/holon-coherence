@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import NoReturn
 
 from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_CA_PEM_FILENAME, generate_root_ca
@@ -17,6 +17,7 @@ from holon_coherence.container.docker_probe import (
     DOCKER_CMD_TIMEOUT_SECONDS,
     check_docker_daemon,
     container_host_local_spec,
+    container_local_model,
     get_container_name,
     host_local_covered,
     is_container_bound_to_port,
@@ -89,6 +90,20 @@ class _Existing(enum.Enum):
     NONE = "none"
     REUSE = "reuse"
     RECREATE = "recreate"
+
+
+@dataclass(frozen=True)
+class _LocalModelChange:
+    running: str | None
+    declared: str
+
+    def warning(self) -> str:
+        running_label = "unknown" if self.running is None else (f"'{self.running}'" if self.running else "none")
+        return (
+            f"♻️  Running proxy container forwards local model {running_label}; "
+            f"recreating it to forward '{self.declared}'. "
+            f"Other sessions sharing this proxy will briefly lose interception and use '{self.declared}' afterwards."
+        )
 
 
 class ProxyLifecycle:
@@ -250,22 +265,48 @@ class ProxyLifecycle:
             )
 
     def _reconcile_bound_container(self, recreate_if_mismatch: bool) -> _Existing:
-        required_spec = self.config.host_local_spec
-        if not required_spec:
+        merged_spec = self._uncovered_host_spec()
+        if not recreate_if_mismatch:
             return _Existing.REUSE
-        existing_spec = container_host_local_spec(self.container_name)
-        if host_local_covered(required_spec, existing_spec) or not recreate_if_mismatch:
+        model_change = self._replaced_local_model()
+        if merged_spec is None and model_change is None:
             return _Existing.REUSE
 
-        merged_spec = encode_targets((*decode_targets(existing_spec), *decode_targets(required_spec)))
+        if merged_spec is not None:
+            self._extend_intercepted_hosts(merged_spec, keep_running_model=model_change is None)
+        if model_change is not None:
+            print(model_change.warning())
+        self.stop(self.container_name)
+        self._wait_for_port_release()
+        return _Existing.RECREATE
+
+    def _uncovered_host_spec(self) -> str | None:
+        required_spec = self.config.host_local_spec
+        if not required_spec:
+            return None
+        existing_spec = container_host_local_spec(self.container_name)
+        if host_local_covered(required_spec, existing_spec):
+            return None
+        return encode_targets((*decode_targets(existing_spec), *decode_targets(required_spec)))
+
+    def _replaced_local_model(self) -> _LocalModelChange | None:
+        declared = self.config.local_model
+        if not declared:
+            return None
+        running = container_local_model(self.container_name)
+        if running == declared:
+            return None
+        return _LocalModelChange(running=running, declared=declared)
+
+    def _extend_intercepted_hosts(self, merged_spec: str, keep_running_model: bool) -> None:
         self.config = replace(self.config, host_local_spec=merged_spec)
+        if keep_running_model and self.config.local_model == "":
+            running = container_local_model(self.container_name)
+            self.config = replace(self.config, local_model=running or "")
         print(
             f"♻️  Running proxy container does not intercept {merged_spec}; recreating it. "
             "Other sessions sharing this proxy will briefly lose interception."
         )
-        self.stop(self.container_name)
-        self._wait_for_port_release()
-        return _Existing.RECREATE
 
     def _wait_for_port_release(self) -> None:
         port = self.config.port

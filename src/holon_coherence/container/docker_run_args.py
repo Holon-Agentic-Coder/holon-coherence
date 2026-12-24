@@ -10,6 +10,7 @@ from holon_coherence.ca_generator import (
     MITMPROXY_CA_PEM_FILENAME,
 )
 from holon_coherence.container.docker_probe import CONTAINER_PROXY_PORT, get_container_name
+from holon_coherence.container.local_model_args import local_model_container_args
 from holon_coherence.file_modes import OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE
 from holon_coherence.host_local import GATEWAY_HOSTNAME, HOST_LOCAL_ENV_VAR
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
@@ -55,6 +56,7 @@ class ProxyLifecycleConfig:
     container_name: str | None = None
     image: str = DEFAULT_IMAGE
     host_local_spec: str = ""
+    local_model: str | None = None
     passive: bool = False
     web_password: str | None = None
     ca_dir: str = "~/.holon/proxy-ca"
@@ -155,6 +157,7 @@ def _build_docker_run_args(
         "-e",
         f"HOLON_PASSIVE_MONITORING={'1' if passive else '0'}",
         *host_local_container_args(config.host_local_spec),
+        *local_model_container_args(config.local_model),
         *_web_inspector_args(actual_web_port, env_file),
         config.image,
         "start",

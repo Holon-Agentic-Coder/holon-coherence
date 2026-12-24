@@ -123,3 +123,17 @@ def test_web_token_path_is_writable_under_read_only_root(monkeypatch: pytest.Mon
     assert web_token.WEB_TOKEN_PATH.endswith("/.holon/web-token")
     assert any(container_token_path.startswith(root + "/") for root in writable_roots)
     assert f"{tmp_path / 'cache'}:/home/mitmproxy/.holon/cache" in cmd
+
+
+def test_declared_local_model_is_one_env_pair_before_image(tmp_path: Path) -> None:
+    cmd = _build_docker_run_args(_config(tmp_path, local_model="qwen-x"), 8080, None)
+    assert cmd.count("HOLON_LOCAL_MODEL=qwen-x") == 1
+    env_index = cmd.index("HOLON_LOCAL_MODEL=qwen-x")
+    assert cmd[env_index - 1] == "-e"
+    assert env_index < cmd.index(DEFAULT_IMAGE)
+
+
+@pytest.mark.parametrize("local_model", [None, ""])
+def test_absent_local_model_adds_no_env(tmp_path: Path, local_model: str | None) -> None:
+    cmd = _build_docker_run_args(_config(tmp_path, local_model=local_model), 8080, None)
+    assert not any("HOLON_LOCAL_MODEL" in token for token in cmd)

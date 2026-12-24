@@ -217,3 +217,16 @@ def test_register_builds_run_agent_and_one_parser_per_agent() -> None:
     assert [dest for dest, _ in shared[0]] == list(_SHARED_OPTION_DESTS)
     agent_action = next(action for action in parsers[0]._actions if action.dest == "agent")
     assert tuple(agent_action.choices or ()) == SUPPORTED_AGENTS
+
+
+def test_only_agy_needs_proxy_translated_local_requests() -> None:
+    translating = {name for name, profile in AGENT_PROFILES.items() if profile.proxy_translates_local_requests}
+    assert translating == {"agy"}
+
+
+@pytest.mark.parametrize("agent_name", SUPPORTED_AGENTS)
+def test_declared_local_model_only_names_an_id_for_translating_agents(agent_name: str) -> None:
+    profile = AGENT_PROFILES[agent_name]
+    expected = "qwen-x" if profile.proxy_translates_local_requests else ""
+    assert profile.declared_local_model("qwen-x") == expected
+    assert profile.declared_local_model(None) == ""

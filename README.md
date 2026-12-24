@@ -325,6 +325,11 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
   - Translates OpenAI Server-Sent Events (SSE) streaming chunks and final finish reasons back to Gemini candidates
     format.
   - Zero modifications to cloud Gemini API calls (`generativelanguage.googleapis.com`).
+  - Forwards the `--model` id to the local server: the runner sets it as `HOLON_LOCAL_MODEL` on the proxy container,
+    and the bridge names it in the forwarded request instead of the model in the request path. When a later invocation
+    declares a different id, the shared proxy container is recreated with a warning; other sessions sharing the proxy
+    briefly lose interception and use the new id afterwards. A local invocation without `--model` keeps the running
+    id.
 
 ```bash
 # Run Claude Code with local model server

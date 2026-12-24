@@ -140,6 +140,16 @@ def _execute_agent_with_cleanup(cmd: list[str], env: dict[str, str], teardown: b
             stop_proxy_container()
 
 
+def _ensure_agent_proxy(agent_name: str, port: int, route: LocalLlmRoute | None, model: str | None) -> bool:
+    if route is None:
+        return ensure_proxy_running(port=port, host_local_spec="")
+    return ensure_proxy_running(
+        port=port,
+        host_local_spec=route.container_env_value,
+        local_model=agent_profile(agent_name).declared_local_model(model),
+    )
+
+
 def run_agent(
     agent_name: str,
     agent_args: list[str],
@@ -162,7 +172,7 @@ def run_agent(
     if not route_ok:
         return 1
 
-    container_started = ensure_proxy_running(port=port, host_local_spec=route.container_env_value if route else "")
+    container_started = _ensure_agent_proxy(agent_name, port, route, options.get("model"))
     drop_no_proxy = _setup_agent_local_route(route)
     child_env = build_agent_env(
         agent_name,

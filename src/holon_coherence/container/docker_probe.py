@@ -4,6 +4,7 @@ import shutil
 import socket
 import subprocess
 
+from holon_coherence.container.local_model_args import LOCAL_MODEL_ENV_VAR
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, LocalTarget, decode_targets
 from holon_coherence.settings import CoherenceSettings
 
@@ -117,7 +118,7 @@ def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
             return True
 
 
-def container_host_local_spec(container_name: str | None = None) -> str:
+def _container_env_lines(container_name: str | None) -> list[str] | None:
     name = container_name or get_container_name()
     try:
         res = subprocess.run(
@@ -127,11 +128,28 @@ def container_host_local_spec(container_name: str | None = None) -> str:
             timeout=DOCKER_CMD_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-    for line in (res.stdout or "").splitlines():
-        if line.startswith(f"{HOST_LOCAL_ENV_VAR}="):
+        return None
+    if res.returncode != 0:
+        return None
+    lines: list[str] = res.stdout.splitlines() if res.stdout else []
+    return lines
+
+
+def _env_value(lines: list[str], var: str) -> str:
+    for line in lines:
+        if line.startswith(f"{var}="):
             return line.split("=", 1)[1].strip()
     return ""
+
+
+def container_host_local_spec(container_name: str | None = None) -> str:
+    lines = _container_env_lines(container_name)
+    return "" if lines is None else _env_value(lines, HOST_LOCAL_ENV_VAR)
+
+
+def container_local_model(container_name: str | None = None) -> str | None:
+    lines = _container_env_lines(container_name)
+    return None if lines is None else _env_value(lines, LOCAL_MODEL_ENV_VAR)
 
 
 def host_local_covered(required_spec: str, existing_spec: str) -> bool:

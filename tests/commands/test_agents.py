@@ -514,3 +514,44 @@ class TestAgentsCoherenceSettingsResolution:
         code = run_agent("claude", [])
         assert code == 1
         assert plan.calls == [(("localhost:8081",), {})]
+
+
+class TestAgentProxyLocalModel:
+    @pytest.mark.parametrize(
+        ("agent_name", "options", "expected"),
+        [
+            ("agy", {"local_llm_base": "localhost:8081", "model": "qwen-x"}, "qwen-x"),
+            ("agy", {"local_llm_base": "localhost:8081"}, ""),
+            ("claude", {"local_llm_base": "localhost:8081", "model": "m"}, ""),
+        ],
+    )
+    def test_local_route_declares_profile_model(
+        self, agent_name: str, options: dict[str, Any], expected: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ensure = self._stub_runner(monkeypatch)
+        assert run_agent(agent_name, [], port=8080, **options) == 0
+        assert ensure.calls[0][1]["local_model"] == expected
+
+    def test_no_local_endpoint_passes_no_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ensure = self._stub_runner(monkeypatch)
+        assert run_agent("agy", [], port=8080, model="m") == 0
+        assert ensure.calls[0][1].get("local_model") is None
+        assert ensure.calls[0][1]["host_local_spec"] == ""
+
+    def test_local_endpoint_from_env_counts_as_local(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ensure = self._stub_runner(monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert run_agent("agy", [], port=8080, model="qwen-x") == 0
+        assert ensure.calls[0][1]["local_model"] == "qwen-x"
+
+    @staticmethod
+    def _stub_runner(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+        ensure = Recorder.returning(False)
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        monkeypatch.setattr("holon_coherence.commands.agents.resolve_agent_binary", lambda *a, **k: "/bin/agent")
+        monkeypatch.setattr("holon_coherence.commands.agents.ensure_proxy_running", ensure)
+        monkeypatch.setattr("holon_coherence.commands.agents.probe_host_local_reachable", lambda *a, **k: (True, ""))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", lambda *a, **k: ())
+        monkeypatch.setattr("holon_coherence.commands.agents.build_agent_env", lambda *a, **k: {})
+        monkeypatch.setattr("holon_coherence.commands.agents.execute_interactive_process", lambda *a, **k: 0)
+        return ensure
