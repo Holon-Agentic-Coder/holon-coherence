@@ -34,7 +34,15 @@ from holon_coherence.container.docker_run_args import (
 from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
-from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
+from holon_coherence.host_local import (
+    DECLARATION_END,
+    HOST_LOCAL_ENV_VAR,
+    decode_declared_servers,
+    decode_targets,
+    detect_host_addresses,
+    encode_declared_servers,
+    encode_targets,
+)
 from holon_coherence.settings import DEFAULT_CONTAINER_NAME, in_container
 
 __all__ = [
@@ -50,6 +58,16 @@ __all__ = [
 PROXY_READY_TIMEOUT_SECONDS = 15.0
 PROXY_POLL_INTERVAL_SECONDS = 0.2
 PORT_RELEASE_TIMEOUT_SECONDS = 10.0
+
+
+def _join_declared_specs(running_spec: str, declared_spec: str) -> str:
+    specs = (running_spec, declared_spec)
+    if not any(DECLARATION_END in spec for spec in specs):
+        return encode_targets((*decode_targets(running_spec), *decode_targets(declared_spec)))
+    legacy = any(spec and DECLARATION_END not in spec for spec in specs)
+    host_addresses = detect_host_addresses() if legacy else ()
+    running = decode_declared_servers(running_spec, host_addresses)
+    return encode_declared_servers((*running, *decode_declared_servers(declared_spec, host_addresses)))
 
 
 def require_docker_daemon() -> None:
@@ -276,7 +294,7 @@ class ProxyLifecycle:
         if not hosts_missing and model_change is None:
             return _Existing.REUSE
 
-        joined_spec = encode_targets((*decode_targets(running_spec), *decode_targets(declared_spec)))
+        joined_spec = _join_declared_specs(running_spec, declared_spec)
         self.config = replace(self.config, host_local_spec=joined_spec)
         if hosts_missing:
             self._announce_missing_hosts(keep_running_model=model_change is None)

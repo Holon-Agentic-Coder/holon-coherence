@@ -12,8 +12,10 @@ from holon_coherence.host_local import (
     LocalTarget,
     _parse_url,
     decide_rewrite,
+    decode_declared_servers,
     decode_targets,
     detect_host_addresses,
+    encode_declared_servers,
     encode_targets,
     expand_equivalence_class,
     is_loopback_host,
@@ -527,3 +529,64 @@ class TestInContainer:
         assert settings_mod.in_container() is False
         marker.touch()
         assert settings_mod.in_container() is True
+
+
+OLLAMA = (LocalTarget("localhost", 11434), LocalTarget("127.0.0.1", 11434), LocalTarget("::1", 11434))
+LAN_SERVER = (LocalTarget("10.0.0.7", 8080),)
+
+
+class TestDeclaredServers:
+    @pytest.mark.parametrize("servers", [(OLLAMA, LAN_SERVER), (LAN_SERVER, OLLAMA)])
+    def test_round_trip_keeps_each_declaration_and_its_order(
+        self, servers: tuple[tuple[LocalTarget, ...], ...]
+    ) -> None:
+        assert decode_declared_servers(encode_declared_servers(servers)) == servers
+
+    def test_every_declaration_ends_with_the_terminator(self) -> None:
+        assert encode_declared_servers((LAN_SERVER,)) == "10.0.0.7:8080;"
+        assert (
+            encode_declared_servers((OLLAMA, LAN_SERVER))
+            == "localhost:11434,127.0.0.1:11434,[::1]:11434;10.0.0.7:8080;"
+        )
+
+    def test_declared_spelling_stays_first(self) -> None:
+        declared = (LocalTarget("::1", 11434), LocalTarget("127.0.0.1", 11434), LocalTarget("localhost", 11434))
+        assert decode_declared_servers(encode_declared_servers((declared,)))[0][0] == LocalTarget("::1", 11434)
+
+    def test_repeated_declaration_is_written_once(self) -> None:
+        assert decode_declared_servers(encode_declared_servers((OLLAMA, LAN_SERVER, OLLAMA))) == (OLLAMA, LAN_SERVER)
+
+    def test_flat_readers_see_the_union_of_a_grouped_spec(self) -> None:
+        spec = encode_declared_servers((OLLAMA, LAN_SERVER))
+        assert decode_targets(spec) == (*OLLAMA, *LAN_SERVER)
+
+    def test_same_port_declarations_stay_separate(self) -> None:
+        servers = ((LocalTarget("localhost", 8080),), (LocalTarget("10.0.0.7", 8080),))
+        assert decode_declared_servers("localhost:8080;10.0.0.7:8080;") == servers
+        assert decode_declared_servers(encode_declared_servers(servers)) == servers
+
+    def test_empty_spec_declares_nothing(self) -> None:
+        assert decode_declared_servers(None) == ()
+        assert decode_declared_servers("") == ()
+        assert decode_declared_servers(";;") == ()
+
+
+class TestLegacyDeclaredServers:
+    def test_loopback_spellings_on_one_port_are_one_server(self) -> None:
+        assert decode_declared_servers("localhost:11434,127.0.0.1:11434,[::1]:11434") == (OLLAMA,)
+
+    def test_unproven_host_address_spelling_counts_as_another_server(self) -> None:
+        spec = "localhost:11434,192.168.2.13:11434"
+        assert len(decode_declared_servers(spec)) == 2
+
+    def test_host_address_spelling_joins_when_the_host_addresses_prove_it(self) -> None:
+        spec = "localhost:11434,192.168.2.13:11434"
+        assert decode_declared_servers(spec, HOST_IPS) == (
+            (LocalTarget("localhost", 11434), LocalTarget("192.168.2.13", 11434)),
+        )
+
+    def test_same_port_legacy_declarations_stay_separate(self) -> None:
+        assert len(decode_declared_servers("localhost:8080,10.0.0.7:8080")) == 2
+
+    def test_loopback_spellings_on_different_ports_are_different_servers(self) -> None:
+        assert len(decode_declared_servers("localhost:11434,127.0.0.1:8081")) == 2

@@ -14,6 +14,7 @@ from holon_coherence.settings import in_container as in_container
 GATEWAY_HOSTNAME = "host.docker.internal"
 HOST_LOCAL_ENV_VAR = "HOLON_HOST_LOCAL_HOSTS"
 NO_PROXY_WILDCARD = "*"
+DECLARATION_END = ";"
 
 _LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
 _CANONICAL_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -118,10 +119,8 @@ def _split_authority(value: str) -> tuple[str | None, int | None]:
 
 
 def _is_unspecified_address(host: str) -> bool:
-    try:
-        return ipaddress.ip_address(host).is_unspecified
-    except ValueError:
-        return False
+    parsed = _parse_ip_or_none(host)
+    return parsed is not None and parsed.is_unspecified
 
 
 def parse_local_target(raw: str | None) -> LocalTarget | None:
@@ -215,20 +214,32 @@ def encode_targets(targets: tuple[LocalTarget, ...]) -> str:
     return ",".join(dict.fromkeys(target.canonical for target in targets))
 
 
+def encode_declared_servers(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
+    written: dict[LocalTarget, str] = {}
+    for group in servers:
+        if group and group[0] not in written:
+            written[group[0]] = encode_targets(group) + DECLARATION_END
+    return "".join(written.values())
+
+
 def decode_targets(spec: str | None) -> tuple[LocalTarget, ...]:
-    if not spec:
-        return ()
-    targets: list[LocalTarget] = []
-    seen: set[str] = set()
-    for token in _SPLIT_SPEC_RE.split(spec.strip()):
-        if not token:
-            continue
-        parsed = parse_local_target(token)
-        if parsed is None or parsed.canonical in seen:
-            continue
-        seen.add(parsed.canonical)
-        targets.append(parsed)
-    return tuple(targets)
+    parsed = (parse_local_target(token) for token in _SPLIT_SPEC_RE.split((spec or "").strip()) if token)
+    return tuple({target.canonical: target for target in parsed if target is not None}.values())
+
+
+def decode_declared_servers(
+    spec: str | None, host_addresses: tuple[str, ...] = ()
+) -> tuple[tuple[LocalTarget, ...], ...]:
+    if spec and DECLARATION_END in spec:
+        return tuple(group for group in map(decode_targets, spec.split(DECLARATION_END)) if group)
+    groups: list[tuple[LocalTarget, ...]] = []
+    for target in decode_targets(spec):
+        owner = next((i for i, g in enumerate(groups) if target in expand_equivalence_class(g[0], host_addresses)), -1)
+        if owner < 0:
+            groups.append((target,))
+        else:
+            groups[owner] = (*groups[owner], target)
+    return tuple(groups)
 
 
 def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget, ...]:
