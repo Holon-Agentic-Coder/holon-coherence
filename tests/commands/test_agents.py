@@ -118,13 +118,12 @@ class TestAgentsRegistrationAndDispatch:
         assert args_run_agent.port == 9090
         assert args_run_agent.agent_args == ["task.py"]
         assert args_run_agent.handler == handle
-        assert args_run_agent.propagates_exit is True
+        assert getattr(args_run_agent, "propagates_exit", False) is False
 
         args_alias = parser.parse_args(["claude", "--port", "9090"])
         assert args_alias.command == "claude"
         assert args_alias.port == 9090
         assert args_alias.handler == handle
-        assert args_alias.propagates_exit is True
 
     def test_handle_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         args = argparse.Namespace(

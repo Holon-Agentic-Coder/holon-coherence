@@ -303,7 +303,7 @@ def _add_agent_run_arguments(parser: argparse.ArgumentParser) -> None:
         help="Alias for --local-llm-base",
     )
     parser.add_argument("agent_args", nargs=argparse.REMAINDER, help="Arguments passed to the agent")
-    parser.set_defaults(handler=handle, propagates_exit=True)
+    parser.set_defaults(handler=handle)
 
 
 def register(subparsers: Any) -> list[argparse.ArgumentParser]:
