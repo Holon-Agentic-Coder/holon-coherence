@@ -19,11 +19,14 @@ _SHELL_SEPARATOR_CHARS = frozenset(";&|()")
 _SHELL_PREFIX_WORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time", "exec", "env"))
 _PREFIX_VALUE_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
+        "exec": frozenset(("-a",)),
         "env": frozenset(("-u", "--unset", "-C", "--chdir")),
         "time": frozenset(("-f", "--format", "-o", "--output")),
     }
 )
-_REDIRECTION = re.compile(r"[0-9]*[<>&]*[<>][<>&]*")
+_REDIRECTION = re.compile(r"[0-9]*[<>&]*[<>][<>&|]*")
+_PUNCTUATION_CHARS = frozenset(";&|()<>")
+_OPERATOR = re.compile(r"&>>|&>|;;&|;;|;&|&&|\|\||\|&|<<<|<<-|<<|>>|<&|>&|<>|>\||[;&|()<>]")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
 
@@ -32,9 +35,15 @@ def _shell_words(command: str) -> list[str]:
     lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
-        return list(lexer)
+        words = list(lexer)
     except ValueError:
         return [word.strip("'\"") for word in _FALLBACK_WORD.findall(command)]
+    # why: shlex glues adjacent punctuation (';>', '&&>'), hiding a separator inside a redirection token.
+    return [
+        part
+        for word in words
+        for part in (_OPERATOR.findall(word) if word and set(word) <= _PUNCTUATION_CHARS else (word,))
+    ]
 
 
 def _skipped_words(words: list[str], index: int, value_options: frozenset[str] | None) -> int:

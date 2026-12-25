@@ -208,6 +208,10 @@ class TestWorkloadLocalRoute:
             ">log agy -p hi",
             "2>err agy -p hi",
             "echo x 2>&1 | >>log agy",
+            "exec -a name agy -p hi",
+            "echo x;>log agy",
+            "echo x&&>log agy",
+            ">|log agy -p hi",
         ],
     )
     def test_declared_endpoint_refuses_agy_workload_before_anything_starts(
