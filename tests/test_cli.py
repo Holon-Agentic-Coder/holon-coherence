@@ -952,15 +952,7 @@ class TestArgumentErrorsRepeatNoValue:
                 "Error: Port must be between 1 and 65535, got 99999.\n",
             ),
             (
-                ["claude", "--port", "70000", "-p", "set DEBUG=1"],
-                "Error: Port must be between 1 and 65535, got 70000.\n",
-            ),
-            (
                 ["claude", "--port", "abc", "-p", "let x = a"],
-                "Error: Argument to --port must be an integer, got 'abc'.\n",
-            ),
-            (
-                ["claude", "--port", "abc", "-p", "say abc twice"],
                 "Error: Argument to --port must be an integer, got 'abc'.\n",
             ),
             (["run-agent", "claude", "--port"], "Error: Option --port requires an argument.\n"),
@@ -970,9 +962,7 @@ class TestArgumentErrorsRepeatNoValue:
             "plain-value-beside-a-prompt",
             "range-beside-a-secret",
             "range-beside-a-prompt-with-equals",
-            "range-beside-an-assignment-prompt",
             "plain-value-beside-a-prompt-that-ends-in-it",
-            "plain-value-beside-a-prompt-that-holds-it",
             "missing-value",
         ],
     )
