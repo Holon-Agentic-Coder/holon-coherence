@@ -4,7 +4,7 @@ import argparse
 import contextlib
 import io
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
@@ -759,7 +759,7 @@ class TestAgyGatewayRouteRun:
         reserve = agents_module.reserved_closed_loopback_port
 
         @contextlib.contextmanager
-        def recorded_reservation() -> Iterator[int]:
+        def recorded_reservation() -> Generator[int]:
             with reserve() as closed_port:
                 reservations.append(closed_port)
                 yield closed_port

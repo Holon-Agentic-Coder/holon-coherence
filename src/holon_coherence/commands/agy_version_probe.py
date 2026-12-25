@@ -6,7 +6,7 @@ import re
 import signal
 import socket
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 
 OLDEST_PROVEN_AGY_VERSION: tuple[int, int, int] = (1, 6, 4)
@@ -36,7 +36,7 @@ class AgyProbeContext:
 
 
 @contextlib.contextmanager
-def reserved_closed_loopback_port() -> Iterator[int]:
+def reserved_closed_loopback_port() -> Generator[int]:
     # why: a bound socket that never listens accepts no connection and holds the port while agy runs
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
         reservation.bind(("127.0.0.1", 0))
