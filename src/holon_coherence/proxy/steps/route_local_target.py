@@ -5,15 +5,41 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from holon_coherence.host_local import GATEWAY_HOSTNAME, targets_from_env
+from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, decode_declared_servers
 from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
+from holon_coherence.proxy.local_server_selection import (
+    LocalServerChoice,
+    ServerName,
+    choose_local_server,
+    read_server_name,
+)
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
-from holon_coherence.proxy.steps.base import Outcome, RequestContext
+from holon_coherence.proxy.routing import _make_http_response
+from holon_coherence.proxy.steps.base import Outcome, RequestContext, logger
 from holon_coherence.settings import CoherenceSettings, in_container
 
 __all__ = ["LocalProtocolAdapter", "adapt_local_protocol", "register_local_protocol_adapter", "route_local_target"]
 
 _SELF_HOSTS = ("127.0.0.1", "localhost", "127.0.0.1.nip.io", "localhost.nip.io")
+
+
+def _refuse_local_request(ctx: RequestContext, choice: LocalServerChoice) -> Outcome:
+    body = json.dumps({"error": {"type": "holon_local_server_refused", "message": choice.refusal}}).encode("utf-8")
+    ctx.flow.response = _make_http_response(ctx.flow, choice.status, body, {"Content-Type": "application/json"})
+    logger.warning("%s", choice.refusal)
+    return Outcome.HALT
+
+
+def _forward_to_local_server(ctx: RequestContext, name: ServerName, target: LocalTarget) -> None:
+    request = ctx.flow.request
+    if name.target is not None:
+        request.path = name.remaining_path
+    request.host = GATEWAY_HOSTNAME if in_container() else target.host
+    if target.port:
+        request.port = target.port
+    request.scheme = "http"
+    ctx.url = getattr(request, "pretty_url", "")
+    ctx.path_clean = request.path.split("?")[0].rstrip("/")
 
 
 def route_local_target(ctx: RequestContext) -> Outcome:
@@ -22,18 +48,13 @@ def route_local_target(ctx: RequestContext) -> Outcome:
     req_port = getattr(request, "port", None)
     if req_host not in _SELF_HOSTS or req_port not in ctx.addon._proxy_own_ports():
         return Outcome.CONTINUE
-    targets = targets_from_env()
-    if not targets:
+    name = read_server_name(getattr(request, "path", "") or "")
+    choice = choose_local_server(name, decode_declared_servers(CoherenceSettings.from_env().host_local_hosts))
+    if choice is None:
         return Outcome.CONTINUE
-    target = targets[0]
-    if in_container():
-        request.host = GATEWAY_HOSTNAME
-    else:
-        request.host = target.host
-    if target.port:
-        request.port = target.port
-    request.scheme = "http"
-    ctx.url = getattr(request, "pretty_url", "")
+    if choice.target is None:
+        return _refuse_local_request(ctx, choice)
+    _forward_to_local_server(ctx, name, choice.target)
     return Outcome.CONTINUE
 
 

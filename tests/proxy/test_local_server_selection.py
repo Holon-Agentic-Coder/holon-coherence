@@ -1,0 +1,389 @@
+from __future__ import annotations
+
+import importlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+
+import pytest
+
+from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, encode_declared_servers, expand_equivalence_class
+from holon_coherence.proxy.addon import MitmproxyAddon
+from holon_coherence.proxy.local_server_selection import (
+    LOCAL_SERVER_PATH_PREFIX,
+    ServerName,
+    choose_local_server,
+    read_server_name,
+)
+from holon_coherence.proxy.steps import REQUEST_PRELUDE
+from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext, run_steps
+from holon_coherence.proxy.steps.route_local_target import route_local_target
+
+ROUTE_MODULE = "holon_coherence.proxy.steps.route_local_target"
+PROXY_PORT = 8080
+CHAT_PATH = "/v1/chat/completions"
+OPENAI_BODY = json.dumps({"model": "m", "messages": [{"role": "user", "content": "project secret"}]})
+HOST_ADDRESS = "192.168.1.5"
+
+OLLAMA = LocalTarget("localhost", 11434)
+LLAMA = LocalTarget("127.0.0.1", 8081)
+LAN = LocalTarget("10.0.0.7", 8080)
+
+
+class _StubRequest:
+    def __init__(self, path: str, host: str = "127.0.0.1", port: int = PROXY_PORT, text: str = OPENAI_BODY) -> None:
+        self.host = host
+        self.port = port
+        self.scheme = "http"
+        self.path = path
+        self.method = "POST"
+        self.headers: dict[str, str] = {"Content-Type": "application/json"}
+        self.text = text
+
+    @property
+    def pretty_host(self) -> str:
+        return self.host
+
+    @property
+    def pretty_url(self) -> str:
+        return f"{self.scheme}://{self.host}:{self.port}{self.path}"
+
+    def get_text(self) -> str:
+        return self.text
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+
+
+class _StubAddon:
+    def _proxy_own_ports(self) -> tuple[int, ...]:
+        return (PROXY_PORT,)
+
+
+def _flow(request: _StubRequest) -> SimpleNamespace:
+    return SimpleNamespace(id="flow-1", request=request, response=None)
+
+
+def _route(path: str, host: str = "127.0.0.1") -> tuple[Outcome, RequestContext]:
+    ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(_StubRequest(path, host=host)))
+    return route_local_target(ctx), ctx
+
+
+def _declaration(target: LocalTarget) -> tuple[LocalTarget, ...]:
+    spellings = expand_equivalence_class(target, (HOST_ADDRESS,))
+    return (target, *(spelling for spelling in spellings if spelling != target))
+
+
+def _declare(monkeypatch: pytest.MonkeyPatch, *targets: LocalTarget) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", encode_declared_servers(tuple(map(_declaration, targets))))
+
+
+def _named(target: LocalTarget, api_path: str = CHAT_PATH) -> str:
+    return f"{LOCAL_SERVER_PATH_PREFIX}{target.canonical}{api_path}"
+
+
+def _dialled(ctx: RequestContext) -> tuple[str, int, str]:
+    request = ctx.flow.request
+    return request.host, request.port, request.scheme
+
+
+def _assert_refused(outcome: Outcome, ctx: RequestContext, status: int) -> str:
+    assert outcome is Outcome.HALT
+    assert ctx.flow.response.status_code == status
+    assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+    message = json.loads(ctx.flow.response.content)["error"]["message"]
+    assert LOCAL_SERVER_PATH_PREFIX in message
+    return message
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+    for var in (
+        "HOLON_HOST_LOCAL_HOSTS",
+        "HOLON_PROXY_PORT",
+        "HOLON_PASSIVE_MONITORING",
+        "HOLON_WIRE_LOG_BASE_DIR",
+        "HOLON_AGY_MODEL",
+        "HOLON_LOCAL_MODEL",
+        "HOLON_COHERENCE_API_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: False)
+
+
+@pytest.mark.parametrize("declared", [(OLLAMA, LLAMA), (LLAMA, OLLAMA)])
+@pytest.mark.parametrize("named", [OLLAMA, LLAMA])
+def test_named_server_is_reached_in_either_declared_order(
+    monkeypatch: pytest.MonkeyPatch, declared: tuple[LocalTarget, ...], named: LocalTarget
+) -> None:
+    _declare(monkeypatch, *declared)
+    outcome, ctx = _route(_named(named, "/v1/chat/completions?stream=1"))
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == (named.host, named.port, "http")
+    assert ctx.flow.request.path == "/v1/chat/completions?stream=1"
+    assert ctx.path_clean == CHAT_PATH
+    assert ctx.url == f"http://{named.host}:{named.port}/v1/chat/completions?stream=1"
+
+
+@pytest.mark.parametrize("declared", [OLLAMA, LocalTarget("::1", 11434)])
+def test_unnamed_request_with_one_server_goes_to_the_declared_spelling(
+    monkeypatch: pytest.MonkeyPatch, declared: LocalTarget
+) -> None:
+    _declare(monkeypatch, declared)
+    outcome, ctx = _route(CHAT_PATH)
+    assert outcome is Outcome.CONTINUE
+    assert _dialled(ctx) == (declared.host, 11434, "http")
+    assert ctx.flow.request.path == CHAT_PATH
+
+
+@pytest.mark.parametrize("spelling", ["localhost", "127.0.0.1", "::1", HOST_ADDRESS])
+@pytest.mark.parametrize("in_container", [False, True])
+def test_every_spelling_of_one_server_names_that_server(
+    monkeypatch: pytest.MonkeyPatch, spelling: str, in_container: bool
+) -> None:
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: in_container)
+    _declare(monkeypatch, OLLAMA)
+    outcome, ctx = _route(_named(LocalTarget(spelling, 11434)))
+    assert outcome is Outcome.CONTINUE
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME if in_container else spelling, 11434, "http")
+    assert ctx.flow.request.path == CHAT_PATH
+
+
+def test_unnamed_request_in_container_dials_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: True)
+    _declare(monkeypatch, OLLAMA)
+    outcome, ctx = _route(CHAT_PATH)
+    assert outcome is Outcome.CONTINUE
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [(OLLAMA, LLAMA), (LLAMA, OLLAMA), (LocalTarget("localhost", 8080), LAN), (LAN, LocalTarget("localhost", 8080))],
+    ids=["ports-a-b", "ports-b-a", "same-port-a-b", "same-port-b-a"],
+)
+def test_unnamed_request_with_two_servers_is_refused(
+    monkeypatch: pytest.MonkeyPatch, declared: tuple[LocalTarget, ...]
+) -> None:
+    _declare(monkeypatch, *declared)
+    outcome, ctx = _route(CHAT_PATH)
+    message = _assert_refused(outcome, ctx, 421)
+    assert all(f"[{target.canonical}]" in message for target in declared)
+    assert "2 local servers are declared and the request names none" in message
+    assert "use one local server at a time" in message
+    assert "stop the proxy" in message
+    assert ctx.flow.request.path == CHAT_PATH
+
+
+def test_unnamed_request_with_two_legacy_same_port_servers_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:8080,10.0.0.7:8080")
+    _assert_refused(*_route(CHAT_PATH), 421)
+
+
+@pytest.mark.parametrize("named", [LocalTarget("localhost", 9999), LocalTarget("10.0.0.8", 11434), LAN])
+def test_named_server_that_is_not_declared_is_refused(monkeypatch: pytest.MonkeyPatch, named: LocalTarget) -> None:
+    _declare(monkeypatch, OLLAMA)
+    message = _assert_refused(*_route(_named(named)), 421)
+    assert "[localhost:11434]" in message
+    assert named.canonical in message
+
+
+def test_named_request_with_no_server_declared_is_refused() -> None:
+    message = _assert_refused(*_route(_named(OLLAMA)), 421)
+    assert "declared local servers: none" in message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/holon-local/",
+        "/holon-local//v1/chat/completions",
+        "/holon-local/localhost/v1/chat/completions",
+        "/holon-local/localhost:/v1/chat/completions",
+        "/holon-local/localhost:0/v1/chat/completions",
+        "/holon-local/localhost:99999/v1/chat/completions",
+        "/holon-local/:::1:80/v1/chat/completions",
+        "/holon-local/a%2fb:80/v1/chat/completions",
+        "/holon-local/localhost%3a11434/v1/chat/completions",
+        "/holon-local/user@localhost:11434/v1/chat/completions",
+        "/holon-local/0.0.0.0:80/v1/chat/completions",
+        "/holon-local/[::]:80/v1/chat/completions",
+        "/holon-local/http:%2f%2flocalhost:11434/v1",
+    ],
+)
+@pytest.mark.parametrize("declared", [(), (OLLAMA,)])
+def test_unreadable_server_name_is_refused(
+    monkeypatch: pytest.MonkeyPatch, path: str, declared: tuple[LocalTarget, ...]
+) -> None:
+    _declare(monkeypatch, *declared)
+    _assert_refused(*_route(path), 400)
+
+
+@pytest.mark.parametrize("host", ["api.anthropic.com", "10.0.0.7", "localhost.example"])
+def test_request_to_another_host_is_unchanged(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    _declare(monkeypatch, OLLAMA, LLAMA)
+    path = _named(OLLAMA)
+    outcome, ctx = _route(path, host=host)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == (host, PROXY_PORT, "http")
+    assert ctx.flow.request.path == path
+
+
+@pytest.mark.parametrize("path", [CHAT_PATH, "/holon-local-other/v1"])
+def test_unnamed_request_with_no_server_declared_is_unchanged(path: str) -> None:
+    outcome, ctx = _route(path)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+    assert ctx.flow.request.path == path
+
+
+@pytest.fixture
+def addon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddon:
+    for mod in (
+        "holon_coherence.proxy.addon",
+        "holon_coherence.proxy.steps.clean_payload",
+        "holon_coherence.proxy.steps.apply_cache",
+        "holon_coherence.proxy.steps.record_metrics",
+    ):
+        monkeypatch.setattr(importlib.import_module(mod), "log_telemetry", lambda _msg: None)
+    proxy = MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(tmp_path / "wire"))
+    monkeypatch.setattr(proxy, "_proxy_own_ports", lambda: (PROXY_PORT,))
+    return proxy
+
+
+def _prelude(addon: MitmproxyAddon, request: _StubRequest) -> tuple[Outcome, RequestContext]:
+    ctx = RequestContext.from_flow(addon, _flow(request))
+    return run_steps(REQUEST_PRELUDE, ctx), ctx
+
+
+def test_dashboard_path_is_still_served_by_the_dashboard(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA, LLAMA)
+    request = _StubRequest("/holon")
+    request.method = "GET"
+    outcome, ctx = _prelude(addon, request)
+    assert outcome is Outcome.HALT
+    assert ctx.flow.response.status_code == 200
+    assert "text/html" in ctx.flow.response.headers["Content-Type"]
+    assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+
+
+def test_gemini_request_named_through_the_prelude_reaches_the_named_server(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, LLAMA, OLLAMA)
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": "project secret"}]}]})
+    path = _named(OLLAMA, "/v1beta/models/gemma-local:streamGenerateContent?alt=sse")
+    outcome, ctx = _prelude(addon, _StubRequest(path, text=body))
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert ctx.flow.is_gemini_bridged is True
+    assert _dialled(ctx) == ("localhost", 11434, "http")
+    assert ctx.flow.request.path == CHAT_PATH
+    forwarded = json.loads(ctx.flow.request.text)
+    assert forwarded["model"] == "gemma-local"
+    assert forwarded["stream"] is True
+
+
+def _assert_forwarded_unnamed(outcome: Outcome, ctx: RequestContext, expected_path: str) -> None:
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == ("localhost", 11434, "http")
+    assert ctx.flow.request.path == expected_path
+    assert "project secret" in ctx.flow.request.text
+
+
+def test_one_server_base_address_without_path_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    body = json.dumps({"model": "m", "max_tokens": 16, "messages": [{"role": "user", "content": "project secret"}]})
+    outcome, ctx = _prelude(addon, _StubRequest("/v1/messages", text=body))
+    _assert_forwarded_unnamed(outcome, ctx, "/v1/messages")
+
+
+def test_one_server_base_address_with_v1_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    outcome, ctx = _prelude(addon, _StubRequest(CHAT_PATH))
+    _assert_forwarded_unnamed(outcome, ctx, CHAT_PATH)
+
+
+def test_one_server_nip_io_base_address_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": "project secret"}]}]})
+    path = "/v1beta/models/gemma-local:streamGenerateContent?alt=sse"
+    outcome, ctx = _prelude(addon, _StubRequest(path, host="127.0.0.1.nip.io", text=body))
+    _assert_forwarded_unnamed(outcome, ctx, CHAT_PATH)
+    assert ctx.flow.is_gemini_bridged is True
+
+
+def test_refused_request_through_the_prelude_never_reaches_later_steps(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA, LLAMA)
+    request = _StubRequest(CHAT_PATH)
+    outcome, ctx = _prelude(addon, request)
+    assert outcome is Outcome.HALT
+    assert ctx.flow.response.status_code == 421
+    assert ctx.data is None
+    assert request.text == OPENAI_BODY
+
+
+class TestSelectionRule:
+    def test_path_without_prefix_names_no_server(self) -> None:
+        assert read_server_name(CHAT_PATH) == ServerName(None, CHAT_PATH)
+
+    @pytest.mark.parametrize(
+        ("path", "target", "remaining"),
+        [
+            ("/holon-local/localhost:11434/v1/x", OLLAMA, "/v1/x"),
+            ("/holon-local/LOCALHOST:11434", OLLAMA, "/"),
+            ("/holon-local/localhost:11434?a=1", OLLAMA, "/?a=1"),
+            ("/holon-local/[::1]:11434/v1", LocalTarget("::1", 11434), "/v1"),
+        ],
+    )
+    def test_name_and_remaining_path_are_read(self, path: str, target: LocalTarget, remaining: str) -> None:
+        assert read_server_name(path) == ServerName(target, remaining)
+
+    def test_named_server_must_match_host_and_port(self) -> None:
+        servers = ((OLLAMA,), (LAN,))
+        chosen = choose_local_server(ServerName(LAN, "/"), servers)
+        assert chosen is not None and chosen.target == LAN
+        refused = choose_local_server(ServerName(LocalTarget("10.0.0.7", 11434), "/"), servers)
+        assert refused is not None and refused.target is None and refused.status == 421
+
+    def test_unnamed_request_without_servers_keeps_behaviour(self) -> None:
+        assert choose_local_server(ServerName(None, "/"), ()) is None
+
+    def test_portless_legacy_declaration_forwards_unnamed_request_without_changing_port(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "custom-host")
+        outcome, ctx = _route(CHAT_PATH)
+        assert outcome is Outcome.CONTINUE
+        assert _dialled(ctx) == ("custom-host", PROXY_PORT, "http")
+
+    def test_refusal_names_every_declared_server_by_its_declared_spelling(self) -> None:
+        servers = (_declaration(OLLAMA), _declaration(LAN))
+        refusal = choose_local_server(ServerName(None, "/"), servers)
+        assert refusal is not None and refusal.refusal is not None
+        assert "declared local servers: [localhost:11434] [10.0.0.7:8080];" in refusal.refusal
+        assert f"{LOCAL_SERVER_PATH_PREFIX}<host>:<port>/" in refusal.refusal
+        assert "use one local server at a time" in refusal.refusal
+
+    def test_refusal_of_an_undeclared_name_gives_no_one_server_advice(self) -> None:
+        refusal = choose_local_server(ServerName(LAN, "/"), (_declaration(OLLAMA),))
+        assert refusal is not None and refusal.refusal is not None
+        assert "use one local server at a time" not in refusal.refusal

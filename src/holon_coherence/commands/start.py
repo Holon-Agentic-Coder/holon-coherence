@@ -24,9 +24,9 @@ from holon_coherence.container.lifecycle import (
 )
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
-    decode_targets,
+    decode_declared_servers,
     detect_host_addresses,
-    encode_targets,
+    encode_declared_servers,
     expand_equivalence_class,
     parse_local_target,
     plan_no_proxy_pruning,
@@ -79,11 +79,11 @@ def plan_local_llm_route(
     if target is None:
         return None
     host_addresses = detect_addrs()
-    targets = expand_equivalence_class(target, host_addresses)
+    targets = (target, *(t for t in expand_equivalence_class(target, host_addresses) if t != target))
     return LocalLlmRoute(
         target=target,
         targets=targets,
-        container_env_value=encode_targets(targets),
+        container_env_value=encode_declared_servers((targets,)),
         host_addresses=host_addresses,
         no_proxy_plan=plan_no_proxy_pruning(merge_no_proxy(None), target, host_addresses),
     )
@@ -131,7 +131,8 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
             1,
             f"Error: --local-llm-base port ({route.target.port}) cannot be the same as proxy port ({args.port}).",
         )
-    return encode_targets((*decode_targets(initial_spec), *route.targets)), route
+    inherited = decode_declared_servers(initial_spec, route.host_addresses)
+    return encode_declared_servers((*inherited, route.targets)), route
 
 
 def _in_container_inspector_banner(web_port: int) -> str:
