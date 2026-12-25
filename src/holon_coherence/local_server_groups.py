@@ -48,15 +48,6 @@ def _names_this_machine(target: LocalTarget) -> bool:
     return is_loopback_host(target.host) or target.host == GATEWAY_HOSTNAME
 
 
-# why: a declared server of this machine carries a loopback or gateway spelling in its group, so a group without one
-# why: is remote; a flat list predates remote servers and named only hosts of this machine
-def targets_on_this_machine(spec: str | None) -> tuple[LocalTarget, ...]:
-    if spec and DECLARATION_END not in spec:
-        return decode_targets(spec)
-    servers = decode_declared_servers(spec)
-    return tuple(target for group in servers if any(map(_names_this_machine, group)) for target in group)
-
-
 def _is_private_ip(host: str) -> bool:
     try:
         return ipaddress.ip_address(host).is_private
@@ -96,6 +87,13 @@ def _regrouped_servers(spec: str, host_addresses: tuple[str, ...]) -> tuple[tupl
     former = [g[0] for g in groups if _is_former_host_address(g, whole_loopback_ports, host_addresses)]
     kept = (g for g in groups if not _is_former_host_address(g, whole_loopback_ports, host_addresses))
     return tuple(_with_former_addresses(group, former) for group in kept)
+
+
+# why: a declared server of this machine carries a loopback or gateway spelling in its group, so a group without one
+# why: is remote; in a flat list only the host addresses an old proxy wrote beside a loopback class join such a group
+def targets_on_this_machine(spec: str | None) -> tuple[LocalTarget, ...]:
+    servers = _regrouped_servers(spec, ()) if spec else ()
+    return tuple(target for group in servers if any(map(_names_this_machine, group)) for target in group)
 
 
 def join_declared_specs(running_spec: str, declared_spec: str, host_addresses: Callable[[], tuple[str, ...]]) -> str:

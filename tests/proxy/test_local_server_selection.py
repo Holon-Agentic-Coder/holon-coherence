@@ -489,11 +489,18 @@ def test_host_address_declared_alone_in_container_is_dialled_through_the_gateway
     assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
 
 
-def test_flat_list_in_container_is_dialled_through_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_old_proxy_flat_list_in_container_is_dialled_through_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
     _in_container(monkeypatch)
-    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "192.168.1.50:8081")
-    _, ctx = _route(CHAT_PATH)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:8081,127.0.0.1:8081,192.168.1.50:8081")
+    _, ctx = _route(_named(LocalTarget("192.168.1.50", 8081)))
     assert _dialled(ctx) == (GATEWAY_HOSTNAME, 8081, "http")
+
+
+def test_remote_server_in_flat_list_in_container_is_dialled_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434,10.0.0.7:11434")
+    _, ctx = _route(_named(LocalTarget("10.0.0.7", 11434)))
+    assert _dialled(ctx) == ("10.0.0.7", 11434, "http")
 
 
 def test_only_servers_of_this_machine_are_reached_through_the_gateway() -> None:
@@ -502,7 +509,8 @@ def test_only_servers_of_this_machine_are_reached_through_the_gateway() -> None:
     assert host_address in targets_on_this_machine(spec)
     assert OLLAMA in targets_on_this_machine(spec)
     assert LAN not in targets_on_this_machine(spec)
-    assert targets_on_this_machine("10.0.0.7:8080") == (LAN,)
+    assert targets_on_this_machine("10.0.0.7:8080") == ()
+    assert targets_on_this_machine("localhost:11434,10.0.0.7:11434") == (OLLAMA,)
 
 
 class _ConnectData:
