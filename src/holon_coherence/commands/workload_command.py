@@ -4,7 +4,8 @@ import re
 from collections.abc import Collection
 
 _JOINED_LINE = "\0"
-_CONTROL_LETTER = "\1"
+# why: a lone surrogate is never read from a command line or decoded from an escape, so it cannot be mistaken for text.
+_CONTROL_LETTER = "\ud800"
 _QUOTING = re.compile(r"""\$?['"]|\\""")
 # why: printf %b reads '\0' and three more octal digits, while a printf format and $'...' stop after three in all.
 _ESCAPES = tuple(
@@ -20,11 +21,23 @@ _SHELL_PIECE = re.compile(
     r"""|(?P<comment>(?<![^ \t\n;&|()<>`])(?:\\\n)*\#(?:\\[^\n]?|[^\n`\\])*)(?P<after_backtick>[^\n]*)"""
     r"""|(?P<quoted>\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*")"""
     r"""|(?P<bracket>[$<>]?\(|\)|`)"""
+    r"""|(?P<separator>[;&|\n]|(?<![^ \t\n;&|()<>`])in(?=(?:[ \t]|\\\n)+esac))"""
     r"""|(?P<unclosed>['"\\])""",
     re.DOTALL,
 )
 _HASH_INSIDE_WORD = re.compile(r"(?:\\\n)*\#")
-_CASE_WORD = re.compile(r"(?<!\w)case(?!\w)")
+_CASE_KEYWORD = re.compile(
+    r"""(?:[ \t]|\\\n)*(?:(?:if|then|elif|else|while|until|do|time|coproc|!|\{)(?:[ \t]|\\\n)+)*"""
+    r"""(?:(?P<case>case)(?=[ \t]|\\\n)|esac(?=[ \t\n;&|()<>`]|\\\n|\Z))"""
+)
+
+
+def _track_case(command: str, position: int, opened: list[str]) -> None:
+    keyword = _CASE_KEYWORD.match(command, position)
+    if keyword and keyword["case"]:
+        opened.append("case")
+    elif keyword and opened[-1:] == ["case"]:
+        opened.pop()
 
 
 def _closes_substitution(bracket: str, opened: list[str]) -> bool:
@@ -32,7 +45,8 @@ def _closes_substitution(bracket: str, opened: list[str]) -> bool:
         del opened[opened.index("`") :]
         return True
     if bracket == ")":
-        return bool(opened) and opened[-1] != "`" and opened.pop() != "("
+        # why: inside an open case a ')' ends a pattern and closes nothing.
+        return bool(opened) and opened[-1] not in ("`", "case") and opened.pop() != "("
     opened.append(bracket)
     return False
 
@@ -41,6 +55,7 @@ def text_without_comments(command: str) -> str | None:
     kept: list[str] = []
     opened: list[str] = []
     position = 0
+    _track_case(command, position, opened)
     while piece := _SHELL_PIECE.search(command, position):
         if piece["unreadable"] or piece["unclosed"]:
             return None
@@ -49,12 +64,11 @@ def text_without_comments(command: str) -> str | None:
             position = piece.end("comment" if "`" in opened else "after_backtick")
             continue
         end = piece.end()
-        word_goes_on = piece["quoted"] or _closes_substitution(piece["bracket"], opened)
-        # why: a case pattern also ends in ')', so after 'case' a ')' may close a substitution unnoticed.
-        if (inside_word := _HASH_INSIDE_WORD.match(command, end)) and (
-            word_goes_on or (piece["bracket"] == ")" and _CASE_WORD.search(command, 0, end))
-        ):
+        word_goes_on = piece["quoted"] or (piece["bracket"] and _closes_substitution(piece["bracket"], opened))
+        if word_goes_on and (inside_word := _HASH_INSIDE_WORD.match(command, end)):
             end = inside_word.end()
+        elif not piece["quoted"]:
+            _track_case(command, end, opened)
         kept.append(command[position:end])
         position = end
     return "".join(kept) + command[position:]

@@ -53,6 +53,11 @@ AGY_PROGRAMS = frozenset(("agy", "antigravity"))
         ("printf 'true\\n\\\\a\\x67y' | sh", "agy"),
         ("printf 'true\\nagy\\ntrue' | sh", "agy"),
         ("bash -c \"a\\n$'\\x74'igravity\"", "antigravity"),
+        ("echo 'true;' | sed 's/true\\(.*\\)/true\\1agy/' | sh", "agy"),
+        ("echo 'x;y' | sed 's/x\\(;\\)y/true\\1agy/' | sh", "agy"),
+        ("printf 'true\\001agy\\n' | tr '\\001' '\\n' | sh", "agy"),
+        ("printf 'true\\x01agy' | tr '\\001' '\\n' | sh", "agy"),
+        ("printf 'true\1agy' | tr '\\001' '\\n' | sh", "agy"),
     ],
 )
 def test_named_program_finds_the_name_anywhere(command: str, program: str) -> None:
@@ -71,6 +76,8 @@ def test_named_program_finds_the_name_anywhere(command: str, program: str) -> No
         "printf '\\033[1m\\U7fffffffgy'",
         "printf '\\u0161gy'",
         "printf 'x\\agy'",
+        "sed -E 's/(gem )pagy/\\1pagy/' Gemfile",
+        "sed 's/\\(n\\)/a\\1gy/' f",
     ],
 )
 def test_named_program_ignores_longer_words(command: str) -> None:
@@ -92,6 +99,12 @@ def test_named_program_ignores_longer_words(command: str) -> None:
         ("echo $( (true)# don't\n)", "echo $( (true)\n)"),
         ("(true)# in case\nclaude", "(true)\nclaude"),
         ("case x in x) echo;; esac # don't\nclaude", "case x in x) echo;; esac \nclaude"),
+        ("case x in x)# don't\nclaude;; esac", "case x in x)\nclaude;; esac"),
+        ("case x in (x)# don't\nclaude;; esac", "case x in (x)\nclaude;; esac"),
+        ("case $(id -u) in 0)# it's root\nclaude;; esac", "case $(id -u) in 0)\nclaude;; esac"),
+        ("echo $(case x in x)# don't\ntrue;; esac)", "echo $(case x in x)\ntrue;; esac)"),
+        ("echo case; (true)# don't\nclaude # it's", "echo case; (true)\nclaude "),
+        ("echo in case; (true)# don't\ntrue", "echo in case; (true)\ntrue"),
     ],
 )
 def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) -> None:
@@ -115,6 +128,13 @@ def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) 
         "echo $(echo `true`)#x; claude",
         "echo $(case x in x) echo;; esac)#x; claude",
         "(echo $(case x in x) echo;; esac)#x; claude)",
+        "echo $(if true; then case x in x) echo;; y) echo\nesac; fi)#x; claude",
+        "echo $(case x in x) case y in y) echo;; esac;; esac)#x; claude",
+        "echo $(true; \\\ncase x in x) echo;; esac)#x; claude",
+        "echo $(case x in esac)#x; claude",
+        "echo `case x in x) echo;; esac`#x; claude",
+        "echo $(echo case x in y)#x; claude",
+        "echo $(echo \\; case x in y)#x; claude",
         "echo a\\\n#b; claude",
         'echo "a"\\\n#b; claude',
         "echo a\f#b; claude",
