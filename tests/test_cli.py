@@ -4,7 +4,7 @@ import contextlib
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 
 import pytest
 
@@ -748,7 +748,7 @@ class TestLeadingSeparatorDispatch:
         plan = Recorder.returning("gateway route refused")
 
         @contextlib.contextmanager
-        def fixed_closed_port() -> Iterator[int]:
+        def fixed_closed_port() -> Generator[int]:
             yield 65000
 
         monkeypatch.setattr(f"{_AGENTS}.plan_agy_gateway_route", plan)
