@@ -311,7 +311,10 @@ class TestWebTokenAndDashboardAuth:
             m.setattr("os.path.exists", lambda *a, **k: True)
             m.setattr("subprocess.run", fake_run)
             main(["start", "-d", "--web", "--web-password", "host-custom-pwd"])
-            assert len(run_calls) == 2
+            assert [cmd[:2] for cmd in run_calls if cmd[:2] in (["docker", "rm"], ["docker", "run"])] == [
+                ["docker", "rm"],
+                ["docker", "run"],
+            ]
             docker_cmd = observed["cmd"]
             assert isinstance(docker_cmd, list)
             assert "--env-file" in docker_cmd

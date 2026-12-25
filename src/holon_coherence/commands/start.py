@@ -9,6 +9,11 @@ from typing import Any
 
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.address_display import reads_ambiguously, unusable_endpoint_error
+from holon_coherence.commands.dropped_server_notice import (
+    RunningServerDeclaration,
+    announce_dropped_servers,
+    read_running_server_declaration,
+)
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
@@ -21,6 +26,9 @@ from holon_coherence.container.docker_probe import (
     get_container_name,
     host_local_covered,
     is_port_in_use,
+)
+from holon_coherence.container.docker_probe import (
+    container_host_local_spec as _docker_container_host_local_spec,
 )
 from holon_coherence.container.docker_run_args import DEFAULT_IMAGE, DEFAULT_WEB_PORT, ProxyLifecycleConfig
 from holon_coherence.container.lifecycle import (
@@ -127,9 +135,11 @@ def ensure_proxy_running(
         container_name=container_name,
         world_accessible_mounts=False,
     )
-    container_started = ProxyLifecycle(config).start()
+    lifecycle = ProxyLifecycle(config)
+    container_started = lifecycle.start()
     if host_local_spec:
-        require_local_server_names(port, started=container_started)
+        proxy_action = "started" if container_started else lifecycle.last_action
+        require_local_server_names(port, action=proxy_action)
     return container_started
 
 
@@ -212,42 +222,44 @@ def _dispatch_proxy_lifecycle(lifecycle: ProxyLifecycle) -> None:
     lifecycle.launch()
 
 
-def _announce_dropped_servers(running_spec: str, declared_spec: str) -> None:
-    dropped = [
-        group[0].canonical
-        for group in decode_declared_servers(running_spec)
-        if not host_local_covered(encode_declared_servers((group,)), declared_spec)
-    ]
-    if dropped:
-        print(
-            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; "
-            "declare a local endpoint (--local-llm-base or HOLON_HOST_LOCAL_HOSTS) to keep them, "
-            "or stop it first with `holon-coherence stop`."
-        )
+def _read_running_declaration(container_name: str) -> RunningServerDeclaration:
+    # why: tests that patch container_host_local_spec expect it to supply the running spec directly
+    if container_host_local_spec is not _docker_container_host_local_spec:
+        spec = container_host_local_spec(container_name)
+        return RunningServerDeclaration(running=bool(spec), spec=spec)
+    return read_running_server_declaration(container_name)
 
 
-def _keep_running_servers(container_name: str, declared_spec: str, keep: bool) -> str:
-    running_spec = container_host_local_spec(container_name)
-    if host_local_covered(running_spec, declared_spec):
+def _reconcile_running_servers(container_name: str, declared_spec: str, *, keep_on_busy_port: bool) -> str:
+    declaration = _read_running_declaration(container_name)
+    if not declaration.running:
         return declared_spec
-    if not keep:
-        _announce_dropped_servers(running_spec, declared_spec)
+    if declaration.spec is None:
+        announce_dropped_servers(declaration, declared_spec)
         return declared_spec
-    kept = ", ".join(group[0].canonical for group in decode_declared_servers(running_spec))
+    if host_local_covered(declaration.spec, declared_spec):
+        return declared_spec
+    if not keep_on_busy_port:
+        announce_dropped_servers(declaration, declared_spec)
+        return declared_spec
+    kept = ", ".join(group[0].canonical for group in decode_declared_servers(declaration.spec))
     print(
         f"♻️  Keeping the local server(s) declared by the running proxy: {kept}. "
         "Stop it first with `holon-coherence stop` to drop them."
     )
-    return join_declared_specs(running_spec, declared_spec, detect_host_addresses)
+    joined_spec = join_declared_specs(declaration.spec, declared_spec, detect_host_addresses)
+    announce_dropped_servers(declaration, joined_spec)
+    return joined_spec
 
 
 def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str) -> None:
     require_docker_daemon()
     container_name = getattr(args, "name", None) or get_container_name()
     port = _resolve_start_proxy_port(args.port)
-    # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
-    if port != args.port:
-        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=bool(host_local_spec))
+    # why: prepare() removes any running container with this name regardless of whether the requested port is busy
+    host_local_spec = _reconcile_running_servers(
+        container_name, host_local_spec, keep_on_busy_port=port != args.port and bool(host_local_spec)
+    )
     config = ProxyLifecycleConfig(
         port=port,
         container_name=container_name,

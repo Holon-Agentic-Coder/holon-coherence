@@ -23,6 +23,7 @@ from holon_coherence.commands.ab_test_live_replay import (
 from holon_coherence.commands.address_display import refuse_endpoint_flags
 from holon_coherence.commands.gateway_bypass_warning import workload_bypass_warning
 from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
+from holon_coherence.commands.local_session_refusal import unnameable_local_endpoint_refusal
 from holon_coherence.commands.unverified_route import shell_command_programs, workload_refusal
 from holon_coherence.providers._common import safe_int
 from holon_coherence.settings import CoherenceSettings
@@ -69,6 +70,8 @@ def run_workload_ab_test(
     if not command_str:
         raise ValueError("No command specified for workload A/B benchmark.")
     local_llm_base = CoherenceSettings.from_env().local_llm_base
+    if refusal := unnameable_local_endpoint_refusal(local_llm_base, launcher="ab-test"):
+        raise CommandExit(1, refusal)
     bypass_warning = workload_bypass_warning(command_str, os.environ, proxy_port, local_llm_base)
     if bypass_warning:
         print(bypass_warning, file=sys.stderr)
@@ -218,7 +221,10 @@ def handle_ab_test(args: argparse.Namespace) -> int:
     config = _parse_ab_run_config(args)
     if config is None:
         return 1
-    refusal = workload_refusal(config.command or "", CoherenceSettings.from_env().local_llm_base)
+    local_llm_base = CoherenceSettings.from_env().local_llm_base
+    refusal = workload_refusal(config.command or "", local_llm_base)
+    if not refusal and config.command:
+        refusal = unnameable_local_endpoint_refusal(local_llm_base, launcher="ab-test")
     if refusal:
         print(refusal, file=sys.stderr)
         return 1

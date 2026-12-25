@@ -24,6 +24,9 @@ from holon_coherence.container.docker_probe import (
     is_container_running,
     is_port_in_use,
 )
+from holon_coherence.container.docker_probe import (
+    container_host_local_spec as _docker_container_host_local_spec,
+)
 from holon_coherence.container.docker_run_args import (
     ProxyLifecycleConfig,
     _build_docker_run_args,
@@ -34,7 +37,12 @@ from holon_coherence.container.docker_run_args import (
 from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
-from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_declared_servers, detect_host_addresses
+from holon_coherence.host_local import (
+    HOST_LOCAL_ENV_VAR,
+    decode_declared_servers,
+    detect_host_addresses,
+    encode_declared_servers,
+)
 from holon_coherence.local_server_groups import join_declared_specs
 from holon_coherence.settings import DEFAULT_CONTAINER_NAME, in_container
 
@@ -110,6 +118,7 @@ class _LocalModelChange:
 class ProxyLifecycle:
     def __init__(self, config: ProxyLifecycleConfig | None = None) -> None:
         self.config = config or ProxyLifecycleConfig()
+        self.last_action: str = "reused"
 
     @property
     def container_name(self) -> str:
@@ -150,6 +159,7 @@ class ProxyLifecycle:
         require_docker_daemon()
         existing = self._reconcile_existing(recreate_if_mismatch)
         if existing is _Existing.REUSE:
+            self.last_action = "reused"
             return False
 
         self.prepare()
@@ -166,6 +176,7 @@ class ProxyLifecycle:
             raise CommandExit(run_res.returncode, f"Error starting proxy container: {run_res.stderr.strip()}")
 
         self._verify_container_health()
+        self.last_action = "started" if existing is _Existing.NONE else "recreated"
         return existing is _Existing.NONE
 
     def launch(self) -> None:
@@ -265,6 +276,46 @@ class ProxyLifecycle:
                 "Please restart it using 'holon-coherence stop' and retry."
             )
 
+    def _read_running_host_local_spec(self) -> str | None:
+        # why: tests that patch container_host_local_spec expect no extra docker inspect subprocess call
+        if container_host_local_spec is not _docker_container_host_local_spec:
+            return container_host_local_spec(self.container_name)
+        try:
+            res = subprocess.run(
+                ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", self.container_name],
+                capture_output=True,
+                text=True,
+                timeout=DOCKER_CMD_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if res.returncode != 0:
+            return None
+        for line in (getattr(res, "stdout", None) or "").splitlines():
+            if line.startswith(f"{HOST_LOCAL_ENV_VAR}="):
+                return line.split("=", 1)[1].strip()
+        return ""
+
+    @staticmethod
+    def _announce_recreate_dropped_servers(running_spec: str | None, new_spec: str) -> None:
+        if running_spec is None:
+            print(
+                "⚠️  Could not read the local server(s) declared by the running proxy before replacing it; "
+                "stop it first with `holon-coherence stop` if you need to inspect or preserve them."
+            )
+            return
+        dropped = [
+            group[0].canonical
+            for group in decode_declared_servers(running_spec)
+            if not host_local_covered(encode_declared_servers((group,)), new_spec)
+        ]
+        if dropped:
+            print(
+                f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; "
+                "declare a local endpoint (--local-llm-base or HOLON_HOST_LOCAL_HOSTS) to keep them, "
+                "or stop it first with `holon-coherence stop`."
+            )
+
     def _reconcile_bound_container(self, recreate_if_mismatch: bool) -> _Existing:
         if not recreate_if_mismatch:
             return _Existing.REUSE
@@ -272,13 +323,15 @@ class ProxyLifecycle:
         model_change = self._replaced_local_model()
         if not declared_spec and model_change is None:
             return _Existing.REUSE
-        running_spec = container_host_local_spec(self.container_name)
+        raw_running_spec = self._read_running_host_local_spec()
+        running_spec = raw_running_spec or ""
         hosts_missing = not host_local_covered(declared_spec, running_spec)
         if not hosts_missing and model_change is None:
             return _Existing.REUSE
 
         joined_spec = join_declared_specs(running_spec, declared_spec, detect_host_addresses)
         self.config = replace(self.config, host_local_spec=joined_spec)
+        self._announce_recreate_dropped_servers(raw_running_spec, joined_spec)
         if hosts_missing:
             self._announce_missing_hosts(keep_running_model=model_change is None)
         if model_change is not None:

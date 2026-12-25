@@ -440,33 +440,39 @@ handles both:
   whatever the order the servers were declared in. A request without a name reaches a server only when exactly one is
   declared; with several, it is refused with status 421. A garbled name, such as one whose port is not plain digits,
   is refused with status 400. `holon-coherence run` and `holon-coherence ab-test` name the server of
-  `HOLON_LOCAL_LLM_BASE` the same way for the agents they know (claude, codex, opencode, pi). Only when they write that
-  named base address for claude do they set `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, to `HOLON_AGENT_KEY` or the
-  placeholder `sk-ant-local`; your own Anthropic key never reaches the local server. Without a nameable endpoint, and
-  for any other program, your `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` stay as they are for cloud traffic. An
-  `ab-test` shell command shares one environment, so another Anthropic client in the same command as claude also gets
-  the local route's key.
+  `HOLON_LOCAL_LLM_BASE` the same way for the agents they know (claude, codex, opencode, pi). When they write that
+  named base address, they replace the caller's credentials so cloud keys never reach the local server: `ANTHROPIC_API_KEY`
+  and `ANTHROPIC_AUTH_TOKEN` for claude (to `HOLON_AGENT_KEY` or `sk-ant-local`), and `OPENAI_API_KEY` for codex,
+  opencode, and pi (to `HOLON_AGENT_KEY` or `sk-local`, across `holon-coherence <agent>`, `run`, and `ab-test`).
+  Without a declared local endpoint, your `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `OPENAI_API_KEY` stay as
+  they are for cloud traffic. An `ab-test` shell command shares one environment, so another client in the same command
+  also gets the local route's key. When `holon-coherence run` is given `--proxy-url` on another host or port, every
+  named base address and capability probe uses that host and port.
   - **Answers stay with their server**: the response cache, both its exact and its similarity lookup, keys every
     entry on the server a request is for (the named server, or the single declared server for an unnamed request), so
     two sessions with different servers never share a stored answer. Requests without a local server keep their
     entries as before. Streaming replies are never stored.
   - **Old proxies are refused**: before the first request of a session with a local endpoint, the command line asks
     the proxy for `/holon/api/capability`. A proxy that does not list local server names is refused with a message
-    naming the fix: stop it with `holon-coherence stop`, then run `holon-coherence start --build` (a `start --build`
-    while the old proxy still holds the port would map the new one to another port). When the old proxy was already
-    running, the message says nothing was started or sent; when this command has just started it from a stale image, it
-    says so and that nothing was sent.
+    naming the fix: stop it with `holon-coherence stop`, then run `holon-coherence start --build` (or
+    `holon-coherence start --port <port> --build` when using a non-default port; a `start --build` while the old proxy
+    still holds the port would map the new one to another port). When the old proxy was already running and untouched,
+    the message says nothing was started and nothing was sent; when this command started or recreated the container
+    from a stale image, it states what it did and that nothing was sent.
   - **Older comma form**: in a list without `;`, this machine is one server per port (its loopback spellings,
     `host.docker.internal` and its current addresses), and every other address is a server of its own, whatever the
     order. So `localhost:11434,10.0.0.7:11434` declares two servers, and an unnamed request is refused with 421. A
     former host address in a flat list an older proxy wrote is also its own server, dialled where it is; the `;` form
     every current proxy writes keeps it with this machine.
-  - **Limits**: an endpoint without a port cannot be named, and a request without a name that would reach it is
-    refused with status 421: `local server <host> was declared without a port, and its requests would reach this proxy
-again; declare it with a port, for example --local-llm-base <host>:11434`. A non-loopback IPv6 endpoint such as
-    `[fd00::5]:8080` cannot be named either; such a session keeps the unprefixed address and works only while its
-    server is the only one declared. A loopback IPv6 endpoint (`[::1]:11434`) is named `127.0.0.1:11434` by both
-    `holon-coherence <agent>` and `holon-coherence run`, because a client may percent-encode brackets in a path.
+  - **Limits**: an endpoint without a port, a non-loopback IPv6 address such as `[fd00::5]:8080`, or an endpoint
+    carrying userinfo cannot be named. `holon-coherence run` and `holon-coherence ab-test` stop with an error before
+    anything is started or sent when `HOLON_LOCAL_LLM_BASE` has any of those forms (so no `claude` prompt goes to the
+    cloud silently, and userinfo is never echoed). For `holon-coherence <agent>`, a portless request without a name is
+    refused with status 421 (`local server <host> was declared without a port, and its requests would reach this proxy
+again; declare it with a port, for example --local-llm-base <host>:11434`), and a non-loopback IPv6 session keeps
+    the unprefixed address and works only while its server is the only one declared. A loopback IPv6 endpoint
+    (`[::1]:11434`) is named `127.0.0.1:11434` by both `holon-coherence <agent>` and `holon-coherence run`, because a
+    client may percent-encode brackets in a path.
   - **Removing a server**: a declared server stays declared until the proxy is stopped. To remove one, run
     `holon-coherence stop` and start the sessions you still need again; each run declares only its own server.
 - **Standalone proxy**: `holon-coherence start` accepts `--local-llm-base` directly on the CLI, reads the fallback
@@ -480,9 +486,10 @@ again; declare it with a port, for example --local-llm-base <host>:11434`. A non
   ```
   When a proxy is already running on the requested port, `start` with a local endpoint (`--local-llm-base` or
   `HOLON_HOST_LOCAL_HOSTS`) keeps the servers it declares beside the new one and prints
-  `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a local endpoint replaces the
-  running proxy and prints
-  `Dropping the local server(s) declared by the running proxy: ...` naming every server it drops.
+  `Keeping the local server(s) declared by the running proxy: ...`. On every path where `start` removes or replaces a
+  running proxy without keeping its servers (no endpoint given, requested port free while a proxy runs on another port,
+  or an explicit other `--port`), it prints `Dropping the local server(s) declared by the running proxy: ...` naming
+  every server it drops (or reports when the running proxy's declared servers could not be read).
   Nothing prunes `NO_PROXY` for you in this mode, because no runner is launching the agent: your shell's `NO_PROXY` must
   not match the local endpoint (drop `localhost` / `127.0.0.1` from it) or the host client bypasses the proxy entirely.
   Note also that `start --web` publishes the mitmweb inspector on port 8081. When `--local-llm-base` names a port, the
