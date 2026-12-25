@@ -986,19 +986,3 @@ class TestAgyGatewayBypassWarning:
         assert "route refused" in err
         assert _BYPASS_FRAGMENT not in err
         assert spies.execute.calls == []
-
-
-@pytest.mark.parametrize(
-    ("local_llm_base", "server_path"), [(None, ""), ("localhost:8081", LOCALHOST_8081_SERVER_PATH)]
-)
-def test_launch_hands_the_route_server_path_to_the_agent_env(
-    monkeypatch: pytest.MonkeyPatch, local_llm_base: str | None, server_path: str
-) -> None:
-    monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-    monkeypatch.delenv("HOLON_LOCAL_LLM_ENDPOINT", raising=False)
-    _RunnerSpies(monkeypatch)
-    build = Recorder.returning({})
-    monkeypatch.setattr(f"{_AGENTS_MODULE}.build_agent_env", build)
-    assert run_agent("claude", [], port=8080, local_llm_base=local_llm_base) == 0
-    ((_, kwargs),) = build.calls
-    assert kwargs["server_path"] == server_path

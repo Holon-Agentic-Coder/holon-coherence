@@ -9,13 +9,16 @@ from urllib.parse import urlsplit
 import pytest
 
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
-from holon_coherence.commands.agents import build_agent_env
+from holon_coherence.commands.agents import build_agent_env, run_agent
 from holon_coherence.commands.agy_gateway_route import AgyGatewayRoute
 from holon_coherence.commands.local_llm_route import LocalLlmRoute
 from holon_coherence.commands.start import plan_local_llm_route
 from holon_coherence.host_local import LocalTarget, decode_declared_servers, encode_declared_servers
 from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
 from holon_coherence.proxy.steps.route_local_target import route_local_target
+from tests.commands.test_agents import _AGENTS_MODULE, _RunnerSpies
+from tests.commands.test_agy_gateway_route import LOCALHOST_8081_SERVER_PATH
+from tests.recorder import Recorder
 
 ROUTE_MODULE = "holon_coherence.proxy.steps.route_local_target"
 PROXY_PORT = 8080
@@ -214,3 +217,19 @@ def test_session_name_for_name_loopback_and_ipv6_endpoints(
     _declare(monkeypatch, _plan("10.0.0.7:9000"), route)
     env = build_agent_env("claude", PROXY_PORT, model=MODEL, local_llm_base=base, server_path=route.server_path)
     _assert_reaches("ANTHROPIC_BASE_URL", env["ANTHROPIC_BASE_URL"], route)
+
+
+@pytest.mark.parametrize(
+    ("local_llm_base", "server_path"), [(None, ""), ("localhost:8081", LOCALHOST_8081_SERVER_PATH)]
+)
+def test_launch_hands_the_route_server_path_to_the_agent_env(
+    monkeypatch: pytest.MonkeyPatch, local_llm_base: str | None, server_path: str
+) -> None:
+    monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+    monkeypatch.delenv("HOLON_LOCAL_LLM_ENDPOINT", raising=False)
+    _RunnerSpies(monkeypatch)
+    build = Recorder.returning({})
+    monkeypatch.setattr(f"{_AGENTS_MODULE}.build_agent_env", build)
+    assert run_agent("claude", [], port=8080, local_llm_base=local_llm_base) == 0
+    ((_, kwargs),) = build.calls
+    assert kwargs["server_path"] == server_path

@@ -45,22 +45,22 @@ def _apply_proxy_and_ca_env(env: dict[str, str], port: int, drop_no_proxy: tuple
             env.pop(var, None)
 
 
-def build_agent_env(  # noqa: PLR0913
-    agent_name: str,
-    port: int,
-    drop_no_proxy: tuple[str, ...] = (),
-    model: str | None = None,
-    local_llm_base: str | None = None,
-    server_path: str = "",
-) -> dict[str, str]:
+class AgentEnvOptions(TypedDict, total=False):
+    drop_no_proxy: tuple[str, ...]
+    model: str | None
+    local_llm_base: str | None
+    server_path: str
+
+
+def build_agent_env(agent_name: str, port: int, **options: Unpack[AgentEnvOptions]) -> dict[str, str]:
     env = os.environ.copy()
-    _apply_proxy_and_ca_env(env, port, drop_no_proxy)
+    _apply_proxy_and_ca_env(env, port, options.get("drop_no_proxy", ()))
     holon_key = env.get("HOLON_AGENT_KEY")
     profile = agent_profile(agent_name)
     profile.apply_default_env(env)
-    if local_llm_base or CoherenceSettings.from_env().local_llm_base:
+    if options.get("local_llm_base") or CoherenceSettings.from_env().local_llm_base:
         env.setdefault("USER", "holon")
-        profile.apply_local_llm_env(env, port, model, holon_key, server_path)
+        profile.apply_local_llm_env(env, port, options.get("model"), holon_key, options.get("server_path", ""))
     if holon_key:
         profile.apply_auth_key_env(env, holon_key)
     return env
