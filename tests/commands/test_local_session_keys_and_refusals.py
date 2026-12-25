@@ -161,14 +161,30 @@ class TestCallerOpenAiKeyIsolation:
     ) -> None:
         log_path = _install_fake_agents(tmp_path, monkeypatch, agent)
         monkeypatch.setenv("OPENAI_API_KEY", "sk-caller-secret")
+        monkeypatch.setenv("HOLON_PROXY_PORT", "19080")
         monkeypatch.setattr(f"{_AGENTS}.ensure_proxy_running", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.ab_test.set_proxy_mode", Recorder.returning(True))
+        monkeypatch.setattr("holon_coherence.commands.ab_test.load_transactions_from_path", Recorder.returning([]))
+        monkeypatch.setattr(
+            "holon_coherence.commands.ab_test.evaluate_runs",
+            Recorder.returning(
+                SimpleNamespace(
+                    passed_threshold=True,
+                    semantic_parity_verified=True,
+                    to_dict=lambda: {},
+                )
+            ),
+        )
 
         assert run_agent(agent, ["-p", "hi"], port=19080) == 0
         with pytest.raises(SystemExit) as exc_info:
             main(["run", "--proxy-url", "http://127.0.0.1:19080", "--", agent, "-p", "hi"])
         assert exc_info.value.code == 0
+        with pytest.raises(SystemExit) as exc_info:
+            main(["ab-test", "-c", f"{agent} -p hi", "--json"])
+        assert exc_info.value.code == 0
         calls = _read_calls(log_path)
-        assert len(calls) == 2
+        assert len(calls) == 4
         assert all(call["OPENAI_API_KEY"] == "sk-caller-secret" for call in calls)
         assert all(call["OPENAI_BASE_URL"] is None for call in calls)
 
