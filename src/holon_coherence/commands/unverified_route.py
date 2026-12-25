@@ -21,8 +21,12 @@ def unverified_local_route_refusal(program: str, local_llm_base: str | None) -> 
     if not local_llm_base or profile is None:
         return None
     return (
-        f"Error: there is no verified way to make '{program_name}' use the local model server '{local_llm_base}'.\n"
+        f"Error: there is no verified way to make '{program_name}' use the local model server '{local_llm_base}' "
+        f"through 'holon-coherence run': it cannot pass the launch arguments that keep '{program_name}' on the "
+        "local model server.\n"
         "Nothing was started and nothing was sent.\n"
+        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {local_llm_base} "
+        "--model <id>\n"
         "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
         f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
     )

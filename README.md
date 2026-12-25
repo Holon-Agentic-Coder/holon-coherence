@@ -256,7 +256,8 @@ holon-coherence claude -- --dangerously-skip-permissions
 #### Universal Credentials (`HOLON_AGENT_KEY`) & Native Auth Fallback
 
 - **Universal Credential**: Provide `HOLON_AGENT_KEY` in your host environment or inline:
-  - `agy`: mapped internally to `GEMINI_API_KEY` and `AGY_USER_TOKEN`.
+  - `agy`: mapped internally to `GEMINI_API_KEY` and `AGY_USER_TOKEN` (not on the local model gateway route, see
+    below).
   - `claude`: mapped internally to `ANTHROPIC_API_KEY`.
   - `codex`: mapped internally to `OPENAI_API_KEY`.
   - `opencode`: mapped internally to `OPENCODE_API_KEY`.
@@ -310,19 +311,62 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
 - **Automatic Runner Environment Configuration**:
   - **Claude Code (`claude`)**: The runner sets `ANTHROPIC_BASE_URL` to route through the proxy, supplies a dummy
     `ANTHROPIC_AUTH_TOKEN="local"`, sets `USER="holon"`, and disables telemetry / prompt caching fallbacks.
-  - **Antigravity (`agy`) is refused**: the inspected `agy` binaries (bundled changelogs ending at 1.6.2 and 1.6.3)
-    contain no `AGY_GATEWAY_URL` setting, and no `agy` version or sign-in state (API key or Google account sign-in) is
-    verified to honour it. `agy` would therefore keep sending prompts to Google's cloud while you believe a local model
-    serves them. holon-coherence refuses `agy` on every launch form when a local endpoint is declared with
-    `--local-llm-base`, `--local-llm-endpoint` or `HOLON_LOCAL_LLM_BASE`: `holon-coherence agy`,
-    `holon-coherence run-agent agy`, and `holon-coherence run` with a program named `agy` or `antigravity` (by name or
-    full path; for `run`, only `HOLON_LOCAL_LLM_BASE` declares an endpoint). Each exits non-zero before any container
-    starts or any process runs. `holon-coherence agy --help` and `holon-coherence run-agent --help` state this rule.
+  - **Antigravity (`agy`) through its model gateway**: the inspected `agy` binaries (bundled changelogs ending at 1.6.2
+    and 1.6.3) contain no `AGY_GATEWAY_URL` setting, and no `agy` version or sign-in state is verified to honour it, so
+    holon-coherence does not rely on it. With a local endpoint declared (`--local-llm-base`, `--local-llm-endpoint` or
+    `HOLON_LOCAL_LLM_BASE`), `holon-coherence agy` and `holon-coherence run-agent agy` start `agy` only through its
+    enterprise model gateway setting pointed at the proxy. For the `agy` process only, and overwriting whatever the
+    calling environment holds, the runner sets `AGY_LLM_GATEWAY_URL=http://127.0.0.1:<proxy port>`,
+    `AGY_LLM_GATEWAY_API_KEY` to a fixed placeholder that is never a real credential (not `HOLON_AGENT_KEY`),
+    `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`, `AGY_LLM_GATEWAY_MODELS=<model id>` and `AGY_DISABLE_AUTO_UPDATE=1`, and
+    launches `agy --model <model id> --no-server <your arguments>`. `agy` then sends OpenAI chat completions to the
+    proxy port, which forwards them unchanged to the local server and records them in the wire log.
+    - **Closed proxy setting**: the `agy` process itself fails closed, while the shared proxy is unchanged.
+      `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, in upper and lower case, point at a loopback port on which nothing
+      listens (a socket the runner holds bound, without listening, for the whole run); `NO_PROXY` and `no_proxy` hold
+      only `localhost,127.0.0.1,::1`; and no `AGY_` variable is passed except the four gateway values and the auto
+      update switch, so `AGY_LLM_GATEWAY_PROXY_URL` and any shared server switch are absent. Login, update, telemetry
+      and commands typed in an interactive session therefore cannot reach an address outside the machine.
+    - **Keys**: `HOLON_AGENT_KEY` is not passed as `GEMINI_API_KEY` or `AGY_USER_TOKEN` on the local route, and
+      `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AGY_USER_TOKEN` and `HOLON_AGENT_KEY` are removed from the `agy` process.
+      Without a local endpoint the key mapping is unchanged.
+    - **Accepted launch forms**: only `holon-coherence agy --local-llm-base <base> --model <id>` as an interactive
+      session or a prompt run (`-p`, `--print`, `--prompt`, `-i` or `--prompt-interactive` with its text) starts. The
+      only other accepted arguments are `--model` naming the declared id and `--no-server`. Each is accepted with one or
+      two dashes and with `=value`. Every other argument is refused, including every subcommand (`update`, `login`,
+      `models`, `install`, `plugin` and any unknown word), any other option (such as `-m`, `--settings`, `--config` or
+      `--server`) and any spelling of the model option that names another model.
+    - **Refusals**: the run is refused with a message naming the reason, before any container starts, when no
+      `--model` is given; an argument is outside the accepted list; the endpoint is not usable, has no port, uses the
+      proxy port, or does not accept a TCP connection from the host; or the installed `agy` is older than 1.6.4 or its
+      version cannot be read. Only the version check may start an `agy` process, and it runs only after every other
+      check has passed. If the proxy container then cannot reach the endpoint, `agy` is not started and an
+      `--ephemeral` proxy is stopped; a proxy this run started without `--ephemeral` keeps running.
+    - **Version check**: the version is learned only by running the resolved binary as `agy --version`, without a
+      shell, with stdin closed, a 5 second timeout and the same closed proxy setting, with no gateway, shared server or
+      key variable. No package file or changelog is read. The trimmed output must be exactly one `X.Y.Z` version, with
+      an optional leading `v`. A non-zero exit, a timeout, any other output or a version older than 1.6.4 refuses, and
+      the message says which of these happened. To fix a refused check, install or update `agy` to 1.6.4 or newer
+      outside the local route, then check that `agy --version` prints one version such as `1.6.4`.
+    - **Oldest proven version**: 1.6.4. Older versions are not verified and are refused.
+    - **Output cap**: `agy` caps output at 4096 tokens for a model family it does not recognise, such as a local
+      model; long answers or file writes may be cut short.
+    - **Sign-in states**: proven to honour `AGY_LLM_GATEWAY_URL` with `agy` 1.6.4 on a profile without a sign-in and
+      on a profile with a Google file login. A sign-in held in the keychain is not verified.
+    - **Not verified**: administrator gateway settings and `agy` settings files on the machine, which may take
+      precedence over the environment; a shared `agy` server already running (`--no-server` is always passed); tool
+      call round trips through the gateway; the spelling of the auto update switch, which was not confirmed against an
+      `agy` build; and how the real `agy --version` behaves inside the closed proxy setting (that it needs no sign-in,
+      sends no prompt and prints one version line was seen only outside it). None of these is detected, so a failure in
+      one of them is not refused.
+    - `holon-coherence run` still refuses a program named `agy` or `antigravity` (by name or full path, also after a
+      leading `--`) when `HOLON_LOCAL_LLM_BASE` is declared, because it cannot pass the launch arguments.
+      `holon-coherence agy --help` and `holon-coherence run-agent --help` state these rules.
     - Limit: a command that starts `agy` indirectly (for example `holon-coherence run sh -c agy`, or a wrapper script)
       is not detected.
     - A proxy started with a local endpoint does not declare one for a later run. `agy` run without a declared endpoint
-      uses Google's cloud even on such a proxy, and the proxy forwards Google model requests from any session
-      unchanged.
+      runs exactly as before and uses Google's cloud even on such a proxy, and the proxy forwards Google model requests
+      from any session unchanged.
 - **Anthropic Protocol Normaliser**: Local OpenAI/Anthropic-compatible engines often reject proprietary Claude API
   parameters. The proxy automatically normalises outbound requests targeting local endpoints by stripping unsupported
   fields (`thinking`, `output_config`, `context_management`, prompt caching `cache_control` annotations) and removing
@@ -337,7 +381,8 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
     format.
   - Zero modifications to cloud Gemini API calls (`generativelanguage.googleapis.com`).
   - Names the model set as `HOLON_LOCAL_MODEL` on the proxy container in the forwarded request instead of the model in
-    the request path. This forwarding is currently unused: `agy` was the only agent that declared a local model id.
+    the request path. This forwarding is currently unused: `agy` declares a local model id but sends OpenAI chat
+    completions through its model gateway, not Gemini requests.
     When a later start declares a different id, the shared proxy container is recreated with a warning; other sessions
     sharing the proxy briefly lose interception and use the new id afterwards.
 
@@ -345,8 +390,8 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
 # Run Claude Code with local model server
 holon-coherence claude --local-llm-base http://localhost:8000/v1 --model qwen2.5-coder-32b
 
-# AGY runs against Google's cloud only; adding a local endpoint is refused
-holon-coherence agy -p "Refactor authentication flow"
+# Run Antigravity through its model gateway with local model server (agy 1.6.4 or newer)
+holon-coherence agy --local-llm-base localhost:8081 --model qwen2.5-coder-32b -p "Refactor authentication flow"
 
 # Run Pi with local model server
 holon-coherence pi --local-llm-base localhost:11434 --model ollama/llama3

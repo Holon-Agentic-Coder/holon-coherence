@@ -671,6 +671,7 @@ class TestUnverifiedLocalRouteRefusalOnRun:
             (["--", "agy"], "agy"),
             (["/usr/local/bin/agy"], "agy"),
             (["antigravity"], "antigravity"),
+            (["/opt/bin/antigravity", "-p", "x"], "antigravity"),
         ],
     )
     def test_agy_program_with_declared_endpoint_runs_nothing(
@@ -683,8 +684,10 @@ class TestUnverifiedLocalRouteRefusalOnRun:
             self._run(cmd, builder, execute)
         assert exc_info.value.exit_code == 1
         message = exc_info.value.message or ""
-        assert f"no verified way to make '{program_name}' use the local model server 'localhost:8081'" in message
+        assert f"cannot pass the launch arguments that keep '{program_name}' on the local model server" in message
+        assert "'localhost:8081'" in message
         assert "Nothing was started and nothing was sent" in message
+        assert "holon-coherence agy --local-llm-base localhost:8081 --model <id>" in message
         assert builder.calls == []
         assert execute.calls == []
 
@@ -696,7 +699,7 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         with pytest.raises(SystemExit) as exc_info:
             main(["run", "agy"])
         assert exc_info.value.code == 1
-        assert "no verified way to make 'agy'" in capsys.readouterr().err
+        assert "cannot pass the launch arguments that keep 'agy'" in capsys.readouterr().err
         assert builder.calls == []
         assert execute.calls == []
 

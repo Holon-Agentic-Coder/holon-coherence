@@ -68,7 +68,7 @@ class AgentProfile:
     auth_key_keeps_existing: bool = False
     default_env_vars: tuple[tuple[str, str], ...] = ()
     proxy_translates_local_requests: bool = False
-    # why: inspected agy builds read no AGY_GATEWAY_URL, so the gateway env cannot enforce a local route
+    # why: agy reads no AGY_GATEWAY_URL; its only local route needs gateway settings and launch arguments
     verifies_local_route: bool = True
 
     def apply_auth_key_env(self, env: dict[str, str], holon_key: str) -> None:

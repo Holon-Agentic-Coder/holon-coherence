@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import subprocess
 from dataclasses import dataclass, field
@@ -12,14 +13,17 @@ import pytest
 from holon_coherence.cli import main
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
 from holon_coherence.container.lifecycle import ProxyLifecycle
-from holon_coherence.proxy.addon import MITMProxyInterceptor
+from holon_coherence.proxy.addon import MitmproxyAddon, MITMProxyInterceptor
 from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.steps.base import RequestContext, RequestInterceptor
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol
+from holon_coherence.proxy.wire_log import flush_wire_logs
+from tests.proxy.test_addon_pipeline_parity import ParityFlow, ParityRequest, ParityResponse
 from tests.recorder import Recorder
 
 LIFECYCLE = "holon_coherence.container.lifecycle"
 AGENTS = "holon_coherence.commands.agents"
+ROUTE_LOCAL_TARGET = "holon_coherence.proxy.steps.route_local_target"
 LOCAL_GEMINI_URL = "http://127.0.0.1.nip.io:8080/v1beta/models/gemini-path-model:generateContent"
 CLOUD_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent"
 GEMINI_BODY: dict[str, Any] = {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
@@ -152,17 +156,67 @@ def _start_local_proxy(local_model: str) -> None:
 
 
 @pytest.mark.usefixtures("isolated_home")
-def test_agy_with_local_endpoint_starts_no_container_and_forwards_nothing(
+def test_agy_with_local_endpoint_and_no_model_starts_no_container_and_forwards_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host = _fake_host(monkeypatch)
     with pytest.raises(SystemExit) as exc_info:
-        main(["agy", "--local-llm-base", "localhost:8081", "--model", "qwen-x"])
+        main(["agy", "--local-llm-base", "localhost:8081"])
     assert exc_info.value.code != 0
     assert host.run.calls == []
     assert _docker_run_cmds(host) == []
     assert host.stop.calls == []
-    assert "no verified way" in capsys.readouterr().err
+    assert "no local model id is declared" in capsys.readouterr().err
+
+
+def _gateway_chat_body(with_tools: bool) -> dict[str, Any]:
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "read a.py"}]
+    body: dict[str, Any] = {"model": "qwen-x", "messages": messages, "max_tokens": 4096}
+    if with_tools:
+        tool_call = {"id": "call-1", "type": "function", "function": {"name": "read_file", "arguments": '{"p": "a"}'}}
+        messages.append({"role": "assistant", "content": None, "tool_calls": [tool_call]})
+        messages.append({"role": "tool", "tool_call_id": "call-1", "content": "print(1)"})
+        parameters = {"type": "object", "properties": {"p": {"type": "string"}}}
+        body["tools"] = [{"type": "function", "function": {"name": "read_file", "parameters": parameters}}]
+    return body
+
+
+@pytest.mark.parametrize("with_tools", [False, True], ids=["plain", "tool-definitions-and-result"])
+def test_gateway_chat_completions_to_proxy_port_reach_local_server_unchanged_and_are_logged(
+    with_tools: bool, isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("HOLON_PASSIVE_MONITORING", "HOLON_WIRE_LOG_BASE_DIR", "HOLON_IN_CONTAINER"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ENABLE_WIRE_LOGGING", "1")
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "127.0.0.1:8081")
+    monkeypatch.setenv("HOLON_LOCAL_MODEL", "qwen-x")
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: False)
+    monkeypatch.setattr(importlib.import_module(ROUTE_LOCAL_TARGET), "in_container", lambda: False)
+    for module in ("addon", "steps.clean_payload", "steps.apply_cache", "steps.record_metrics"):
+        telemetry_module = importlib.import_module(f"holon_coherence.proxy.{module}")
+        monkeypatch.setattr(telemetry_module, "log_telemetry", Recorder.returning(None))
+    wire_dir = isolated_home / "logs" / "wire"
+    addon = MitmproxyAddon(cache_dir=str(isolated_home / "cache"), wire_log_dir=str(wire_dir))
+    body = _gateway_chat_body(with_tools)
+    body_text = json.dumps(body)
+    flow = ParityFlow(ParityRequest("http://127.0.0.1:8080/v1/chat/completions", "POST", body_text))
+
+    addon.request(flow)
+
+    assert flow.response is None
+    assert (flow.request.scheme, flow.request.host, flow.request.port) == ("http", "127.0.0.1", 8081)
+    assert flow.request.path == "/v1/chat/completions"
+    assert flow.request.get_text() == body_text
+    reply = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}], "usage": {}}
+    flow.response = ParityResponse(200, json.dumps(reply))
+    addon.responseheaders(flow)
+    addon.response(flow)
+    flush_wire_logs()
+    (record,) = [json.loads(line) for line in (wire_dir / "transactions.jsonl").read_text().splitlines()]
+    assert record["endpoint"] == "http://127.0.0.1:8081/v1/chat/completions"
+    assert record["raw_request"] == body
+    assert record["cleaned_request"] == body
+    assert ("tools" in record["raw_request"]) is with_tools
 
 
 @pytest.mark.usefixtures("isolated_home")
