@@ -32,8 +32,10 @@ def _print_agent_run_options() -> None:
             f"  {profile.name} starts only through its model gateway setting pointed at the proxy. It needs\n"
             "  --model and a reachable endpoint with a port. Only an interactive session or a prompt run\n"
             "  (-p, --print, --prompt, -i or --prompt-interactive with its text) starts; --model <id> and\n"
-            f"  --no-server are the only other accepted arguments. The version is read by running '{profile.name}\n"
-            f"  --version' with no network route and must be {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer.\n"
+            "  --no-server are the only other accepted arguments. The version is read by running\n"
+            f"  '{profile.name} --version' with no network route and must be {OLDEST_PROVEN_AGY_VERSION_TEXT}\n"
+            "  or newer. If the proxy container cannot reach the endpoint, a proxy started without\n"
+            "  --ephemeral keeps running.\n"
             "  'holon-coherence run' always refuses it."
         )
 

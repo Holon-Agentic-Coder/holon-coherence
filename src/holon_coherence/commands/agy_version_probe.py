@@ -37,7 +37,7 @@ class AgyProbeContext:
 
 @contextlib.contextmanager
 def reserved_closed_loopback_port() -> Iterator[int]:
-    # why: a bound socket that never listens refuses every connection and holds the port while agy runs
+    # why: a bound socket that never listens accepts no connection and holds the port while agy runs
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
         reservation.bind(("127.0.0.1", 0))
         yield reservation.getsockname()[1]

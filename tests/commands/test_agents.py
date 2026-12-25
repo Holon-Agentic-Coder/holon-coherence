@@ -708,7 +708,9 @@ class TestAgyGatewayRouteRun:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr("holon_coherence.commands.agy_version_probe.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
+        if version_answer.startswith("exec sleep"):
+            # why: only the hanging probe may hit the short timeout; a slow runner must not turn the others into one
+            monkeypatch.setattr("holon_coherence.commands.agy_version_probe.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
         self._fake_agy_on_path(tmp_path, monkeypatch, version_answer=version_answer)
         spies = _RunnerSpies(monkeypatch, resolve_on_path=True)
         with redirect_stderr(io.StringIO()) as err:

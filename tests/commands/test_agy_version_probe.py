@@ -99,7 +99,8 @@ def test_fail_closed_env_replaces_every_hostile_value() -> None:
 def test_reserved_port_refuses_connections_and_is_released_on_exit() -> None:
     with reserved_closed_loopback_port() as port:
         assert 0 < port < 65536
-        with pytest.raises(ConnectionRefusedError):
+        # why: Linux refuses a connection to a bound socket that never listens, macOS lets it time out
+        with pytest.raises((ConnectionRefusedError, TimeoutError)):
             socket.create_connection(("127.0.0.1", port), timeout=1.0)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as competitor, pytest.raises(OSError):
             competitor.bind(("127.0.0.1", port))
