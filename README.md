@@ -316,7 +316,9 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
     holon-coherence does not rely on it. With a local endpoint declared (`--local-llm-base`, `--local-llm-endpoint` or
     `HOLON_LOCAL_LLM_BASE`), `holon-coherence agy` and `holon-coherence run-agent agy` start `agy` only through its
     enterprise model gateway setting pointed at the proxy. For the `agy` process only, and overwriting whatever the
-    calling environment holds, the runner sets `AGY_LLM_GATEWAY_URL=http://127.0.0.1:<proxy port>`,
+    calling environment holds, the runner sets
+    `AGY_LLM_GATEWAY_URL=http://127.0.0.1:<proxy port>/holon-local/<host>:<port>` (the server name path, see "Each
+    session reaches its own server" below),
     `AGY_LLM_GATEWAY_API_KEY` to a fixed placeholder that is never a real credential (not `HOLON_AGENT_KEY`),
     `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`, `AGY_LLM_GATEWAY_MODELS=<model id>` and `AGY_DISABLE_AUTO_UPDATE=1`, and
     launches `agy --model <model id> --no-server <your arguments>`. `agy` then sends OpenAI chat completions to the
@@ -418,8 +420,21 @@ handles both:
   call is preferred over a broken proxied one. A server bound only to `127.0.0.1` (Ollama's default on Linux) needs
   `OLLAMA_HOST=0.0.0.0` (or `systemctl edit ollama.service`) to become interceptable that way.
 - **Shared proxy**: the allow list is part of the container's environment. When a running container does not cover a
-  newly required endpoint, it is recreated with the union of existing and new targets. Use `--ephemeral` when running
-  concurrent isolated sessions against different endpoints.
+  newly required endpoint, it is recreated with the union of existing and new targets. A recreated proxy keeps every
+  server already declared, and after a change of the host's own address it still counts one server as one.
+- **Each session reaches its own server**: a session started by `holon-coherence <agent>` names its local server by
+  putting `/holon-local/<host>:<port>` into every base address it hands the agent (`ANTHROPIC_BASE_URL`,
+  `OPENAI_BASE_URL`, `AGY_GATEWAY_URL` and `AGY_LLM_GATEWAY_URL`), overwriting a value of the same variable from your
+  shell. Two sessions with different local servers can therefore share one proxy, and each reaches its own server
+  whatever the order the servers were declared in. A request without a name reaches a server only when exactly one is
+  declared; with several, it is refused with status 421. A garbled name, such as one whose port is not plain digits,
+  is refused with status 400.
+  - **Limits**: an endpoint without a port, and a non-loopback IPv6 endpoint such as `[fd00::5]:8080`, cannot be
+    named. Such a session keeps the unprefixed address and works only while its server is the only one declared. A
+    loopback IPv6 endpoint (`[::1]:11434`) is named by a bracket-free spelling of the same server
+    (`127.0.0.1:11434`), because a client may percent-encode brackets in a path.
+  - **Removing a server**: a declared server stays declared until the proxy is stopped. To remove one, run
+    `holon-coherence stop` and start the sessions you still need again; each run declares only its own server.
 - **Standalone proxy**: `holon-coherence start` accepts `--local-llm-base` directly on the CLI, reads the fallback
   endpoint from `HOLON_LOCAL_LLM_BASE`, or reads the allow list from `HOLON_HOST_LOCAL_HOSTS`:
   ```bash

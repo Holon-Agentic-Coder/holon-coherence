@@ -9,9 +9,9 @@ from typing import cast
 import pytest
 
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, encode_declared_servers, expand_equivalence_class
+from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, server_name_prefix
 from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.local_server_selection import (
-    LOCAL_SERVER_PATH_PREFIX,
     ServerName,
     choose_local_server,
     read_server_name,
@@ -175,8 +175,8 @@ def test_unnamed_request_with_two_servers_is_refused(
     message = _assert_refused(outcome, ctx, 421)
     assert all(f"[{target.canonical}]" in message for target in declared)
     assert "2 local servers are declared and the request names none" in message
-    assert "use one local server at a time" in message
-    assert "stop the proxy" in message
+    assert "a session started by holon-coherence names its own server" in message
+    assert "until the proxy is stopped with `holon-coherence stop`" in message
     assert ctx.flow.request.path == CHAT_PATH
 
 
@@ -381,9 +381,59 @@ class TestSelectionRule:
         assert refusal is not None and refusal.refusal is not None
         assert "declared local servers: [localhost:11434] [10.0.0.7:8080];" in refusal.refusal
         assert f"{LOCAL_SERVER_PATH_PREFIX}<host>:<port>/" in refusal.refusal
-        assert "use one local server at a time" in refusal.refusal
+        assert "names its own server" in refusal.refusal
 
     def test_refusal_of_an_undeclared_name_gives_no_one_server_advice(self) -> None:
         refusal = choose_local_server(ServerName(LAN, "/"), (_declaration(OLLAMA),))
         assert refusal is not None and refusal.refusal is not None
-        assert "use one local server at a time" not in refusal.refusal
+        assert "names its own server" not in refusal.refusal
+
+
+GARBLED_PORTS = [
+    "localhost:\u00b2",
+    "localhost:" + "9" * 5000,
+    "localhost:\u0661\u0661\u0664\u0663\u0664",
+    "[::1]:\u00b2",
+]
+
+
+@pytest.mark.parametrize("segment", GARBLED_PORTS, ids=["superscript", "5000-digits", "arabic-indic", "bracketed"])
+def test_garbled_port_in_server_name_is_answered_400(monkeypatch: pytest.MonkeyPatch, segment: str) -> None:
+    _declare(monkeypatch, OLLAMA, LLAMA)
+    outcome, ctx = _route(f"{LOCAL_SERVER_PATH_PREFIX}{segment}{CHAT_PATH}")
+    message = _assert_refused(outcome, ctx, 400)
+    assert "unreadable local server name" in message
+
+
+def test_portless_server_refusal_does_not_suggest_naming_it() -> None:
+    portless = (LocalTarget("localhost"),)
+    mixed = choose_local_server(ServerName(None, "/"), (portless, (LAN,)))
+    assert mixed is not None and mixed.refusal is not None
+    assert "[localhost] (no port, cannot be named)" in mixed.refusal
+    assert f"{LOCAL_SERVER_PATH_PREFIX}<host>:<port>/" in mixed.refusal
+    only_portless = choose_local_server(ServerName(LAN, "/"), (portless,))
+    assert only_portless is not None and only_portless.refusal is not None
+    assert "<host>:<port>/" not in only_portless.refusal
+    assert "declare the local server with a port" in only_portless.refusal
+
+
+def test_refusal_no_longer_says_base_addresses_cannot_name_a_server() -> None:
+    refusal = choose_local_server(ServerName(None, "/"), (_declaration(OLLAMA), _declaration(LLAMA)))
+    assert refusal is not None and refusal.refusal is not None
+    assert "do not name" not in refusal.refusal
+    assert "one local server at a time" not in refusal.refusal
+
+
+@pytest.mark.parametrize(
+    "target", [OLLAMA, LLAMA, LAN, LocalTarget("::1", 11434), LocalTarget("model-box.lan", 9000)], ids=str
+)
+def test_server_name_prefix_is_read_back_as_the_same_server(target: LocalTarget) -> None:
+    prefix = server_name_prefix(target)
+    assert prefix == f"{LOCAL_SERVER_PATH_PREFIX}{target.canonical}"
+    name = read_server_name(f"{prefix}/v1/x")
+    assert (name.target, name.remaining_path, name.malformed) == (target, "/v1/x", False)
+
+
+@pytest.mark.parametrize("target", [LocalTarget("localhost"), LocalTarget("0.0.0.0", 8080)], ids=str)
+def test_server_name_prefix_refuses_a_server_that_cannot_be_named(target: LocalTarget) -> None:
+    assert server_name_prefix(target) is None

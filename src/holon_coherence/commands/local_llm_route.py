@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from holon_coherence.container.docker_probe import get_container_name
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan
+from holon_coherence.local_server_groups import server_name_prefix
 
 _CONTAINER_GATEWAY_PROBE = (
     "import socket,sys\n"
@@ -54,6 +55,15 @@ class LocalLlmRoute(NamedTuple):
     @property
     def prunes_no_proxy(self) -> tuple[str, ...]:
         return self.no_proxy_plan.remove
+
+    @property
+    def server_path(self) -> str:
+        for target in self.targets:
+            prefix = server_name_prefix(target)
+            # why: a harness client may percent-encode the brackets of an IPv6 name, which the proxy refuses
+            if prefix is not None and "[" not in prefix:
+                return prefix
+        return ""
 
 
 def probe_host_local_reachable(port: int, timeout: float = 15.0, container_name: str | None = None) -> tuple[bool, str]:

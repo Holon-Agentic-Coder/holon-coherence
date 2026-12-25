@@ -35,11 +35,12 @@ Connector = Callable[..., Any]
 class AgyGatewayRoute:
     port: int
     model: str
+    server_path: str = ""
 
     def child_env(self, base_env: Mapping[str, str], closed_port: int) -> dict[str, str]:
         return {
             **agy_fail_closed_env(base_env, closed_port),
-            "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{self.port}",
+            "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{self.port}{self.server_path}",
             "AGY_LLM_GATEWAY_API_KEY": AGY_GATEWAY_PLACEHOLDER_KEY,
             "AGY_LLM_GATEWAY_WIRE_PROTOCOL": AGY_GATEWAY_WIRE_PROTOCOL,
             "AGY_LLM_GATEWAY_MODELS": self.model,
@@ -147,4 +148,4 @@ def plan_agy_gateway_route(
     version_refusal = agy_version_refusal(probe.binary_path, probe.base_env, probe.closed_port)
     if version_refusal:
         return agy_gateway_refusal_message(version_refusal)
-    return AgyGatewayRoute(port=port, model=model)
+    return AgyGatewayRoute(port=port, model=model, server_path=route.server_path)

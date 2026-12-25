@@ -82,6 +82,28 @@ def test_openai_compatible_agents_share_one_applier(clean_agent_env: pytest.Monk
         assert "OPENAI_MODEL" not in build_agent_env(name, 8080, local_llm_base="localhost:8081")
 
 
+@pytest.mark.parametrize(
+    ("server_path", "anthropic", "openai", "gemini"),
+    [
+        ("", "http://127.0.0.1:8080", "http://127.0.0.1:8080/v1", "http://127.0.0.1.nip.io:8080"),
+        (
+            "/holon-local/localhost:8081",
+            "http://127.0.0.1:8080/holon-local/localhost:8081",
+            "http://127.0.0.1:8080/holon-local/localhost:8081/v1",
+            "http://127.0.0.1.nip.io:8080/holon-local/localhost:8081",
+        ),
+    ],
+    ids=["unnamed", "named"],
+)
+def test_appliers_put_the_server_path_into_every_base_address(
+    clean_agent_env: pytest.MonkeyPatch, server_path: str, anthropic: str, openai: str, gemini: str
+) -> None:
+    env: dict[str, str] = {}
+    for name in AGENT_PROFILES:
+        AGENT_PROFILES[name].apply_local_llm_env(env, 8080, server_path, None, None)
+    assert (env["ANTHROPIC_BASE_URL"], env["OPENAI_BASE_URL"], env["AGY_GATEWAY_URL"]) == (anthropic, openai, gemini)
+
+
 def test_agy_gets_gateway_and_placeholder_keys(clean_agent_env: pytest.MonkeyPatch) -> None:
     env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
     assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
@@ -344,7 +366,7 @@ def test_unknown_agent_resolves_own_binary_and_gets_no_agent_env(clean_agent_env
     profile = agent_profile("zz")
     assert profile.binaries == ("zz",)
     env: dict[str, str] = {}
-    profile.apply_local_llm_env(env, 8080, "m1", "hk")
+    profile.apply_local_llm_env(env, 8080, "/holon-local/localhost:8081", "m1", "hk")
     profile.apply_auth_key_env(env, "hk")
     assert env == {}
     clean_agent_env.setattr("holon_coherence.commands.agents.shutil.which", lambda name: f"/opt/{name}")

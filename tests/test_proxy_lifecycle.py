@@ -866,3 +866,30 @@ class TestRecreationKeepsDeclaredServersApart:
     ) -> None:
         running = "localhost:11434,127.0.0.1:11434,192.168.2.13:11434"
         assert _recreated_servers(monkeypatch, tmp_path, running, "", local_model="b") == (OLLAMA_SERVER,)
+
+    def test_legacy_running_spec_after_a_host_address_change_keeps_one_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{LIFECYCLE}.detect_host_addresses", Recorder.returning(("10.0.0.5",)))
+        running = "localhost:11434,127.0.0.1:11434,192.168.2.13:11434"
+        moved = tuple(LocalTarget(host, 11434) for host in ("localhost", "127.0.0.1", "::1", "10.0.0.5"))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, encode_declared_servers((moved,)))
+        assert len(servers) == 1
+        assert {LocalTarget("192.168.2.13", 11434), *moved} == set(servers[0])
+
+    def test_grouped_running_spec_after_a_host_address_change_keeps_one_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _host_addresses: Recorder
+    ) -> None:
+        moved = tuple(LocalTarget(host, 11434) for host in ("localhost", "127.0.0.1", "::1", "10.0.0.5"))
+        running, declared = encode_declared_servers((OLLAMA_SERVER,)), encode_declared_servers((moved,))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, declared)
+        assert servers == ((*OLLAMA_SERVER, LocalTarget("::1", 11434), LocalTarget("10.0.0.5", 11434)),)
+        assert _host_addresses.calls == []
+
+    def test_legacy_running_spec_keeps_a_named_lan_server_on_a_loopback_port_apart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        running = "localhost:8080,lanbox:8080"
+        servers = _recreated_servers(monkeypatch, tmp_path, running, encode_declared_servers((LLAMA_SERVER,)))
+        assert (LocalTarget("lanbox", 8080),) in servers
+        assert len(servers) == 3

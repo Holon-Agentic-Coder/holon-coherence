@@ -2,27 +2,25 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from holon_coherence.host_local import LocalTarget, parse_local_target
+from holon_coherence.host_local import LocalTarget
+from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, parse_server_name, server_name_prefix
 
 __all__ = [
-    "LOCAL_SERVER_PATH_PREFIX",
     "LocalServerChoice",
     "ServerName",
     "choose_local_server",
     "read_server_name",
 ]
 
-LOCAL_SERVER_PATH_PREFIX = "/holon-local/"
 MALFORMED_NAME_STATUS = 400
 UNMATCHED_SERVER_STATUS = 421
 
 UNNAMED_WITH_SEVERAL_SERVERS_ADVICE = (
-    "harness base addresses do not name a local server yet, so use one local server at a time, "
-    "or stop the proxy with `holon-coherence stop` before switching to another local server"
+    "a session started by holon-coherence names its own server; a request without a name reaches a server only "
+    "when exactly one is declared; a declared server stays declared until the proxy is stopped with "
+    "`holon-coherence stop`"
 )
-
-# why: an encoded or userinfo-bearing name could be decoded downstream into a server other than the one checked here
-_FORBIDDEN_NAME_PARTS = ("%", "@", "\\", "://", "#")
+PORTLESS_SERVERS_ADVICE = "declare the local server with a port so a request can name it"
 
 
 class ServerName(NamedTuple):
@@ -37,15 +35,6 @@ class LocalServerChoice(NamedTuple):
     status: int = 200
 
 
-def _parse_name(segment: str) -> LocalTarget | None:
-    if not segment or any(part in segment for part in _FORBIDDEN_NAME_PARTS):
-        return None
-    target = parse_local_target(segment)
-    if target is None or target.port is None:
-        return None
-    return target
-
-
 def read_server_name(path: str) -> ServerName:
     if not path.startswith(LOCAL_SERVER_PATH_PREFIX):
         return ServerName(None, path)
@@ -53,12 +42,24 @@ def read_server_name(path: str) -> ServerName:
     cut = min((i for i in (rest.find("/"), rest.find("?")) if i >= 0), default=len(rest))
     segment, tail = rest[:cut], rest[cut:]
     remaining = tail if tail.startswith("/") else f"/{tail}"
-    target = _parse_name(segment)
+    target = parse_server_name(segment)
     return ServerName(target, remaining, malformed=target is None)
 
 
+def _describe_server(group: tuple[LocalTarget, ...]) -> str:
+    if group[0].port is None:
+        return f"[{group[0].canonical}] (no port, cannot be named)"
+    return f"[{group[0].canonical}]"
+
+
 def _describe(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
-    return " ".join(f"[{group[0].canonical}]" for group in servers) or "none"
+    return " ".join(map(_describe_server, servers)) or "none"
+
+
+def _naming_hint(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
+    if servers and all(server_name_prefix(group[0]) is None for group in servers):
+        return PORTLESS_SERVERS_ADVICE
+    return f"name one with the path prefix {LOCAL_SERVER_PATH_PREFIX}<host>:<port>/ in front of the API path"
 
 
 def _refuse(
@@ -66,7 +67,7 @@ def _refuse(
 ) -> LocalServerChoice:
     message = (
         f"holon-coherence: refused local request ({reason}); declared local servers: {_describe(servers)}; "
-        f"name one with the path prefix {LOCAL_SERVER_PATH_PREFIX}<host>:<port>/ in front of the API path"
+        f"{_naming_hint(servers)}"
     )
     return LocalServerChoice(None, f"{message}; {advice}" if advice else message, status)
 

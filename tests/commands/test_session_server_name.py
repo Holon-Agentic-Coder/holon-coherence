@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+from urllib.parse import urlsplit
+
+import pytest
+
+from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
+from holon_coherence.commands.agents import build_agent_env
+from holon_coherence.commands.agy_gateway_route import AgyGatewayRoute
+from holon_coherence.commands.local_llm_route import LocalLlmRoute
+from holon_coherence.commands.start import plan_local_llm_route
+from holon_coherence.host_local import LocalTarget, decode_declared_servers, encode_declared_servers
+from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
+from holon_coherence.proxy.steps.route_local_target import route_local_target
+
+ROUTE_MODULE = "holon_coherence.proxy.steps.route_local_target"
+PROXY_PORT = 8080
+CLOSED_PORT = 9
+HOST_ADDRESS = "192.168.2.13"
+MODEL = "m"
+
+API_PATHS: dict[str, str] = {
+    "ANTHROPIC_BASE_URL": "/v1/messages",
+    "OPENAI_BASE_URL": "/chat/completions",
+    "AGY_GATEWAY_URL": f"/v1beta/models/{MODEL}:generateContent",
+    "AGY_LLM_GATEWAY_URL": "/v1/chat/completions",
+}
+ADDRESS_VARS: dict[str, tuple[str, ...]] = {
+    "agy": ("AGY_GATEWAY_URL", "AGY_LLM_GATEWAY_URL"),
+    "claude": ("ANTHROPIC_BASE_URL",),
+    "codex": ("OPENAI_BASE_URL",),
+    "opencode": ("OPENAI_BASE_URL",),
+    "pi": ("OPENAI_BASE_URL",),
+}
+UNPREFIXED_ADDRESSES: dict[str, str] = {
+    "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{PROXY_PORT}",
+    "OPENAI_BASE_URL": f"http://127.0.0.1:{PROXY_PORT}/v1",
+    "AGY_GATEWAY_URL": f"http://127.0.0.1.nip.io:{PROXY_PORT}",
+    "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{PROXY_PORT}",
+}
+SERVER_PAIRS = {
+    "ports": ("localhost:11434", "127.0.0.1:8081"),
+    "same-port": ("localhost:9000", "10.0.0.7:9000"),
+    "loopback-and-lan": ("[::1]:11434", "http://10.0.0.7:8081/v1"),
+}
+CLEARED_ENV_VARS = (
+    "HOLON_AGENT_KEY",
+    "HOLON_LOCAL_LLM_BASE",
+    "HOLON_LOCAL_LLM_ENDPOINT",
+    "HOLON_HOST_LOCAL_HOSTS",
+    "HOLON_PROXY_PORT",
+    "HOLON_AGY_MODEL",
+    "HOLON_LOCAL_MODEL",
+    "GOOGLE_GEMINI_BASE_URL",
+    "AGY_MODEL",
+    "ANTHROPIC_MODEL",
+    "OPENAI_MODEL",
+    *API_PATHS,
+)
+
+
+class _StubRequest:
+    def __init__(self, host: str, port: int, path: str) -> None:
+        self.host = host
+        self.port = port
+        self.scheme = "http"
+        self.path = path
+        self.method = "POST"
+        self.headers: dict[str, str] = {"Content-Type": "application/json"}
+        self.text = "{}"
+
+    @property
+    def pretty_host(self) -> str:
+        return self.host
+
+    @property
+    def pretty_url(self) -> str:
+        return f"{self.scheme}://{self.host}:{self.port}{self.path}"
+
+    def get_text(self) -> str:
+        return self.text
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+
+
+class _StubAddon:
+    def _proxy_own_ports(self) -> tuple[int, ...]:
+        return (PROXY_PORT,)
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+    for var in CLEARED_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: False)
+
+
+def _plan(base: str) -> LocalLlmRoute:
+    route = plan_local_llm_route(base, detect_addrs_fn=lambda: (HOST_ADDRESS,), merge_no_proxy_fn=lambda _: "")
+    assert route is not None
+    return route
+
+
+def _session_addresses(agent: str, base: str, route: LocalLlmRoute) -> dict[str, str]:
+    env = build_agent_env(agent, PROXY_PORT, model=MODEL, local_llm_base=base, server_path=route.server_path)
+    addresses = {var: env[var] for var in ADDRESS_VARS[agent] if var in env}
+    if agent == "agy":
+        gateway_env = AgyGatewayRoute(PROXY_PORT, MODEL, route.server_path).child_env(env, CLOSED_PORT)
+        addresses["AGY_LLM_GATEWAY_URL"] = gateway_env["AGY_LLM_GATEWAY_URL"]
+    return addresses
+
+
+def _route_address(var: str, address: str) -> tuple[Outcome, RequestContext]:
+    parts = urlsplit(address)
+    assert parts.hostname is not None and parts.port is not None
+    request = _StubRequest(parts.hostname, parts.port, f"{parts.path}{API_PATHS[var]}")
+    flow = SimpleNamespace(id="flow-1", request=request, response=None)
+    ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), flow)
+    return route_local_target(ctx), ctx
+
+
+def _declare(monkeypatch: pytest.MonkeyPatch, *routes: LocalLlmRoute) -> None:
+    servers = tuple(group for route in routes for group in decode_declared_servers(route.container_env_value))
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", encode_declared_servers(servers))
+
+
+def _assert_reaches(var: str, address: str, route: LocalLlmRoute) -> None:
+    outcome, ctx = _route_address(var, address)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    request = ctx.flow.request
+    assert LocalTarget(request.host, request.port) in route.targets
+    assert request.port == route.target.port
+    assert request.path == urlsplit(address).path.removeprefix(route.server_path) + API_PATHS[var]
+
+
+@pytest.mark.parametrize("order", ["a-b", "b-a"])
+@pytest.mark.parametrize("pair", list(SERVER_PAIRS))
+@pytest.mark.parametrize("agent", SUPPORTED_AGENTS)
+def test_each_session_reaches_its_own_server_in_both_orders(
+    monkeypatch: pytest.MonkeyPatch, agent: str, pair: str, order: str
+) -> None:
+    bases = SERVER_PAIRS[pair]
+    routes = {base: _plan(base) for base in bases}
+    declared = [routes[base] for base in (bases if order == "a-b" else reversed(bases))]
+    _declare(monkeypatch, *declared)
+    for base, route in routes.items():
+        addresses = _session_addresses(agent, base, route)
+        assert set(addresses) == set(ADDRESS_VARS[agent])
+        for var, address in addresses.items():
+            _assert_reaches(var, address, route)
+
+
+@pytest.mark.parametrize("agent", SUPPORTED_AGENTS)
+def test_without_local_endpoint_every_address_is_unchanged(agent: str) -> None:
+    env = build_agent_env(agent, PROXY_PORT, model=MODEL)
+    assert not set(API_PATHS) & set(env)
+    if agent == "agy":
+        gateway_env = AgyGatewayRoute(PROXY_PORT, MODEL).child_env(env, CLOSED_PORT)
+        assert gateway_env["AGY_LLM_GATEWAY_URL"] == UNPREFIXED_ADDRESSES["AGY_LLM_GATEWAY_URL"]
+
+
+@pytest.mark.parametrize("agent", SUPPORTED_AGENTS)
+def test_portless_endpoint_keeps_the_unprefixed_address(agent: str) -> None:
+    route = _plan("localhost")
+    assert route.target.port is None
+    assert route.server_path == ""
+    env = build_agent_env(agent, PROXY_PORT, model=MODEL, local_llm_base="localhost", server_path=route.server_path)
+    for var in ADDRESS_VARS[agent]:
+        if var in env:
+            assert env[var] == UNPREFIXED_ADDRESSES[var]
+
+
+@pytest.mark.parametrize("hostile", ["http://127.0.0.1:8080/holon-local/10.9.9.9:1/v1", "http://evil.example/"])
+@pytest.mark.parametrize("agent", SUPPORTED_AGENTS)
+def test_hostile_calling_address_is_overwritten(monkeypatch: pytest.MonkeyPatch, agent: str, hostile: str) -> None:
+    for var in API_PATHS:
+        monkeypatch.setenv(var, hostile)
+    base = "localhost:11434"
+    route = _plan(base)
+    _declare(monkeypatch, route, _plan("10.9.9.9:1"))
+    addresses = _session_addresses(agent, base, route)
+    for var, address in addresses.items():
+        assert address != hostile
+        assert route.server_path in address
+        _assert_reaches(var, address, route)
+
+
+@pytest.mark.parametrize(
+    ("base", "server_path"),
+    [
+        ("localhost:11434", "/holon-local/localhost:11434"),
+        ("127.0.0.1:11434", "/holon-local/127.0.0.1:11434"),
+        ("[::1]:11434", "/holon-local/127.0.0.1:11434"),
+        (f"http://{HOST_ADDRESS}:8081/v1", f"/holon-local/{HOST_ADDRESS}:8081"),
+        ("[fd00::5]:8080", ""),
+    ],
+)
+def test_session_name_for_name_loopback_and_ipv6_endpoints(
+    monkeypatch: pytest.MonkeyPatch, base: str, server_path: str
+) -> None:
+    route = _plan(base)
+    assert route.server_path == server_path
+    if not server_path:
+        return
+    _declare(monkeypatch, _plan("10.0.0.7:9000"), route)
+    env = build_agent_env("claude", PROXY_PORT, model=MODEL, local_llm_base=base, server_path=route.server_path)
+    _assert_reaches("ANTHROPIC_BASE_URL", env["ANTHROPIC_BASE_URL"], route)
