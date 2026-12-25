@@ -17,7 +17,7 @@ from holon_coherence.ca_generator import MITMPROXY_CA_CERT_FILENAME, MITMPROXY_C
 from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.start import ensure_proxy_running, wait_for_proxy_ready
-from holon_coherence.container.docker_probe import container_local_model, get_container_name
+from holon_coherence.container.docker_probe import container_local_model, get_container_name, host_local_covered
 from holon_coherence.container.docker_run_args import ProxyLifecycleConfig, is_start_passive
 from holon_coherence.container.lifecycle import ProxyLifecycle, is_in_container
 from holon_coherence.host_local import (
@@ -785,11 +785,11 @@ LLAMA_SERVER = (LocalTarget("localhost", 8081), LocalTarget("127.0.0.1", 8081))
 
 
 def _recreated_servers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, running_spec: str, declared_spec: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, running_spec: str, declared_spec: str, **config: object
 ) -> tuple[tuple[LocalTarget, ...], ...]:
     run = Recorder.returning(_completed())
     stop, _ = _stub_bound_container(monkeypatch, tmp_path, run, running_spec, "")
-    lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec=declared_spec))
+    lifecycle = ProxyLifecycle(_config(tmp_path, host_local_spec=declared_spec, **config))
     assert lifecycle.start() is False
     assert len(stop.calls) == 1
     prefix = f"{HOST_LOCAL_ENV_VAR}="
@@ -836,3 +836,26 @@ class TestRecreationKeepsDeclaredServersApart:
         third = encode_declared_servers(((LocalTarget("10.0.0.7", 9000),),))
         again = _recreated_servers(monkeypatch, tmp_path, encode_declared_servers(servers), third)
         assert again == (OLLAMA_SERVER, LLAMA_SERVER, (LocalTarget("10.0.0.7", 9000),))
+
+    def test_new_host_address_spelling_joins_the_running_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        moved = (LocalTarget("localhost", 11434), LocalTarget("127.0.0.1", 11434), LocalTarget("192.168.2.99", 11434))
+        running, declared = encode_declared_servers((OLLAMA_SERVER,)), encode_declared_servers((moved,))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, declared)
+        assert servers == ((*OLLAMA_SERVER, LocalTarget("192.168.2.99", 11434)),)
+        assert host_local_covered(declared, encode_declared_servers(servers))
+
+    def test_redeclaring_a_server_under_another_spelling_keeps_one_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        respelled = (LocalTarget("::1", 11434), LocalTarget("localhost", 11434))
+        running, declared = encode_declared_servers((OLLAMA_SERVER,)), encode_declared_servers((respelled,))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, declared)
+        assert servers == ((*OLLAMA_SERVER, LocalTarget("::1", 11434)),)
+
+    def test_legacy_running_spec_with_nothing_declared_is_regrouped_on_model_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        running = "localhost:11434,127.0.0.1:11434,192.168.2.13:11434"
+        assert _recreated_servers(monkeypatch, tmp_path, running, "", local_model="b") == (OLLAMA_SERVER,)

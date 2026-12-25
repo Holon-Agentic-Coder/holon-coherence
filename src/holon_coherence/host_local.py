@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import re
 import socket
+from collections.abc import Callable
 from typing import NamedTuple
 
 from holon_coherence.host_addresses import hostname_addresses, is_usable_host_address, probe_routing_addresses
@@ -68,17 +69,13 @@ def is_loopback_host(host: str) -> bool:
     normalized = normalize_host(host)
     if normalized in _LOOPBACK_NAMES or normalized.endswith(".localhost"):
         return True
-    try:
-        return ipaddress.ip_address(normalized).is_loopback
-    except ValueError:
-        return False
+    parsed = _parse_ip_or_none(normalized)
+    return parsed is not None and parsed.is_loopback
 
 
 def _split_bracketed(value: str) -> tuple[str | None, str | None]:
     match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", value)
-    if not match:
-        return None, None
-    return match.group(1), match.group(2)
+    return (match.group(1), match.group(2)) if match else (None, None)
 
 
 def _split_unbracketed(value: str) -> tuple[str | None, str | None]:
@@ -140,11 +137,8 @@ def parse_local_target(raw: str | None) -> LocalTarget | None:
     host, port = _split_authority(value)
     if host is None:
         return None
-    if port is None and scheme:
-        if scheme == "http":
-            port = 80
-        elif scheme == "https":
-            port = 443
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme or "")
     return LocalTarget(host, port)
 
 
@@ -214,12 +208,24 @@ def encode_targets(targets: tuple[LocalTarget, ...]) -> str:
     return ",".join(dict.fromkeys(target.canonical for target in targets))
 
 
+def _join_groups(
+    groups: tuple[tuple[LocalTarget, ...], ...],
+    belongs: Callable[[tuple[LocalTarget, ...], tuple[LocalTarget, ...]], bool],
+) -> tuple[tuple[LocalTarget, ...], ...]:
+    merged: list[tuple[LocalTarget, ...]] = []
+    for group in filter(None, groups):
+        owner = next((i for i, kept in enumerate(merged) if belongs(kept, group)), None)
+        if owner is None:
+            merged.append(group)
+        else:
+            merged[owner] = (*merged[owner], *group)
+    return tuple(merged)
+
+
 def encode_declared_servers(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
-    written: dict[LocalTarget, str] = {}
-    for group in servers:
-        if group and group[0] not in written:
-            written[group[0]] = encode_targets(group) + DECLARATION_END
-    return "".join(written.values())
+    # why: groups sharing a spelling are one server, so a later spelling (e.g. a new host address) joins the first
+    joined = _join_groups(servers, lambda kept, group: not set(kept).isdisjoint(group))
+    return "".join(encode_targets(group) + DECLARATION_END for group in joined)
 
 
 def decode_targets(spec: str | None) -> tuple[LocalTarget, ...]:
@@ -232,14 +238,8 @@ def decode_declared_servers(
 ) -> tuple[tuple[LocalTarget, ...], ...]:
     if spec and DECLARATION_END in spec:
         return tuple(group for group in map(decode_targets, spec.split(DECLARATION_END)) if group)
-    groups: list[tuple[LocalTarget, ...]] = []
-    for target in decode_targets(spec):
-        owner = next((i for i, g in enumerate(groups) if target in expand_equivalence_class(g[0], host_addresses)), -1)
-        if owner < 0:
-            groups.append((target,))
-        else:
-            groups[owner] = (*groups[owner], target)
-    return tuple(groups)
+    singles = tuple((target,) for target in decode_targets(spec))
+    return _join_groups(singles, lambda kept, group: group[0] in expand_equivalence_class(kept[0], host_addresses))
 
 
 def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget, ...]:

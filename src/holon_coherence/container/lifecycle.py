@@ -42,6 +42,7 @@ from holon_coherence.host_local import (
     detect_host_addresses,
     encode_declared_servers,
     encode_targets,
+    is_loopback_host,
 )
 from holon_coherence.settings import DEFAULT_CONTAINER_NAME, in_container
 
@@ -62,12 +63,13 @@ PORT_RELEASE_TIMEOUT_SECONDS = 10.0
 
 def _join_declared_specs(running_spec: str, declared_spec: str) -> str:
     specs = (running_spec, declared_spec)
-    if not any(DECLARATION_END in spec for spec in specs):
-        return encode_targets((*decode_targets(running_spec), *decode_targets(declared_spec)))
+    flat_targets = decode_targets(",".join(specs))
+    # why: an all-loopback legacy join decodes to the same servers flat; a host-address spelling needs its group
+    if not any(DECLARATION_END in spec for spec in specs) and all(is_loopback_host(t.host) for t in flat_targets):
+        return encode_targets(flat_targets)
     legacy = any(spec and DECLARATION_END not in spec for spec in specs)
     host_addresses = detect_host_addresses() if legacy else ()
-    running = decode_declared_servers(running_spec, host_addresses)
-    return encode_declared_servers((*running, *decode_declared_servers(declared_spec, host_addresses)))
+    return encode_declared_servers(tuple(g for spec in specs for g in decode_declared_servers(spec, host_addresses)))
 
 
 def require_docker_daemon() -> None:

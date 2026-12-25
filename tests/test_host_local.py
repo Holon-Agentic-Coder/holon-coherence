@@ -556,6 +556,13 @@ class TestDeclaredServers:
     def test_repeated_declaration_is_written_once(self) -> None:
         assert decode_declared_servers(encode_declared_servers((OLLAMA, LAN_SERVER, OLLAMA))) == (OLLAMA, LAN_SERVER)
 
+    def test_overlapping_declarations_merge_into_the_first_server(self) -> None:
+        moved = (LocalTarget("localhost", 11434), LocalTarget("192.168.2.99", 11434))
+        assert decode_declared_servers(encode_declared_servers((OLLAMA, LAN_SERVER, moved))) == (
+            (*OLLAMA, LocalTarget("192.168.2.99", 11434)),
+            LAN_SERVER,
+        )
+
     def test_flat_readers_see_the_union_of_a_grouped_spec(self) -> None:
         spec = encode_declared_servers((OLLAMA, LAN_SERVER))
         assert decode_targets(spec) == (*OLLAMA, *LAN_SERVER)
