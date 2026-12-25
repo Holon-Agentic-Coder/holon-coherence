@@ -14,6 +14,7 @@ class UserAddress:
     scheme: str
     host: str
     port: int | None
+    spelled_host: str
 
 
 def _is_readable_host(host: str) -> bool:
@@ -26,6 +27,12 @@ def _is_readable_host(host: str) -> bool:
     return True
 
 
+def _spelled_host(netloc: str, host: str) -> str:
+    host_info = netloc.rpartition("@")[2]
+    spelled = host_info[1:].partition("]")[0] if host_info.startswith("[") else host_info.partition(":")[0]
+    return spelled if spelled.lower() == host else host
+
+
 def split_user_address(value: str) -> UserAddress | None:
     try:
         parts = urlsplit(value if "://" in value else f"http://{value}")
@@ -34,13 +41,13 @@ def split_user_address(value: str) -> UserAddress | None:
         return None
     if not parts.scheme or not parts.hostname or not _is_readable_host(parts.hostname):
         return None
-    return UserAddress(parts.scheme, parts.hostname, explicit_port)
+    return UserAddress(parts.scheme, parts.hostname, explicit_port, _spelled_host(parts.netloc, parts.hostname))
 
 
 def displayable_address(value: str) -> str:
     address = split_user_address(value)
     if address is None:
         return UNREADABLE_ADDRESS
-    host = f"[{address.host}]" if ":" in address.host else address.host
+    host = f"[{address.spelled_host}]" if ":" in address.spelled_host else address.spelled_host
     port = f":{address.port}" if address.port is not None else ""
     return f"{address.scheme}://{host}{port}"
