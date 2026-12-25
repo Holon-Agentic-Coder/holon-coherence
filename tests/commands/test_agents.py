@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import os
+from collections.abc import Iterator
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ import pytest
 
 from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands import agents as agents_module
 from holon_coherence.commands.agent_flags import extract_runner_flags
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
 from holon_coherence.commands.agents import (
@@ -22,11 +25,21 @@ from holon_coherence.commands.agents import (
     resolve_agent_binary,
     run_agent,
 )
+from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
 from holon_coherence.commands.start import ensure_proxy_running
 from holon_coherence.host_local import LocalTarget
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
-from tests.commands.test_agy_gateway_route import EXPECTED_GATEWAY_ENV, GATEWAY_MODULE, install_fake_agy
+from tests.commands.test_agy_gateway_route import (
+    EXPECTED_GATEWAY_ENV,
+    GATEWAY_MODULE,
+    HOSTILE_CALLER_ENV,
+    KEY_VARIABLES,
+    agy_calls,
+    expected_route_env,
+    install_fake_agy,
+    route_guarded_names,
+)
 from tests.commands.test_local_model_forwarding import LIFECYCLE, _docker_run_cmds, _fake_host, _local_route_spec
 from tests.recorder import Recorder
 
@@ -575,13 +588,6 @@ _LOCAL_ENDPOINT_ARGV: list[tuple[list[str], dict[str, str]]] = [
     (["run-agent", "agy"], {"HOLON_LOCAL_LLM_BASE": "localhost:8081"}),
 ]
 _GATEWAY_ENV_KEYS = (*EXPECTED_GATEWAY_ENV, "AGY_DISABLE_AUTO_UPDATE")
-_CLOUD_GATEWAY_ENV = {
-    "AGY_LLM_GATEWAY_URL": "https://cloud.example",
-    "AGY_LLM_GATEWAY_API_KEY": "cloud-key",
-    "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "gemini",
-    "AGY_LLM_GATEWAY_MODELS": "gemini-3-pro",
-    "AGY_DISABLE_AUTO_UPDATE": "0",
-}
 
 
 class _RunnerSpies:
@@ -630,14 +636,20 @@ class TestAgyGatewayRouteRun:
             "NO_PROXY",
             "no_proxy",
             *_GATEWAY_ENV_KEYS,
+            *HOSTILE_CALLER_ENV,
         ):
             monkeypatch.delenv(var, raising=False)
         self.reach = Recorder.returning(True)
         monkeypatch.setattr(f"{GATEWAY_MODULE}.endpoint_reachable_from_host", self.reach)
 
     @staticmethod
-    def _fake_agy_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str | None = "1.6.4") -> str:
-        binary = install_fake_agy(tmp_path, version)
+    def _fake_agy_on_path(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        version: str | None = "1.6.4",
+        version_answer: str | None = None,
+    ) -> str:
+        binary = install_fake_agy(tmp_path, version, version_answer=version_answer)
         monkeypatch.setenv("PATH", f"{binary.parent}{os.pathsep}{os.defpath}")
         assert resolve_agent_binary("agy") == str(binary)
         return str(binary)
@@ -647,18 +659,19 @@ class TestAgyGatewayRouteRun:
         [
             (["-p", "x"], {"model": None}, "no local model id is declared"),
             (["--model", "other"], {}, "name the model 'other'"),
-            (["--model=other"], {}, "name the model 'other'"),
-            (["--settings", "/tmp/s.json"], {}, "name a settings file"),
-            (["--shared-server"], {}, "select a shared server"),
+            (["-model=other"], {}, "name the model 'other'"),
+            (["--settings", "/tmp/s.json"], {}, "the argument '--settings' is not accepted"),
+            (["update"], {}, "the argument 'update' is not accepted"),
+            (["login"], {}, "the argument 'login' is not accepted"),
+            (["-m", "qwen-x"], {}, "the argument '-m' is not accepted"),
+            (["--no-server=false"], {}, "the argument '--no-server=false' is not accepted"),
             ([], {"local_llm_base": "http://"}, "is not a usable endpoint"),
             ([], {"local_llm_base": "localhost"}, "names no port"),
             ([], {"local_llm_base": "localhost:8080"}, "cannot be the same as proxy port"),
             ([], {"reachable": False}, "is not reachable"),
-            ([], {"version": "1.6.3"}, "agy 1.6.3 is older than 1.6.4"),
-            ([], {"version": None}, "no readable version"),
         ],
     )
-    def test_each_refusal_starts_no_proxy_and_no_agy(
+    def test_each_refusal_before_the_version_probe_starts_no_agy_process(
         self,
         agent_args: list[str],
         options: dict[str, Any],
@@ -669,13 +682,41 @@ class TestAgyGatewayRouteRun:
         monkeypatch.setattr(
             f"{GATEWAY_MODULE}.endpoint_reachable_from_host", Recorder.returning(options.pop("reachable", True))
         )
-        self._fake_agy_on_path(tmp_path, monkeypatch, options.pop("version", "1.6.4"))
+        self._fake_agy_on_path(tmp_path, monkeypatch)
         spies = _RunnerSpies(monkeypatch, resolve_on_path=True)
         run_options: dict[str, Any] = {"port": 8080, "local_llm_base": "localhost:8081", "model": "qwen-x", **options}
         with redirect_stderr(io.StringIO()) as err:
             assert run_agent("agy", agent_args, **run_options) == 1
         assert reason in err.getvalue()
         assert spies.all_calls() == []
+        assert agy_calls(tmp_path) == []
+
+    @pytest.mark.parametrize(
+        ("version_answer", "reason"),
+        [
+            ("printf '1.6.3\\n'", "agy 1.6.3 is older than 1.6.4"),
+            ("printf 'agy version 1.6.4\\n'", "printed 'agy version 1.6.4' instead of one version"),
+            ("echo broken >&2; exit 2", "failed with exit status 2"),
+            ("exec sleep 30", "gave no answer within 0.3 seconds"),
+        ],
+        ids=["old", "unparsable", "failing", "hanging"],
+    )
+    def test_each_version_refusal_runs_only_the_probe(
+        self,
+        version_answer: str,
+        reason: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.agy_version_probe.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
+        self._fake_agy_on_path(tmp_path, monkeypatch, version_answer=version_answer)
+        spies = _RunnerSpies(monkeypatch, resolve_on_path=True)
+        with redirect_stderr(io.StringIO()) as err:
+            assert run_agent("agy", ["-p", "x"], port=8080, local_llm_base="localhost:8081", model="qwen-x") == 1
+        assert reason in err.getvalue()
+        assert "install or update agy to 1.6.4 or newer outside the local route" in err.getvalue()
+        assert spies.all_calls() == []
+        assert agy_calls(tmp_path) == ["--version"]
 
     @pytest.mark.parametrize(("argv", "env"), _LOCAL_ENDPOINT_ARGV)
     def test_cli_without_model_refuses_before_anything_starts(
@@ -696,7 +737,7 @@ class TestAgyGatewayRouteRun:
         assert "Nothing was started and nothing was sent" in err
         assert spies.all_calls() == []
 
-    @pytest.mark.parametrize("seeded_env", [{}, _CLOUD_GATEWAY_ENV], ids=["clean-env", "cloud-gateway-env"])
+    @pytest.mark.parametrize("seeded_env", [{}, HOSTILE_CALLER_ENV], ids=["clean-env", "hostile-env"])
     @pytest.mark.parametrize("argv_head", [["agy"], ["run-agent", "agy"]])
     def test_set_up_route_starts_agy_with_exact_settings_and_arguments(
         self,
@@ -708,16 +749,32 @@ class TestAgyGatewayRouteRun:
         for key, value in seeded_env.items():
             monkeypatch.setenv(key, value)
         monkeypatch.setenv("HOLON_AGENT_KEY", "real-secret-key")
+        (tmp_path / "ca").mkdir()
+        (tmp_path / "ca" / "ca.pem").write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
         binary = self._fake_agy_on_path(tmp_path, monkeypatch)
         spies = _RunnerSpies(monkeypatch, resolve_on_path=True)
+        reservations: list[int] = []
+        reserve = agents_module.reserved_closed_loopback_port
+
+        @contextlib.contextmanager
+        def recorded_reservation() -> Iterator[int]:
+            with reserve() as closed_port:
+                reservations.append(closed_port)
+                yield closed_port
+
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.reserved_closed_loopback_port", recorded_reservation)
         argv = [*argv_head, "--port", "8080", "--local-llm-base", "localhost:8081", "--model", "qwen-x", "-p", "x"]
         assert _cli_exit_code(argv) == 0
         assert len(spies.ensure.calls) == 1
         ((command, env),) = [call[0] for call in spies.execute.calls]
         assert command == [binary, "--model", "qwen-x", "--no-server", "-p", "x"]
-        assert {key: env[key] for key in _GATEWAY_ENV_KEYS if key in env} == EXPECTED_GATEWAY_ENV
-        assert env["AGY_LLM_GATEWAY_API_KEY"] != "real-secret-key"
+        (closed_port,) = reservations
+        assert route_guarded_names(env) == expected_route_env(closed_port=closed_port)
+        assert not any(key in env for key in KEY_VARIABLES)
+        assert "real-secret-key" not in env.values()
+        assert all(env[var].startswith(str(tmp_path)) for var in CA_ENV_VARS)
         assert self.reach.calls == [((LocalTarget("localhost", 8081),), {})]
+        assert agy_calls(tmp_path) == ["--version"]
 
     @pytest.mark.parametrize(("ephemeral", "stops"), [(True, 1), (False, 0)])
     def test_unreachable_from_container_after_start_refuses_and_tears_down(
@@ -742,6 +799,7 @@ class TestAgyGatewayRouteRun:
 
     def test_agy_without_local_endpoint_runs_as_before(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "https://cloud.example")
+        monkeypatch.setenv("HOLON_AGENT_KEY", "real-secret-key")
         binary = self._fake_agy_on_path(tmp_path, monkeypatch, version=None)
         spies = _RunnerSpies(monkeypatch, resolve_on_path=True)
         assert run_agent("agy", ["-p", "x"], port=8080, model="qwen-x") == 0
@@ -750,7 +808,9 @@ class TestAgyGatewayRouteRun:
         assert command == [binary, "-p", "x"]
         assert env["AGY_LLM_GATEWAY_URL"] == "https://cloud.example"
         assert not any(key in env for key in _GATEWAY_ENV_KEYS if key != "AGY_LLM_GATEWAY_URL")
+        assert env["GEMINI_API_KEY"] == "real-secret-key"
         assert self.reach.calls == []
+        assert agy_calls(tmp_path) == []
 
     def test_missing_binary_is_reported_before_anything_starts(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -785,7 +845,10 @@ class TestAgyGatewayRouteRun:
         assert _cli_exit_code(argv) == 0
         out = " ".join(capsys.readouterr().out.split())
         assert "agy starts only through its model gateway setting pointed at the proxy" in out
-        assert "--model, agy 1.6.4 or newer and a reachable endpoint with a port" in out
+        assert "--model and a reachable endpoint with a port" in out
+        assert "(-p, --print, --prompt, -i or --prompt-interactive with its text) starts" in out
+        assert "--model <id> and --no-server are the only other accepted arguments" in out
+        assert "'agy --version' with no network route and must be 1.6.4 or newer" in out
         assert "'holon-coherence run' always refuses it" in out
         assert "HOLON_LOCAL_LLM_BASE" in out
 

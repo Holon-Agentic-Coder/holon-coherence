@@ -8,7 +8,14 @@ from urllib.parse import urlsplit
 import pytest
 
 from holon_coherence.commands.agents import build_agent_env, run_agent
-from tests.commands.test_agy_gateway_route import EXPECTED_GATEWAY_ENV, GATEWAY_MODULE, install_fake_agy
+from tests.commands.test_agy_gateway_route import (
+    EXPECTED_GATEWAY_ENV,
+    GATEWAY_MODULE,
+    agy_calls,
+    expected_route_env,
+    install_fake_agy,
+    route_guarded_names,
+)
 from tests.recorder import Recorder
 
 CLEARED_ENV_VARS: tuple[str, ...] = (
@@ -127,7 +134,7 @@ def test_agy_gateway_url_uses_non_loopback_nip_io_alias() -> None:
 
 LAUNCH_MATRIX: tuple[tuple[str, str | None, dict[str, str] | None], ...] = (
     ("agy", None, None),
-    ("agy", "local-model", {**EXPECTED_GATEWAY_ENV, "AGY_LLM_GATEWAY_MODELS": "local-model"}),
+    ("agy", "local-model", expected_route_env(model="local-model")),
     ("claude", "local-model", {"ANTHROPIC_BASE_URL": ANTHROPIC_BASE_URL_WITH_PROXY_PORT}),
     ("codex", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
     ("opencode", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
@@ -167,4 +174,10 @@ def test_run_agent_with_local_llm_base_launches_through_the_harness_route(
     ((command, env),) = [call[0] for call in execute.calls]
     gateway_args = ["--model", "local-model", "--no-server"] if agent == "agy" else []
     assert command == [str(binary), *gateway_args, "-p", "x"]
+    if agent == "agy":
+        closed_port = urlsplit(env["HTTP_PROXY"]).port
+        assert closed_port not in (None, 8080, 8081)
+        assert route_guarded_names(env) == expected_route_env(model="local-model", closed_port=closed_port)
+        assert agy_calls(tmp_path) == ["--version"]
+        return
     assert {var: env.get(var) for var in expected_vars} == expected_vars

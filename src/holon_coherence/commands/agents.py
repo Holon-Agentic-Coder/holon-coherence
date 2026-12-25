@@ -17,6 +17,7 @@ from holon_coherence.commands.agy_gateway_route import (
     agy_gateway_refusal_message,
     plan_agy_gateway_route,
 )
+from holon_coherence.commands.agy_version_probe import AgyProbeContext, reserved_closed_loopback_port
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
@@ -182,6 +183,53 @@ def _resolve_launchable_binary(agent_name: str, needs_gateway_route: bool, model
     return binary_path
 
 
+class AgentLaunch(NamedTuple):
+    agent_name: str
+    binary_path: str
+    agent_args: list[str]
+    port: int
+    route: LocalLlmRoute | None
+    model: str | None
+    local_llm_base: str | None
+    ephemeral: bool
+
+
+def _launch_agent(launch: AgentLaunch, gateway: tuple[AgyGatewayRoute, int] | None) -> int:
+    container_started = _ensure_agent_proxy(launch.agent_name, launch.port, launch.route, launch.model)
+    teardown = launch.ephemeral and container_started
+    local_route = _setup_agent_local_route(launch.route)
+    if gateway is not None and launch.route is not None and not local_route.reachable:
+        return _refuse_unreachable_gateway_route(launch.agent_name, launch.route, teardown)
+    child_env = build_agent_env(
+        launch.agent_name,
+        launch.port,
+        drop_no_proxy=local_route.drop_no_proxy,
+        model=launch.model,
+        local_llm_base=launch.local_llm_base,
+    )
+    agent_command = [launch.binary_path, *launch.agent_args]
+    if gateway is not None:
+        gateway_route, closed_port = gateway
+        child_env = gateway_route.child_env(child_env, closed_port)
+        agent_command = gateway_route.launch_command(launch.binary_path, launch.agent_args)
+    return _execute_agent_with_cleanup(agent_command, child_env, teardown)
+
+
+def _launch_agy_gateway_route(launch: AgentLaunch, route: LocalLlmRoute) -> int:
+    with reserved_closed_loopback_port() as closed_port:
+        gateway_route = plan_agy_gateway_route(
+            agent_args=launch.agent_args,
+            model=launch.model,
+            port=launch.port,
+            route=route,
+            probe=AgyProbeContext(launch.binary_path, os.environ.copy(), closed_port),
+        )
+        if isinstance(gateway_route, str):
+            print(gateway_route, file=sys.stderr)
+            return 1
+        return _launch_agent(launch, (gateway_route, closed_port))
+
+
 def run_agent(
     agent_name: str,
     agent_args: list[str],
@@ -204,32 +252,12 @@ def run_agent(
     route_ok, route = _plan_agent_route(local_llm_base, port, plan_local_llm_route)
     if not route_ok:
         return 1
-    gateway_route: AgyGatewayRoute | str | None = None
-    if route is not None and needs_gateway_route:
-        gateway_route = plan_agy_gateway_route(
-            binary_path=binary_path, agent_args=agent_args, model=model, port=port, route=route
-        )
-    if isinstance(gateway_route, str):
-        print(gateway_route, file=sys.stderr)
-        return 1
-
-    container_started = _ensure_agent_proxy(agent_name, port, route, model)
-    teardown = bool(options.get("ephemeral", False) and container_started)
-    local_route = _setup_agent_local_route(route)
-    if gateway_route is not None and route is not None and not local_route.reachable:
-        return _refuse_unreachable_gateway_route(agent_name, route, teardown)
-    child_env = build_agent_env(
-        agent_name,
-        port,
-        drop_no_proxy=local_route.drop_no_proxy,
-        model=model,
-        local_llm_base=local_llm_base,
+    launch = AgentLaunch(
+        agent_name, binary_path, agent_args, port, route, model, local_llm_base, bool(options.get("ephemeral", False))
     )
-    agent_command = [binary_path, *agent_args]
-    if gateway_route is not None:
-        child_env.update(gateway_route.env_overrides())
-        agent_command = gateway_route.launch_command(binary_path, agent_args)
-    return _execute_agent_with_cleanup(agent_command, child_env, teardown)
+    if route is not None and needs_gateway_route:
+        return _launch_agy_gateway_route(launch, route)
+    return _launch_agent(launch, None)
 
 
 def handle(args: Any) -> int:

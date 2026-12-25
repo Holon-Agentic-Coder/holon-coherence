@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS as SUPPORTED_AGENTS
-from holon_coherence.commands.agy_gateway_route import OLDEST_PROVEN_AGY_VERSION_TEXT
+from holon_coherence.commands.agy_version_probe import OLDEST_PROVEN_AGY_VERSION_TEXT
 from holon_coherence.commands.unverified_route import UNVERIFIED_LOCAL_ROUTE_PROFILES
 from holon_coherence.host_local import GATEWAY_HOSTNAME
 from holon_coherence.settings import DEFAULT_PROXY_PORT
@@ -30,8 +30,11 @@ def _print_agent_run_options() -> None:
             f"  {profile.name} is refused when a local endpoint is declared (--local-llm-base, --local-llm-endpoint\n"
             "  or HOLON_LOCAL_LLM_BASE) unless its model gateway route applies. With an endpoint,\n"
             f"  {profile.name} starts only through its model gateway setting pointed at the proxy. It needs\n"
-            f"  --model, {profile.name} {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer and a reachable endpoint with a\n"
-            "  port, and 'holon-coherence run' always refuses it."
+            "  --model and a reachable endpoint with a port. Only an interactive session or a prompt run\n"
+            "  (-p, --print, --prompt, -i or --prompt-interactive with its text) starts; --model <id> and\n"
+            f"  --no-server are the only other accepted arguments. The version is read by running '{profile.name}\n"
+            f"  --version' with no network route and must be {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer.\n"
+            "  'holon-coherence run' always refuses it."
         )
 
 
