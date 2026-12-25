@@ -85,6 +85,6 @@ class _EndpointFlagRefusal(argparse.Action):
 def refuse_endpoint_flags(parser: argparse.ArgumentParser) -> None:
     # why: argparse repeats the raw value of a shortened flag that fits more than one spelling.
     spellings = {
-        flag[:end] for flag in ("--local-llm-base", "--local-llm-endpoint") for end in range(len("--lo"), len(flag) + 1)
+        flag[:end] for flag in ("--local-llm-base", "--local-llm-endpoint") for end in range(len("--l"), len(flag) + 1)
     }
     parser.add_argument(*sorted(spellings), nargs="?", action=_EndpointFlagRefusal, help=argparse.SUPPRESS)

@@ -76,7 +76,7 @@ def test_register_ab_test() -> None:
     assert args.propagates_exit is True
 
 
-@pytest.mark.parametrize("flag", ["--local-llm-base", "--local-llm-endpoint", "--local-llm", "--lo"])
+@pytest.mark.parametrize("flag", ["--local-llm-base", "--local-llm-endpoint", "--local-llm", "--lo", "--l"])
 @pytest.mark.parametrize("joined", [False, True], ids=["two-words", "equals"])
 @pytest.mark.parametrize("command", [["ab-test", "-c", "echo hi"], ["run"]], ids=["ab-test", "run"])
 def test_endpoint_flag_is_refused_without_repeating_its_value(

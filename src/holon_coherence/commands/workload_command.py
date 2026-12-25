@@ -32,9 +32,9 @@ _DATA_PIECES = {
     )
 }
 _WORD_BREAK_OR_QUOTE = re.compile(r"""[\s;&|()<>"'\\]""")
-_BLOCK_WORDS = ("if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "{", "}")
 _EXPECTED_AFTER = {
-    **dict.fromkeys((*_BLOCK_WORDS, "!", "time", "-p", "--"), "command"),
+    **dict.fromkeys(("if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "{", "}"), "command"),
+    **dict.fromkeys(("!", "time", "-p", "--"), "command"),
     **dict.fromkeys(("function", "for", "select"), "name"),
     "coproc": "command or name",
     "case": "subject",
@@ -59,7 +59,9 @@ class _ShellReader:
         self.here_documents: list[re.Pattern[str]] = []
 
     def read(self, piece: re.Match[str]) -> None:
-        self.kept[-1].append(piece.group())
+        kept = piece.group()
+        # why: shlex ends a $'...' text at its first single quote, even an escaped one.
+        self.kept[-1].append(re.sub(r"(\\\\)|\\'", r"\1", kept) if kept.startswith("$'") else kept)
         if piece["opening"]:
             self._open_data(piece)
         if piece["here"]:
@@ -108,7 +110,9 @@ class _ShellReader:
     def end_of_here_documents(self, command: str, position: int) -> int:
         for here_document in self.here_documents:
             if found := here_document.match(command, position):
-                self.kept[-1].append("\n" + QUOTING.sub("", found["body"]))
+                # why: quotes in the body join words when a shell reads it, but are plain text to other programs.
+                for reading in (text_without_comments(found["body"]), QUOTING.sub("", found["body"])):
+                    self.kept[-1].append("\n" + (reading or ""))
                 position = found.end()
         self.here_documents.clear()
         return position
@@ -139,6 +143,7 @@ class _ShellReader:
             self.expected = "command"
 
     def _read_bracket(self, bracket: str, *, after_equals: bool) -> None:
+        self.in_word = False
         if bracket == ")":
             self._close_bracket()
         elif bracket == "`" and "`" in self.opened:
@@ -147,18 +152,14 @@ class _ShellReader:
             self.in_word = True
         elif bracket == "(" and self.expected == "pattern":
             self.expected = "argument"
-            self.in_word = False
         else:
             is_list = bracket == "(" and (after_equals or self.opened[-1] in ("pattern", "[[", "list"))
             self.opened.append("list" if is_list else bracket)
             self.expected = "argument" if is_list else "command"
-            self.in_word = False
 
     def _close_bracket(self) -> None:
         if self.opened[-1] == "pattern":
-            self.opened[-1] = "branch"
-            self.expected = "command"
-            self.in_word = False
+            self.opened[-1], self.expected = "branch", "command"
             return
         # why: a ')' cannot stand here in a real case or '[[', so the word was plain text, as in '$((case + 1))'.
         while self.opened[-1] in ("case", "branch", "[["):
