@@ -19,8 +19,12 @@ from holon_coherence.ab_testing.trace_loading import load_trace_transactions, lo
 from holon_coherence.commands.ab_test_live_replay import (
     run_live_replay_ab_test,
 )
-from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
-from holon_coherence.commands.unverified_route import unverified_local_route_refusal, unverified_workload_program
+from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, agy_gateway_bypass_warning
+from holon_coherence.commands.unverified_route import (
+    shell_command_programs,
+    unverified_local_route_refusal,
+    unverified_workload_program,
+)
 from holon_coherence.providers._common import safe_int
 from holon_coherence.settings import CoherenceSettings
 
@@ -65,7 +69,14 @@ def run_workload_ab_test(
     command_str = config.command
     if not command_str:
         raise ValueError("No command specified for workload A/B benchmark.")
-    workload_program = unverified_workload_program(command_str) or ""
+    workload_program = next(
+        (
+            program
+            for program in shell_command_programs(command_str)
+            if os.path.basename(program) in AGY_GATEWAY_PROGRAMS
+        ),
+        "",
+    )
     local_llm_base = CoherenceSettings.from_env().local_llm_base
     bypass_warning = agy_gateway_bypass_warning(workload_program, os.environ, proxy_port, local_llm_base)
     if bypass_warning:

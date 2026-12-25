@@ -17,6 +17,13 @@ _PROFILE_BY_PROGRAM: Mapping[str, AgentProfile] = MappingProxyType(
 UNVERIFIED_LOCAL_ROUTE_PROGRAMS: frozenset[str] = frozenset(_PROFILE_BY_PROGRAM)
 _SHELL_SEPARATOR_CHARS = frozenset(";&|()")
 _SHELL_PREFIX_WORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time", "exec", "env"))
+_PREFIX_VALUE_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "env": frozenset(("-u", "--unset", "-C", "--chdir")),
+        "time": frozenset(("-f", "--format", "-o", "--output")),
+    }
+)
+_REDIRECTION = re.compile(r"[0-9]*[<>&]*[<>][<>&]*")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
 
@@ -30,16 +37,40 @@ def _shell_words(command: str) -> list[str]:
         return [word.strip("'\"") for word in _FALLBACK_WORD.findall(command)]
 
 
+def _skipped_words(words: list[str], index: int, value_options: frozenset[str] | None) -> int:
+    word = words[index]
+    if _REDIRECTION.fullmatch(word):
+        return 2
+    if word.isdigit() and index + 1 < len(words) and _REDIRECTION.fullmatch(words[index + 1]):
+        return 3
+    if value_options is not None and word.startswith("-"):
+        return 2 if word in value_options else 1
+    if word in _SHELL_PREFIX_WORDS or _ASSIGNMENT.fullmatch(word):
+        return 1
+    return 0
+
+
+def _segment_program(words: list[str]) -> str | None:
+    value_options: frozenset[str] | None = None
+    index = 0
+    while index < len(words):
+        skipped = _skipped_words(words, index, value_options)
+        if not skipped:
+            return words[index]
+        if words[index] in _SHELL_PREFIX_WORDS:
+            value_options = _PREFIX_VALUE_OPTIONS.get(words[index])
+        index += skipped
+    return None
+
+
 def shell_command_programs(command: str) -> tuple[str, ...]:
-    programs: list[str] = []
-    expecting_program = True
+    segments: list[list[str]] = [[]]
     for word in _shell_words(command):
         if word and set(word) <= _SHELL_SEPARATOR_CHARS:
-            expecting_program = True
-        elif expecting_program and word not in _SHELL_PREFIX_WORDS and not _ASSIGNMENT.fullmatch(word):
-            programs.append(word)
-            expecting_program = False
-    return tuple(programs)
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    return tuple(program for segment in segments if (program := _segment_program(segment)) is not None)
 
 
 def unverified_workload_program(command: str) -> str | None:

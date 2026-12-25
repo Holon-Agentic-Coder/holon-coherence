@@ -202,6 +202,12 @@ class TestWorkloadLocalRoute:
             "cd /tmp && agy -p hi",
             "echo x | /usr/local/bin/agy",
             "echo 'unterminated ; agy",
+            "env -i agy -p hi",
+            "env -u HOME agy -p hi",
+            "time -p agy -p hi",
+            ">log agy -p hi",
+            "2>err agy -p hi",
+            "echo x 2>&1 | >>log agy",
         ],
     )
     def test_declared_endpoint_refuses_agy_workload_before_anything_starts(
@@ -233,7 +239,11 @@ class TestWorkloadLocalRoute:
 
     @pytest.mark.parametrize(
         ("command", "gateway_url"),
-        [("agy -p hi", "https://gateway.example.com"), ("claude -p hi", "http://localhost:11434")],
+        [
+            ("agy -p hi", "https://gateway.example.com"),
+            ("claude -p hi", "http://localhost:11434"),
+            ("echo agy > log", "http://localhost:11434"),
+        ],
     )
     def test_non_loopback_gateway_or_other_program_does_not_warn(
         self, command: str, gateway_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
