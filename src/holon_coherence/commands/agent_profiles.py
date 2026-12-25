@@ -4,8 +4,8 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from urllib.parse import urlsplit
 
+from holon_coherence.commands.address_display import displayable_address, split_user_address
 from holon_coherence.host_local import is_loopback_host
 
 LocalLlmEnvApplier = Callable[[dict[str, str], int, str | None, str | None], None]
@@ -26,14 +26,11 @@ def _apply_anthropic_env(env: dict[str, str], port: int, model: str | None, holo
 
 
 def loopback_gateway_diagnostic(gateway_url: str) -> str | None:
-    try:
-        host = urlsplit(gateway_url if "://" in gateway_url else f"http://{gateway_url}").hostname
-    except ValueError:
-        return None
-    if not host or not is_loopback_host(host):
+    address = split_user_address(gateway_url)
+    if address is None or not is_loopback_host(address.host):
         return None
     return (
-        f"AGY_GATEWAY_URL {gateway_url} uses a loopback address that bypasses the "
+        f"AGY_GATEWAY_URL {displayable_address(gateway_url)} uses a loopback address that bypasses the "
         "proxy, so the agent's traffic is never intercepted; unset AGY_GATEWAY_URL or "
         "point it at the non-loopback spelling http://127.0.0.1.nip.io:<port> that "
         "holon-coherence sets."

@@ -926,6 +926,22 @@ class TestAgyGatewayBypassWarning:
         for no_proxy_var in ("NO_PROXY", "no_proxy"):
             assert {"127.0.0.1", "localhost"} <= set(env[no_proxy_var].split(","))
 
+    def test_loopback_gateway_warning_never_prints_gateway_secrets(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        gateway_url = "http://u:secret@localhost:11434/?token=tok3n#frag"
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", gateway_url)
+        spies = _RunnerSpies(monkeypatch)
+        spies.execute = Recorder.returning(0)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", spies.execute)
+        assert run_agent("agy", ["-p", "hi"], port=8080) == 0
+        err = capsys.readouterr().err
+        assert err.count(_BYPASS_FRAGMENT) == 1
+        for fragment in ("secret", "tok3n", "frag"):
+            assert fragment not in err
+        ((_command, env),) = [call[0] for call in spies.execute.calls]
+        assert env["AGY_LLM_GATEWAY_URL"] == gateway_url
+
     @pytest.mark.parametrize(
         ("agent_name", "gateway_url"),
         [

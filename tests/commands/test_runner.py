@@ -725,6 +725,13 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         assert self._run(cmd, Recorder.returning({}), Recorder.returning(0)) == 0
         assert "bypass" not in capsys.readouterr().err
 
+    def test_ipv6_loopback_on_proxy_port_number_is_not_the_proxy(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://[::1]:8080")
+        assert self._run(["agy"], Recorder.returning({}), Recorder.returning(0)) == 0
+        assert capsys.readouterr().err.count("bypass the holon-coherence proxy on port 8080") == 1
+
     def test_declared_endpoint_is_refused_without_bypass_warning(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
