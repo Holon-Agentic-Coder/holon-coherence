@@ -319,8 +319,9 @@ class ProxyLifecycle:
         if keep_running_model and not self.config.local_model:
             running = container_local_model(self.container_name)
             self.config = replace(self.config, local_model=running or "")
+        servers = ", ".join(group[0].canonical for group in decode_declared_servers(self.config.host_local_spec))
         print(
-            f"♻️  Running proxy container does not intercept {self.config.host_local_spec}; recreating it. "
+            f"♻️  Running proxy container does not intercept {servers}; recreating it. "
             "Other sessions sharing this proxy will briefly lose interception."
         )
 

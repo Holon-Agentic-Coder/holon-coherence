@@ -748,7 +748,7 @@ class TestProxyLifecycleLocalModelReconcile:
         assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434,localhost:8081" in docker_run
         assert "HOLON_LOCAL_MODEL=b" in docker_run
         out = capsys.readouterr().out
-        assert "does not intercept localhost:11434,localhost:8081" in out
+        assert "does not intercept localhost:11434, localhost:8081;" in out
         assert "recreating it to forward 'b'" in out
 
     def test_covered_hosts_with_same_model_reuse_container(
@@ -826,6 +826,13 @@ class TestRecreationKeepsDeclaredServersApart:
         lan = (LocalTarget("10.0.0.7", 8080),)
         running, declared = encode_declared_servers((local,)), encode_declared_servers((lan,))
         assert _recreated_servers(monkeypatch, tmp_path, running, declared) == (local, lan)
+
+    def test_recreation_banner_names_each_server_by_its_declared_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        running, declared = encode_declared_servers((OLLAMA_SERVER,)), encode_declared_servers((LLAMA_SERVER,))
+        _recreated_servers(monkeypatch, tmp_path, running, declared)
+        assert "does not intercept localhost:11434, localhost:8081; recreating it" in capsys.readouterr().out
 
     def test_repeated_recreation_keeps_groups_without_duplicates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
