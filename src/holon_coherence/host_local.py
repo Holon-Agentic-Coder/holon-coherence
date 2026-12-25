@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import re
 import socket
+from collections.abc import Callable
 from typing import NamedTuple
 
 from holon_coherence.host_addresses import hostname_addresses, is_usable_host_address, probe_routing_addresses
@@ -14,6 +15,7 @@ from holon_coherence.settings import in_container as in_container
 GATEWAY_HOSTNAME = "host.docker.internal"
 HOST_LOCAL_ENV_VAR = "HOLON_HOST_LOCAL_HOSTS"
 NO_PROXY_WILDCARD = "*"
+DECLARATION_END = ";"
 
 _LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
 _CANONICAL_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -67,17 +69,13 @@ def is_loopback_host(host: str) -> bool:
     normalized = normalize_host(host)
     if normalized in _LOOPBACK_NAMES or normalized.endswith(".localhost"):
         return True
-    try:
-        return ipaddress.ip_address(normalized).is_loopback
-    except ValueError:
-        return False
+    parsed = _parse_ip_or_none(normalized)
+    return parsed is not None and parsed.is_loopback
 
 
 def _split_bracketed(value: str) -> tuple[str | None, str | None]:
     match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", value)
-    if not match:
-        return None, None
-    return match.group(1), match.group(2)
+    return (match.group(1), match.group(2)) if match else (None, None)
 
 
 def _split_unbracketed(value: str) -> tuple[str | None, str | None]:
@@ -118,10 +116,8 @@ def _split_authority(value: str) -> tuple[str | None, int | None]:
 
 
 def _is_unspecified_address(host: str) -> bool:
-    try:
-        return ipaddress.ip_address(host).is_unspecified
-    except ValueError:
-        return False
+    parsed = _parse_ip_or_none(host)
+    return parsed is not None and parsed.is_unspecified
 
 
 def parse_local_target(raw: str | None) -> LocalTarget | None:
@@ -141,11 +137,8 @@ def parse_local_target(raw: str | None) -> LocalTarget | None:
     host, port = _split_authority(value)
     if host is None:
         return None
-    if port is None and scheme:
-        if scheme == "http":
-            port = 80
-        elif scheme == "https":
-            port = 443
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme or "")
     return LocalTarget(host, port)
 
 
@@ -215,20 +208,38 @@ def encode_targets(targets: tuple[LocalTarget, ...]) -> str:
     return ",".join(dict.fromkeys(target.canonical for target in targets))
 
 
+def _join_groups(
+    groups: tuple[tuple[LocalTarget, ...], ...],
+    belongs: Callable[[tuple[LocalTarget, ...], tuple[LocalTarget, ...]], bool],
+) -> tuple[tuple[LocalTarget, ...], ...]:
+    merged: list[tuple[LocalTarget, ...]] = []
+    for group in filter(None, groups):
+        owner = next((i for i, kept in enumerate(merged) if belongs(kept, group)), None)
+        if owner is None:
+            merged.append(group)
+        else:
+            merged[owner] = (*merged[owner], *group)
+    return tuple(merged)
+
+
+def encode_declared_servers(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
+    # why: groups sharing a spelling are one server, so a later spelling (e.g. a new host address) joins the first
+    joined = _join_groups(servers, lambda kept, group: not set(kept).isdisjoint(group))
+    return "".join(encode_targets(group) + DECLARATION_END for group in joined)
+
+
 def decode_targets(spec: str | None) -> tuple[LocalTarget, ...]:
-    if not spec:
-        return ()
-    targets: list[LocalTarget] = []
-    seen: set[str] = set()
-    for token in _SPLIT_SPEC_RE.split(spec.strip()):
-        if not token:
-            continue
-        parsed = parse_local_target(token)
-        if parsed is None or parsed.canonical in seen:
-            continue
-        seen.add(parsed.canonical)
-        targets.append(parsed)
-    return tuple(targets)
+    parsed = (parse_local_target(token) for token in _SPLIT_SPEC_RE.split((spec or "").strip()) if token)
+    return tuple({target.canonical: target for target in parsed if target is not None}.values())
+
+
+def decode_declared_servers(
+    spec: str | None, host_addresses: tuple[str, ...] = ()
+) -> tuple[tuple[LocalTarget, ...], ...]:
+    if spec and DECLARATION_END in spec:
+        return tuple(group for group in map(decode_targets, spec.split(DECLARATION_END)) if group)
+    singles = tuple((target,) for target in decode_targets(spec))
+    return _join_groups(singles, lambda kept, group: group[0] in expand_equivalence_class(kept[0], host_addresses))
 
 
 def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget, ...]:

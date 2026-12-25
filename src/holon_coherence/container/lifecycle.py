@@ -34,7 +34,16 @@ from holon_coherence.container.docker_run_args import (
 from holon_coherence.container.image import ensure_docker_image
 from holon_coherence.container.proxy_readiness import poll_until_ready
 from holon_coherence.container.web_token import mitmweb_password_config, web_password_env_file
-from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets, encode_targets
+from holon_coherence.host_local import (
+    DECLARATION_END,
+    HOST_LOCAL_ENV_VAR,
+    decode_declared_servers,
+    decode_targets,
+    detect_host_addresses,
+    encode_declared_servers,
+    encode_targets,
+    is_loopback_host,
+)
 from holon_coherence.settings import DEFAULT_CONTAINER_NAME, in_container
 
 __all__ = [
@@ -50,6 +59,17 @@ __all__ = [
 PROXY_READY_TIMEOUT_SECONDS = 15.0
 PROXY_POLL_INTERVAL_SECONDS = 0.2
 PORT_RELEASE_TIMEOUT_SECONDS = 10.0
+
+
+def _join_declared_specs(running_spec: str, declared_spec: str) -> str:
+    specs = (running_spec, declared_spec)
+    flat_targets = decode_targets(",".join(specs))
+    # why: an all-loopback legacy join decodes to the same servers flat; a host-address spelling needs its group
+    if not any(DECLARATION_END in spec for spec in specs) and all(is_loopback_host(t.host) for t in flat_targets):
+        return encode_targets(flat_targets)
+    legacy = any(spec and DECLARATION_END not in spec for spec in specs)
+    host_addresses = detect_host_addresses() if legacy else ()
+    return encode_declared_servers(tuple(g for spec in specs for g in decode_declared_servers(spec, host_addresses)))
 
 
 def require_docker_daemon() -> None:
@@ -276,7 +296,7 @@ class ProxyLifecycle:
         if not hosts_missing and model_change is None:
             return _Existing.REUSE
 
-        joined_spec = encode_targets((*decode_targets(running_spec), *decode_targets(declared_spec)))
+        joined_spec = _join_declared_specs(running_spec, declared_spec)
         self.config = replace(self.config, host_local_spec=joined_spec)
         if hosts_missing:
             self._announce_missing_hosts(keep_running_model=model_change is None)
@@ -299,8 +319,9 @@ class ProxyLifecycle:
         if keep_running_model and not self.config.local_model:
             running = container_local_model(self.container_name)
             self.config = replace(self.config, local_model=running or "")
+        servers = ", ".join(group[0].canonical for group in decode_declared_servers(self.config.host_local_spec))
         print(
-            f"♻️  Running proxy container does not intercept {self.config.host_local_spec}; recreating it. "
+            f"♻️  Running proxy container does not intercept {servers}; recreating it. "
             "Other sessions sharing this proxy will briefly lose interception."
         )
 
