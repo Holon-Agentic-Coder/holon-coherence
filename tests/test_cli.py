@@ -44,6 +44,7 @@ def _completed(cmd: list[str] | None = None) -> subprocess.CompletedProcess[str]
 def _stub_docker_start(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     run = Recorder.returning(_completed())
     monkeypatch.setattr(f"{_START}.is_in_container", Recorder.returning(False))
+    monkeypatch.setattr(f"{_START}.container_host_local_spec", Recorder.returning(""))
     monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
     monkeypatch.setattr(f"{_LIFECYCLE}.ensure_docker_image", Recorder.returning(None))
     monkeypatch.setattr(os, "makedirs", Recorder.returning(None))

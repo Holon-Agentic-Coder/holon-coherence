@@ -7,14 +7,18 @@ import subprocess
 import sys
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlsplit
 
 from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_CA_CERT_FILENAME
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.address_display import refuse_endpoint_flags
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
-from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
+from holon_coherence.commands.local_server_handshake import (
+    name_local_server,
+    proxy_origin_and_host,
+    require_local_server_names,
+)
+from holon_coherence.commands.local_session_refusal import unnameable_local_endpoint_refusal
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
 from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.host_local import parse_no_proxy
@@ -130,13 +134,6 @@ def execute_interactive_process(cmd: list[str], env: dict[str, str]) -> int:
     return returncode if returncode is not None else 0
 
 
-def _proxy_url_port(proxy_url: str) -> int | None:
-    try:
-        return urlsplit(proxy_url).port
-    except ValueError:
-        return None
-
-
 def handle_run(
     args: Any,
     *,
@@ -153,18 +150,20 @@ def handle_run(
     if not raw_cmd:
         raise CommandExit(1, "Error: No command specified after '--'.")
     settings = CoherenceSettings.from_env()
-    refusal = unverified_local_route_refusal(raw_cmd[0], settings.local_llm_base)
+    refusal = unverified_local_route_refusal(raw_cmd[0], settings.local_llm_base) or unnameable_local_endpoint_refusal(
+        settings.local_llm_base, launcher="run"
+    )
     if refusal:
         raise CommandExit(1, refusal)
-    proxy_port = _proxy_url_port(args.proxy_url) or settings.proxy_port
+    proxy_origin, proxy_host, proxy_port = proxy_origin_and_host(args.proxy_url, settings.proxy_port)
     if bypass_warning := agy_gateway_bypass_warning(raw_cmd[0], os.environ, proxy_port, settings.local_llm_base):
         print(bypass_warning, file=sys.stderr)
 
     env = os.environ.copy()
     env.update(env_builder(args.proxy_url, args.ca_cert))
     if settings.local_llm_base:
-        require_local_server_names(proxy_port, started=False)
-        name_local_server(env, raw_cmd[0], proxy_port, settings.local_llm_base)
+        require_local_server_names(proxy_port, started=False, proxy_host=proxy_host)
+        name_local_server(env, raw_cmd[0], proxy_port, settings.local_llm_base, proxy_origin=proxy_origin)
     return exec_proc(raw_cmd, env)
 
 

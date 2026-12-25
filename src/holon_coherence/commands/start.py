@@ -9,6 +9,10 @@ from typing import Any
 
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.address_display import reads_ambiguously, unusable_endpoint_error
+from holon_coherence.commands.dropped_server_notice import (
+    read_running_declared_spec,
+    reconcile_start_running_servers,
+)
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
@@ -19,13 +23,13 @@ from holon_coherence.commands.web_token import resolve_web_password, save_web_to
 from holon_coherence.container.docker_probe import (
     container_host_local_spec,
     get_container_name,
-    host_local_covered,
     is_port_in_use,
 )
 from holon_coherence.container.docker_run_args import DEFAULT_IMAGE, DEFAULT_WEB_PORT, ProxyLifecycleConfig
 from holon_coherence.container.lifecycle import (
     PROXY_READY_TIMEOUT_SECONDS,
     ProxyLifecycle,
+    ProxyStartAction,
     find_available_port,
     is_in_container,
     require_docker_daemon,
@@ -41,7 +45,7 @@ from holon_coherence.host_local import (
     parse_local_target,
     plan_no_proxy_pruning,
 )
-from holon_coherence.local_server_groups import declare_servers_of_this_machine, join_declared_specs
+from holon_coherence.local_server_groups import declare_servers_of_this_machine
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 TRUTHY_WEB_ENV_VALUES = ("1", "true", "yes", "on")
@@ -127,9 +131,11 @@ def ensure_proxy_running(
         container_name=container_name,
         world_accessible_mounts=False,
     )
-    container_started = ProxyLifecycle(config).start()
+    lifecycle = ProxyLifecycle(config)
+    container_started = lifecycle.start()
     if host_local_spec:
-        require_local_server_names(port, started=container_started)
+        action = ProxyStartAction.STARTED if container_started else lifecycle.last_start_action
+        require_local_server_names(port, action=action)
     return container_started
 
 
@@ -212,42 +218,19 @@ def _dispatch_proxy_lifecycle(lifecycle: ProxyLifecycle) -> None:
     lifecycle.launch()
 
 
-def _announce_dropped_servers(running_spec: str, declared_spec: str) -> None:
-    dropped = [
-        group[0].canonical
-        for group in decode_declared_servers(running_spec)
-        if not host_local_covered(encode_declared_servers((group,)), declared_spec)
-    ]
-    if dropped:
-        print(
-            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; "
-            "declare a local endpoint (--local-llm-base or HOLON_HOST_LOCAL_HOSTS) to keep them, "
-            "or stop it first with `holon-coherence stop`."
-        )
-
-
-def _keep_running_servers(container_name: str, declared_spec: str, keep: bool) -> str:
-    running_spec = container_host_local_spec(container_name)
-    if host_local_covered(running_spec, declared_spec):
-        return declared_spec
-    if not keep:
-        _announce_dropped_servers(running_spec, declared_spec)
-        return declared_spec
-    kept = ", ".join(group[0].canonical for group in decode_declared_servers(running_spec))
-    print(
-        f"♻️  Keeping the local server(s) declared by the running proxy: {kept}. "
-        "Stop it first with `holon-coherence stop` to drop them."
-    )
-    return join_declared_specs(running_spec, declared_spec, detect_host_addresses)
-
-
 def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str) -> None:
     require_docker_daemon()
     container_name = getattr(args, "name", None) or get_container_name()
     port = _resolve_start_proxy_port(args.port)
-    # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
-    if port != args.port:
-        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=bool(host_local_spec))
+    # why: prepare() removes any running container with this name regardless of which port it holds
+    running_spec = read_running_declared_spec(container_name, inspect_spec_fn=container_host_local_spec)
+    host_local_spec = reconcile_start_running_servers(
+        container_name,
+        host_local_spec,
+        keep_existing=port != args.port and bool(host_local_spec),
+        running_spec=running_spec,
+        detect_addrs_fn=detect_host_addresses,
+    )
     config = ProxyLifecycleConfig(
         port=port,
         container_name=container_name,

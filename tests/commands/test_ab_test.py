@@ -351,14 +351,13 @@ class TestWorkloadLocalRoute:
         ("endpoint", "command"),
         [
             (None, "claude -p hi"),
-            ("localhost", "claude -p hi"),
             ("localhost:11434", "python x.py"),
             ("localhost:11434", "cd /tmp && make"),
             ("localhost:11434", "codex exec hi"),
             ("localhost:11434", "opencode run hi"),
             ("localhost:11434", "pi -p hi"),
         ],
-        ids=["no-endpoint", "portless", "python", "make", "codex", "opencode", "pi"],
+        ids=["no-endpoint", "python", "make", "codex", "opencode", "pi"],
     )
     def test_cloud_traffic_keeps_the_callers_key_in_both_arms(
         self, monkeypatch: pytest.MonkeyPatch, endpoint: str | None, command: str

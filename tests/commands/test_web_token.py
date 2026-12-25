@@ -305,6 +305,7 @@ class TestWebTokenAndDashboardAuth:
 
         with monkeypatch.context() as m:
             m.setattr("holon_coherence.commands.start.save_web_token", lambda *a, **k: "")
+            m.setattr("holon_coherence.commands.start.container_host_local_spec", lambda *a, **k: "")
             m.setattr("holon_coherence.container.lifecycle.check_docker_daemon", lambda *a, **k: (True, ""))
             m.setattr("holon_coherence.container.lifecycle.ensure_docker_image", lambda *a, **k: None)
             m.setattr("os.makedirs", lambda *a, **k: None)
