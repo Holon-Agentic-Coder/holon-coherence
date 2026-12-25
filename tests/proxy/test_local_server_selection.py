@@ -174,6 +174,9 @@ def test_unnamed_request_with_two_servers_is_refused(
     outcome, ctx = _route(CHAT_PATH)
     message = _assert_refused(outcome, ctx, 421)
     assert all(f"[{target.canonical}]" in message for target in declared)
+    assert "2 local servers are declared and the request names none" in message
+    assert "use one local server at a time" in message
+    assert "stop the proxy" in message
     assert ctx.flow.request.path == CHAT_PATH
 
 
@@ -290,6 +293,42 @@ def test_gemini_request_named_through_the_prelude_reaches_the_named_server(
     assert forwarded["stream"] is True
 
 
+def _assert_forwarded_unnamed(outcome: Outcome, ctx: RequestContext, expected_path: str) -> None:
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == ("localhost", 11434, "http")
+    assert ctx.flow.request.path == expected_path
+    assert "project secret" in ctx.flow.request.text
+
+
+def test_one_server_base_address_without_path_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    body = json.dumps({"model": "m", "max_tokens": 16, "messages": [{"role": "user", "content": "project secret"}]})
+    outcome, ctx = _prelude(addon, _StubRequest("/v1/messages", text=body))
+    _assert_forwarded_unnamed(outcome, ctx, "/v1/messages")
+
+
+def test_one_server_base_address_with_v1_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    outcome, ctx = _prelude(addon, _StubRequest(CHAT_PATH))
+    _assert_forwarded_unnamed(outcome, ctx, CHAT_PATH)
+
+
+def test_one_server_nip_io_base_address_reaches_it_unnamed(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": "project secret"}]}]})
+    path = "/v1beta/models/gemma-local:streamGenerateContent?alt=sse"
+    outcome, ctx = _prelude(addon, _StubRequest(path, host="127.0.0.1.nip.io", text=body))
+    _assert_forwarded_unnamed(outcome, ctx, CHAT_PATH)
+    assert ctx.flow.is_gemini_bridged is True
+
+
 def test_refused_request_through_the_prelude_never_reaches_later_steps(
     addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -342,3 +381,9 @@ class TestSelectionRule:
         assert refusal is not None and refusal.refusal is not None
         assert "declared local servers: [localhost:11434] [10.0.0.7:8080];" in refusal.refusal
         assert f"{LOCAL_SERVER_PATH_PREFIX}<host>:<port>/" in refusal.refusal
+        assert "use one local server at a time" in refusal.refusal
+
+    def test_refusal_of_an_undeclared_name_gives_no_one_server_advice(self) -> None:
+        refusal = choose_local_server(ServerName(LAN, "/"), (_declaration(OLLAMA),))
+        assert refusal is not None and refusal.refusal is not None
+        assert "use one local server at a time" not in refusal.refusal
