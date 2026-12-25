@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 
 from holon_coherence.commands import agent_profiles
+from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_address
 from holon_coherence.commands.agent_help import _print_agent_help, _print_run_agent_help
 from holon_coherence.commands.agent_profiles import (
     AGENT_PROFILES,
@@ -20,10 +21,13 @@ from holon_coherence.commands.agent_profiles import (
     loopback_gateway_diagnostic,
 )
 from holon_coherence.commands.agents import AGENT_BINARY_MAP, build_agent_env, register, resolve_agent_binary
+from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
 from holon_coherence.commands.unverified_route import (
     UNVERIFIED_LOCAL_ROUTE_PROFILES,
     UNVERIFIED_LOCAL_ROUTE_PROGRAMS,
+    shell_command_programs,
     unverified_local_route_refusal,
+    unverified_workload_program,
 )
 
 _COMMANDS_DIR = Path(agent_profiles.__file__).parent
@@ -98,7 +102,7 @@ def test_agy_gets_gateway_and_placeholder_keys(clean_agent_env: pytest.MonkeyPat
 def test_loopback_gateway_diagnostic_flags_each_loopback_spelling(gateway_url: str) -> None:
     message = loopback_gateway_diagnostic(gateway_url)
     assert message is not None
-    assert gateway_url in message
+    assert displayable_address(gateway_url) in message
     assert "proxy" in message
     assert "127.0.0.1.nip.io" in message
 
@@ -118,6 +122,186 @@ def test_loopback_gateway_diagnostic_flags_each_loopback_spelling(gateway_url: s
 )
 def test_loopback_gateway_diagnostic_accepts_non_loopback_spellings(gateway_url: str) -> None:
     assert loopback_gateway_diagnostic(gateway_url) is None
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://localhost:11434",
+        "http://LOCALHOST.:11434",
+        "http://127.0.0.1:11434",
+        "http://127.1.2.3:9000",
+        "http://[::1]:11434",
+        "http://model.localhost:11434",
+        "localhost:11434",
+        "http://localhost",
+    ],
+)
+def test_agy_gateway_bypass_warning_names_each_loopback_spelling(gateway_url: str) -> None:
+    message = agy_gateway_bypass_warning("agy", {"AGY_LLM_GATEWAY_URL": gateway_url}, 8080, None)
+    assert message is not None
+    assert displayable_address(gateway_url) in message
+    for fragment in ("bypass", "port 8080", "Unset AGY_LLM_GATEWAY_URL", "--local-llm-base", "--model"):
+        assert fragment in message
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://LOCALHOST.:8080",
+        "127.0.0.1:8080",
+        "http://192.168.2.13:11434",
+        "https://gateway.example.com",
+        "http://127.0.0.1.nip.io:11434",
+        "",
+        "   ",
+        "http://localhost:notaport",
+        "http://[::1",
+    ],
+)
+def test_agy_gateway_bypass_warning_is_silent_for_proxy_or_non_loopback_gateway(gateway_url: str) -> None:
+    assert agy_gateway_bypass_warning("agy", {"AGY_LLM_GATEWAY_URL": gateway_url}, 8080, None) is None
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://[::1]:8080",
+        "http://127.0.0.2:8080",
+        "http://127.255.255.254:8080",
+        "http://model.localhost:8080",
+        "http://127.0.0.1:11434",
+        "http://[::1]:11434",
+    ],
+)
+def test_agy_gateway_bypass_warning_treats_only_proxy_host_and_port_as_the_proxy(gateway_url: str) -> None:
+    assert agy_gateway_bypass_warning("agy", {"AGY_LLM_GATEWAY_URL": gateway_url}, 8080, None) is not None
+
+
+_SECRET_GATEWAY_URLS = (
+    "http://user:secret@localhost:11434/v1?token=tok3n#frag",
+    "http://localhost:11434/?token=tok3n",
+    "http://localhost:11434#frag",
+)
+_SECRET_FRAGMENTS = ("user", "secret", "tok3n", "frag", "/v1")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("http://user:secret@localhost:11434/v1?token=tok3n#frag", "http://localhost:11434"),
+        ("https://gw.example.com/?api_key=tok3n", "https://gw.example.com"),
+        ("http://[::1]:9000#frag", "http://[::1]:9000"),
+        ("localhost:11434", "http://localhost:11434"),
+    ],
+)
+def test_displayable_address_keeps_only_scheme_host_and_port(value: str, expected: str) -> None:
+    rendered = displayable_address(value)
+    assert rendered == expected
+    for fragment in _SECRET_FRAGMENTS:
+        assert fragment not in rendered
+
+
+@pytest.mark.parametrize("value", ["not a url secret", "http://localhost:abc", "http://[::1", "://"])
+def test_displayable_address_never_repeats_an_unreadable_value(value: str) -> None:
+    rendered = displayable_address(value)
+    assert rendered == UNREADABLE_ADDRESS
+    assert value not in rendered
+
+
+@pytest.mark.parametrize("gateway_url", _SECRET_GATEWAY_URLS)
+def test_gateway_diagnostics_never_print_userinfo_query_or_fragment(gateway_url: str) -> None:
+    messages = (
+        loopback_gateway_diagnostic(gateway_url),
+        agy_gateway_bypass_warning("agy", {"AGY_LLM_GATEWAY_URL": gateway_url}, 8080, None),
+    )
+    for message in messages:
+        assert message is not None
+        assert "http://localhost:11434" in message
+        for fragment in _SECRET_FRAGMENTS:
+            assert fragment not in message
+
+
+@pytest.mark.parametrize("gateway_url", _SECRET_GATEWAY_URLS)
+def test_agy_env_applier_never_prints_gateway_secrets(
+    gateway_url: str,
+    clean_agent_env: pytest.MonkeyPatch,
+    quiet_proxy_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_agent_env.setenv("AGY_GATEWAY_URL", gateway_url)
+    env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+    stderr = capsys.readouterr().err
+    assert "http://localhost:11434" in stderr
+    for fragment in _SECRET_FRAGMENTS:
+        assert fragment not in stderr
+
+
+def test_agy_env_applier_is_silent_for_unreadable_gateway_and_still_overwrites_it(
+    clean_agent_env: pytest.MonkeyPatch, quiet_proxy_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean_agent_env.setenv("AGY_GATEWAY_URL", "not a url secret")
+    env = build_agent_env("agy", 8080, local_llm_base="localhost:8081")
+    assert env["AGY_GATEWAY_URL"] == "http://127.0.0.1.nip.io:8080"
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("command", "programs"),
+    [
+        ("agy -p hi", ("agy",)),
+        ("FOO=1 antigravity -p hi", ("antigravity",)),
+        ("cd /tmp && agy -p hi", ("cd", "agy")),
+        ("echo x | /usr/local/bin/agy", ("echo", "/usr/local/bin/agy")),
+        ("echo x;agy\nclaude", ("echo", "agy", "claude")),
+        ("echo 'unterminated ; agy", ("echo", "agy")),
+        ("echo agy", ("echo",)),
+    ],
+)
+def test_shell_command_programs_takes_the_first_word_of_each_simple_command(
+    command: str, programs: tuple[str, ...]
+) -> None:
+    assert shell_command_programs(command) == programs
+
+
+@pytest.mark.parametrize(
+    ("command", "program"),
+    [("echo x | /usr/local/bin/agy", "agy"), ("FOO=1 antigravity", "antigravity"), ("echo agy", None)],
+)
+def test_unverified_workload_program_names_the_agy_program(command: str, program: str | None) -> None:
+    assert unverified_workload_program(command) == program
+
+
+def test_unverified_local_route_refusal_names_the_launcher() -> None:
+    default = unverified_local_route_refusal("agy", "localhost:8081")
+    assert default is not None
+    assert "through 'holon-coherence run':" in default
+    assert default == unverified_local_route_refusal("agy", "localhost:8081", launcher="run")
+    ab_test = unverified_local_route_refusal("agy", "localhost:8081", launcher="ab-test")
+    assert ab_test == default.replace("holon-coherence run'", "holon-coherence ab-test'")
+
+
+def test_agy_gateway_bypass_warning_is_silent_when_unset() -> None:
+    assert agy_gateway_bypass_warning("agy", {}, 8080, None) is None
+
+
+@pytest.mark.parametrize("program", ["claude", "codex", "pi", "opencode", "/usr/bin/claude"])
+def test_agy_gateway_bypass_warning_is_silent_for_other_harnesses(program: str) -> None:
+    assert agy_gateway_bypass_warning(program, {"AGY_LLM_GATEWAY_URL": "http://localhost:11434"}, 8080, None) is None
+
+
+def test_agy_gateway_bypass_warning_is_silent_with_declared_endpoint() -> None:
+    env = {"AGY_LLM_GATEWAY_URL": "http://localhost:11434"}
+    assert agy_gateway_bypass_warning("agy", env, 8080, "localhost:8081") is None
+
+
+@pytest.mark.parametrize("program", ["antigravity", "/usr/local/bin/agy", "/opt/bin/antigravity"])
+def test_agy_gateway_bypass_warning_matches_agy_binary_names_and_paths(program: str) -> None:
+    env = {"AGY_LLM_GATEWAY_URL": "http://localhost:11434"}
+    assert agy_gateway_bypass_warning(program, env, 8080, None) is not None
 
 
 def test_agy_env_applier_warns_when_environment_names_loopback_gateway(

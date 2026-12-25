@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 
 import pytest
 
@@ -670,3 +671,144 @@ class TestLocalLlmRunnerFlag:
         _stub_docker_start(monkeypatch)
         main(["start", "--local-llm-base", "localhost:11434", "-d"])
         assert HOST_LOCAL_ENV_VAR not in os.environ
+
+
+_SEPARATOR_PREFIXES = (["--"], ["--", "--"])
+
+
+class TestLeadingSeparatorDispatch:
+    @pytest.fixture(autouse=True)
+    def _hermetic_launch(self, monkeypatch: pytest.MonkeyPatch) -> Recorder:
+        execute = Recorder()
+        for name in ("HOLON_LOCAL_LLM_BASE", "HOLON_PROXY_PORT", "AGY_LLM_GATEWAY_URL"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(f"{_AGENTS}.resolve_agent_binary", Recorder.returning("/bin/agent"))
+        monkeypatch.setattr(f"{_AGENTS}.ensure_proxy_running", Recorder.returning(False))
+        monkeypatch.setattr(f"{_AGENTS}.probe_host_local_reachable", Recorder.returning((True, "")))
+        monkeypatch.setattr(f"{_AGENTS}.stop_proxy_container", Recorder.returning(None))
+        monkeypatch.setattr(f"{_AGENTS}.execute_interactive_process", execute)
+        monkeypatch.setattr(f"{_START}.detect_host_addresses", Recorder.returning(()))
+        return execute
+
+    @staticmethod
+    def _outcome(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[object, str]:
+        with pytest.raises(SystemExit) as exc_info:
+            main(argv)
+        return exc_info.value.code, capsys.readouterr().err
+
+    @staticmethod
+    def _stub_execute(monkeypatch: pytest.MonkeyPatch, exit_code: int) -> Recorder:
+        execute = Recorder.returning(exit_code)
+        monkeypatch.setattr(f"{_AGENTS}.execute_interactive_process", execute)
+        return execute
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_refuses_agy_flag_endpoint_like_direct_form(
+        self, prefix: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        direct = ["run-agent", "agy", "--local-llm-base", "localhost:8081", "-p", "hi"]
+        code, err = self._outcome(direct, capsys)
+        assert code == 1
+        assert "no local model id is declared" in err
+        assert self._outcome([*prefix, *direct], capsys) == (code, err)
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_refuses_agy_env_endpoint_like_direct_form(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        code, err = self._outcome(["agy", "-p", "hi"], capsys)
+        assert code == 1
+        assert "no local model id is declared" in err
+        assert self._outcome([*prefix, "agy", "-p", "hi"], capsys) == (code, err)
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_with_blank_env_endpoint_returns_agy_exit_code(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "")
+        execute = self._stub_execute(monkeypatch, 7)
+        assert self._outcome(["agy", "-p", "hi"], capsys)[0] == 7
+        assert self._outcome([*prefix, "agy", "-p", "hi"], capsys)[0] == 7
+        assert [call[0][0] for call in execute.calls] == [["/bin/agent", "-p", "hi"]] * 2
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_rejects_empty_endpoint_flag_like_direct_form(
+        self, prefix: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        direct = ["agy", "--local-llm-base=", "-p", "hi"]
+        code, err = self._outcome(direct, capsys)
+        assert code == 1
+        assert self._outcome([*prefix, *direct], capsys) == (code, err)
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_keeps_runner_flags_out_of_agy_arguments(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        plan = Recorder.returning("gateway route refused")
+
+        @contextlib.contextmanager
+        def fixed_closed_port() -> Generator[int]:
+            yield 65000
+
+        monkeypatch.setattr(f"{_AGENTS}.plan_agy_gateway_route", plan)
+        monkeypatch.setattr(f"{_AGENTS}.reserved_closed_loopback_port", fixed_closed_port)
+        direct = ["run-agent", "agy", "--local-llm-base", "localhost:8081", "--model", "m", "-p", "hi"]
+        assert self._outcome(direct, capsys) == (1, "gateway route refused\n")
+        assert self._outcome([*prefix, *direct], capsys) == (1, "gateway route refused\n")
+        forwarded = [(kw["agent_args"], kw["model"], kw["route"].target.canonical) for _, kw in plan.calls]
+        assert forwarded == [(["--model", "m", "-p", "hi"], "m", "localhost:8081")] * 2
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_returns_passing_agent_exit_code(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        execute = self._stub_execute(monkeypatch, 5)
+        assert self._outcome(["claude", "-p", "hi"], capsys)[0] == 5
+        assert self._outcome([*prefix, "claude", "-p", "hi"], capsys)[0] == 5
+        assert [call[0][0] for call in execute.calls] == [["/bin/agent", "-p", "hi"]] * 2
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_dispatches_stop_like_direct_form(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stop = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.stop.handle_stop", stop)
+        main(["stop"])
+        main([*prefix, "stop"])
+        assert len(stop.calls) == 2
+        assert stop.calls[0][0][0] == stop.calls[1][0][0]
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_dispatches_run_like_direct_form(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.runner.handle_run", run)
+        for argv in (["run", "--", "echo", "hi"], [*prefix, "run", "--", "echo", "hi"]):
+            with pytest.raises(SystemExit) as exc_info:
+                main(argv)
+            assert exc_info.value.code == 0
+        assert [call[0][0].cmd for call in run.calls] == [["--", "echo", "hi"]] * 2
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["claude", "--", "--help"], ["run-agent", "--ephemeral", "claude", "--", "--help"]],
+    )
+    def test_separator_after_agent_still_reaches_the_agent(
+        self, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        execute = self._stub_execute(monkeypatch, 0)
+        assert self._outcome(argv, capsys)[0] == 0
+        assert execute.calls[0][0][0] == ["/bin/agent", "--help"]
+
+    @pytest.mark.parametrize("prefix", _SEPARATOR_PREFIXES)
+    def test_leading_separator_warns_about_loopback_agy_gateway_like_direct_form(
+        self, prefix: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://localhost:11434")
+        self._stub_execute(monkeypatch, 0)
+        code, err = self._outcome(["agy", "-p", "hi"], capsys)
+        assert code == 0
+        assert err.count("bypass the holon-coherence proxy") == 1
+        assert self._outcome([*prefix, "agy", "-p", "hi"], capsys) == (code, err)

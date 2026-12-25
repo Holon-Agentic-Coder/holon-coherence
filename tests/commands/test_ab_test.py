@@ -162,3 +162,97 @@ def test_run_workload_ab_test_cleans_up_temp_dirs_on_workload_exception(monkeypa
     wire_dir = captured_dirs[0]
     assert not wire_dir.exists()
     assert not wire_dir.parent.exists()
+
+
+def _workload_args(command: str) -> argparse.Namespace:
+    return argparse.Namespace(
+        command="ab-test",
+        workload_cmd=command,
+        trace_file=None,
+        baseline=None,
+        optimized=None,
+        live=False,
+        rounds=1,
+        fail_under_reduction=None,
+        json=True,
+    )
+
+
+class TestWorkloadLocalRoute:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for var in ("HOLON_LOCAL_LLM_BASE", "HOLON_PROXY_PORT", "AGY_LLM_GATEWAY_URL"):
+            monkeypatch.delenv(var, raising=False)
+        self.set_mode = Recorder.returning(True)
+        self.run = Recorder.returning(SimpleNamespace(returncode=0))
+        monkeypatch.setattr("holon_coherence.commands.runner.build_proxy_env", lambda *a, **k: {})
+        monkeypatch.setattr("holon_coherence.commands.ab_test.set_proxy_mode", self.set_mode)
+        monkeypatch.setattr("holon_coherence.commands.ab_test.subprocess.run", self.run)
+        monkeypatch.setattr("holon_coherence.commands.ab_test.load_transactions_from_path", lambda *a, **k: [])
+        scorecard = ABComparisonScorecard(
+            total_turns=1, token_reduction_pct=20.0, passed_threshold=True, semantic_parity_verified=True
+        )
+        monkeypatch.setattr("holon_coherence.commands.ab_test.evaluate_runs", lambda *a, **k: scorecard)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "agy -p hi",
+            "FOO=1 antigravity -p hi",
+            "cd /tmp && agy -p hi",
+            "echo x | /usr/local/bin/agy",
+            "echo 'unterminated ; agy",
+            "env -i agy -p hi",
+            "env -u HOME agy -p hi",
+            "time -p agy -p hi",
+            ">log agy -p hi",
+            "2>err agy -p hi",
+            "echo x 2>&1 | >>log agy",
+            "exec -a name agy -p hi",
+            "echo x;>log agy",
+            "echo x&&>log agy",
+            ">|log agy -p hi",
+        ],
+    )
+    def test_declared_endpoint_refuses_agy_workload_before_anything_starts(
+        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args(command)) == 1
+        err = capsys.readouterr().err
+        assert "through 'holon-coherence ab-test'" in err
+        assert "Nothing was started and nothing was sent." in err
+        assert self.set_mode.calls == []
+        assert self.run.calls == []
+
+    def test_declared_endpoint_allows_agy_as_an_argument(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args("echo agy")) == 0
+        assert len(self.run.calls) == 2
+
+    def test_loopback_gateway_without_endpoint_warns_once_and_runs_both_variants(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://u:secret@localhost:11434")
+        assert handle_ab_test(_workload_args("agy -p hi")) == 0
+        err = capsys.readouterr().err
+        assert err.count("bypass the holon-coherence proxy on port 8080") == 1
+        assert "secret" not in err
+        assert len(self.run.calls) == 2
+        assert [call[0][0] for call in self.set_mode.calls] == ["baseline", "optimized"]
+
+    @pytest.mark.parametrize(
+        ("command", "gateway_url"),
+        [
+            ("agy -p hi", "https://gateway.example.com"),
+            ("claude -p hi", "http://localhost:11434"),
+            ("echo agy > log", "http://localhost:11434"),
+        ],
+    )
+    def test_non_loopback_gateway_or_other_program_does_not_warn(
+        self, command: str, gateway_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", gateway_url)
+        assert handle_ab_test(_workload_args(command)) == 0
+        assert "bypass" not in capsys.readouterr().err
+        assert len(self.run.calls) == 2

@@ -896,3 +896,90 @@ class TestAgyGatewayRouteRun:
         assert spies.ensure.calls == [((), {"port": 8080, "host_local_spec": ""})]
         assert spies.execute.calls[0][0][0] == ["/opt/bin/agent", "-p", "x"]
         assert len(spies.execute.calls) == 1
+
+
+_BYPASS_FRAGMENT = "bypass the holon-coherence proxy"
+
+
+class TestAgyGatewayBypassWarning:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+        for var in ("HOLON_LOCAL_LLM_BASE", "HOLON_PROXY_PORT", "HOLON_AGENT_KEY", "AGY_LLM_GATEWAY_URL"):
+            monkeypatch.delenv(var, raising=False)
+
+    def test_loopback_gateway_warns_once_and_reaches_agy_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://localhost:11434")
+        spies = _RunnerSpies(monkeypatch)
+        spies.execute = Recorder.returning(6)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", spies.execute)
+        assert run_agent("agy", ["-p", "hi"], port=8080) == 6
+        err = capsys.readouterr().err
+        assert err.count(_BYPASS_FRAGMENT) == 1
+        assert "http://localhost:11434" in err
+        ((command, env),) = [call[0] for call in spies.execute.calls]
+        assert command == ["/opt/bin/agent", "-p", "hi"]
+        assert env["AGY_LLM_GATEWAY_URL"] == "http://localhost:11434"
+        for no_proxy_var in ("NO_PROXY", "no_proxy"):
+            assert {"127.0.0.1", "localhost"} <= set(env[no_proxy_var].split(","))
+
+    def test_loopback_gateway_warning_never_prints_gateway_secrets(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        gateway_url = "http://u:secret@localhost:11434/?token=tok3n#frag"
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", gateway_url)
+        spies = _RunnerSpies(monkeypatch)
+        spies.execute = Recorder.returning(0)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", spies.execute)
+        assert run_agent("agy", ["-p", "hi"], port=8080) == 0
+        err = capsys.readouterr().err
+        assert err.count(_BYPASS_FRAGMENT) == 1
+        for fragment in ("secret", "tok3n", "frag"):
+            assert fragment not in err
+        ((_command, env),) = [call[0] for call in spies.execute.calls]
+        assert env["AGY_LLM_GATEWAY_URL"] == gateway_url
+
+    @pytest.mark.parametrize(
+        ("agent_name", "gateway_url"),
+        [
+            ("agy", "http://127.0.0.1:8080"),
+            ("agy", "http://192.168.2.13:11434"),
+            ("agy", None),
+            ("claude", "http://localhost:11434"),
+        ],
+    )
+    def test_proxy_port_non_loopback_unset_or_other_agent_does_not_warn(
+        self,
+        agent_name: str,
+        gateway_url: str | None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        if gateway_url is not None:
+            monkeypatch.setenv("AGY_LLM_GATEWAY_URL", gateway_url)
+        spies = _RunnerSpies(monkeypatch)
+        assert run_agent(agent_name, ["-p", "hi"], port=8080) == 0
+        assert _BYPASS_FRAGMENT not in capsys.readouterr().err
+        assert len(spies.execute.calls) == 1
+
+    def test_declared_endpoint_does_not_warn(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://localhost:11434")
+        spies = _RunnerSpies(monkeypatch)
+
+        @contextlib.contextmanager
+        def fixed_closed_port() -> Generator[int]:
+            yield 65000
+
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.reserved_closed_loopback_port", fixed_closed_port)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.plan_agy_gateway_route", Recorder.returning("route refused"))
+        options: dict[str, Any] = {"port": 8080, "local_llm_base": "localhost:8081", "model": "m"}
+        assert run_agent("agy", ["-p", "hi"], **options) == 1
+        err = capsys.readouterr().err
+        assert "route refused" in err
+        assert _BYPASS_FRAGMENT not in err
+        assert spies.execute.calls == []

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shlex
 from collections.abc import Mapping
 from types import MappingProxyType
 
@@ -13,16 +15,88 @@ _PROFILE_BY_PROGRAM: Mapping[str, AgentProfile] = MappingProxyType(
     {program: profile for profile in UNVERIFIED_LOCAL_ROUTE_PROFILES for program in (profile.name, *profile.binaries)}
 )
 UNVERIFIED_LOCAL_ROUTE_PROGRAMS: frozenset[str] = frozenset(_PROFILE_BY_PROGRAM)
+_SHELL_SEPARATOR_CHARS = frozenset(";&|()")
+_SHELL_PREFIX_WORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time", "exec", "env"))
+_PREFIX_VALUE_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "exec": frozenset(("-a",)),
+        "env": frozenset(("-u", "--unset", "-C", "--chdir")),
+        "time": frozenset(("-f", "--format", "-o", "--output")),
+    }
+)
+_REDIRECTION = re.compile(r"[0-9]*[<>&]*[<>][<>&|]*")
+_PUNCTUATION_CHARS = frozenset(";&|()<>")
+_OPERATOR = re.compile(r"&>>|&>|;;&|;;|;&|&&|\|\||\|&|<<<|<<-|<<|>>|<&|>&|<>|>\||[;&|()<>]")
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
+_FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
 
 
-def unverified_local_route_refusal(program: str, local_llm_base: str | None) -> str | None:
+def _shell_words(command: str) -> list[str]:
+    lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        return [word.strip("'\"") for word in _FALLBACK_WORD.findall(command)]
+    # why: shlex glues adjacent punctuation (';>', '&&>'), hiding a separator inside a redirection token.
+    return [
+        part
+        for word in words
+        for part in (_OPERATOR.findall(word) if word and set(word) <= _PUNCTUATION_CHARS else (word,))
+    ]
+
+
+def _skipped_words(words: list[str], index: int, value_options: frozenset[str] | None) -> int:
+    word = words[index]
+    if _REDIRECTION.fullmatch(word):
+        return 2
+    if word.isdigit() and index + 1 < len(words) and _REDIRECTION.fullmatch(words[index + 1]):
+        return 3
+    if value_options is not None and word.startswith("-"):
+        return 2 if word in value_options else 1
+    if word in _SHELL_PREFIX_WORDS or _ASSIGNMENT.fullmatch(word):
+        return 1
+    return 0
+
+
+def _segment_program(words: list[str]) -> str | None:
+    value_options: frozenset[str] | None = None
+    index = 0
+    while index < len(words):
+        skipped = _skipped_words(words, index, value_options)
+        if not skipped:
+            return words[index]
+        if words[index] in _SHELL_PREFIX_WORDS:
+            value_options = _PREFIX_VALUE_OPTIONS.get(words[index])
+        index += skipped
+    return None
+
+
+def shell_command_programs(command: str) -> tuple[str, ...]:
+    segments: list[list[str]] = [[]]
+    for word in _shell_words(command):
+        if word and set(word) <= _SHELL_SEPARATOR_CHARS:
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    return tuple(program for segment in segments if (program := _segment_program(segment)) is not None)
+
+
+def unverified_workload_program(command: str) -> str | None:
+    for program in shell_command_programs(command):
+        if os.path.basename(program) in UNVERIFIED_LOCAL_ROUTE_PROGRAMS:
+            return os.path.basename(program)
+    return None
+
+
+def unverified_local_route_refusal(program: str, local_llm_base: str | None, *, launcher: str = "run") -> str | None:
     program_name = os.path.basename(program)
     profile = _PROFILE_BY_PROGRAM.get(program_name)
     if not local_llm_base or profile is None:
         return None
     return (
         f"Error: there is no verified way to make '{program_name}' use the local model server '{local_llm_base}' "
-        f"through 'holon-coherence run': it cannot pass the launch arguments that keep '{program_name}' on the "
+        f"through 'holon-coherence {launcher}': it cannot pass the launch arguments that keep '{program_name}' on the "
         "local model server.\n"
         "Nothing was started and nothing was sent.\n"
         f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {local_llm_base} "

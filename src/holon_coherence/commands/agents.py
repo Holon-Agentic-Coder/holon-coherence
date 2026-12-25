@@ -20,6 +20,7 @@ from holon_coherence.commands.agy_gateway_route import (
 from holon_coherence.commands.agy_version_probe import AgyProbeContext, reserved_closed_loopback_port
 from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import stop_proxy_container
+from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
 from holon_coherence.commands.local_llm_route import LocalLlmRoute, probe_host_local_reachable, report_local_llm_route
 from holon_coherence.commands.runner import build_proxy_env, execute_interactive_process
 from holon_coherence.commands.start import ensure_proxy_running, plan_local_llm_route
@@ -248,6 +249,8 @@ def run_agent(
     binary_path = _resolve_launchable_binary(agent_name, needs_gateway_route, model)
     if not binary_path:
         return 1
+    if bypass_warning := agy_gateway_bypass_warning(agent_name, os.environ, port, local_llm_base):
+        print(bypass_warning, file=sys.stderr)
 
     route_ok, route = _plan_agent_route(local_llm_base, port, plan_local_llm_route)
     if not route_ok:

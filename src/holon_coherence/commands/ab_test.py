@@ -19,7 +19,14 @@ from holon_coherence.ab_testing.trace_loading import load_trace_transactions, lo
 from holon_coherence.commands.ab_test_live_replay import (
     run_live_replay_ab_test,
 )
+from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, agy_gateway_bypass_warning
+from holon_coherence.commands.unverified_route import (
+    shell_command_programs,
+    unverified_local_route_refusal,
+    unverified_workload_program,
+)
 from holon_coherence.providers._common import safe_int
+from holon_coherence.settings import CoherenceSettings
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +69,18 @@ def run_workload_ab_test(
     command_str = config.command
     if not command_str:
         raise ValueError("No command specified for workload A/B benchmark.")
+    workload_program = next(
+        (
+            program
+            for program in shell_command_programs(command_str)
+            if os.path.basename(program) in AGY_GATEWAY_PROGRAMS
+        ),
+        "",
+    )
+    local_llm_base = CoherenceSettings.from_env().local_llm_base
+    bypass_warning = agy_gateway_bypass_warning(workload_program, os.environ, proxy_port, local_llm_base)
+    if bypass_warning:
+        print(bypass_warning, file=sys.stderr)
 
     proxy_url = f"http://127.0.0.1:{proxy_port}"
     with tempfile.TemporaryDirectory(prefix="holon_ab_workload_") as session_dir:
@@ -200,9 +219,21 @@ def _render_and_gate_ab_test(scorecard: ABComparisonScorecard, config: ABRunConf
     return 0
 
 
+def _workload_refusal(config: ABRunConfig) -> str | None:
+    workload_program = unverified_workload_program(config.command) if config.command else None
+    if workload_program is None:
+        return None
+    local_llm_base = CoherenceSettings.from_env().local_llm_base
+    return unverified_local_route_refusal(workload_program, local_llm_base, launcher="ab-test")
+
+
 def handle_ab_test(args: argparse.Namespace) -> int:
     config = _parse_ab_run_config(args)
     if config is None:
+        return 1
+    refusal = _workload_refusal(config)
+    if refusal:
+        print(refusal, file=sys.stderr)
         return 1
 
     try:
