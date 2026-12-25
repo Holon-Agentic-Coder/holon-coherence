@@ -38,7 +38,7 @@ from holon_coherence.host_local import (
     parse_local_target,
     plan_no_proxy_pruning,
 )
-from holon_coherence.local_server_groups import join_declared_specs
+from holon_coherence.local_server_groups import declare_servers_of_this_machine, join_declared_specs
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 TRUTHY_WEB_ENV_VALUES = ("1", "true", "yes", "on")
@@ -245,8 +245,12 @@ def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str)
 
 
 def handle_start(args: Any) -> None:
-    host_local_spec, route = _resolve_start_local_llm(args, CoherenceSettings.from_env().host_local_hosts or "")
-    if is_in_container():
+    initial_spec = CoherenceSettings.from_env().host_local_hosts or ""
+    in_container = is_in_container()
+    if not in_container:
+        initial_spec = declare_servers_of_this_machine(initial_spec, detect_host_addresses)
+    host_local_spec, route = _resolve_start_local_llm(args, initial_spec)
+    if in_container:
         _serve_in_container(args, host_local_spec)
         return
     _start_on_host(args, route, host_local_spec)

@@ -10,7 +10,13 @@ import pytest
 
 from holon_coherence.commands.start import plan_local_llm_route
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, encode_declared_servers, expand_equivalence_class
-from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, server_name_prefix, targets_on_this_machine
+from holon_coherence.local_server_groups import (
+    LOCAL_SERVER_PATH_PREFIX,
+    declare_servers_of_this_machine,
+    join_declared_specs,
+    server_name_prefix,
+    targets_on_this_machine,
+)
 from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.local_server_selection import (
     ServerName,
@@ -489,11 +495,43 @@ def test_host_address_declared_alone_in_container_is_dialled_through_the_gateway
     assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
 
 
-def test_old_proxy_flat_list_in_container_is_dialled_through_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_typed_host_address_alone_is_declared_with_the_gateway_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = declare_servers_of_this_machine(f"{HOST_ADDRESS}:11434", lambda: (HOST_ADDRESS,))
     _in_container(monkeypatch)
-    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:8081,127.0.0.1:8081,192.168.1.50:8081")
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
+    _, ctx = _route(_named(LocalTarget(HOST_ADDRESS, 11434)))
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
+
+
+def test_typed_flat_list_keeps_a_remote_server_beside_the_loopback_class_remote() -> None:
+    spec = declare_servers_of_this_machine("localhost:11434,127.0.0.1:11434,10.0.0.7:11434", lambda: (HOST_ADDRESS,))
+    assert LocalTarget("10.0.0.7", 11434) not in targets_on_this_machine(spec)
+    assert OLLAMA in targets_on_this_machine(spec)
+
+
+def test_all_loopback_typed_flat_list_is_left_flat() -> None:
+    def no_detection() -> tuple[str, ...]:
+        raise AssertionError("host addresses are not needed")
+
+    assert declare_servers_of_this_machine("localhost:11434", no_detection) == "localhost:11434"
+
+
+def test_old_proxy_flat_list_is_joined_with_its_former_host_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = join_declared_specs("localhost:8081,127.0.0.1:8081,192.168.1.50:8081", "localhost:8081", lambda: ())
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
     _, ctx = _route(_named(LocalTarget("192.168.1.50", 8081)))
     assert _dialled(ctx) == (GATEWAY_HOSTNAME, 8081, "http")
+
+
+def test_flat_list_in_container_dials_a_private_server_beside_the_loopback_class_where_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434,127.0.0.1:11434,10.0.0.7:11434")
+    _assert_refused(*_route(CHAT_PATH), 421)
+    _, ctx = _route(_named(LocalTarget("10.0.0.7", 11434)))
+    assert _dialled(ctx) == ("10.0.0.7", 11434, "http")
 
 
 def test_remote_server_in_flat_list_in_container_is_dialled_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -511,6 +549,9 @@ def test_only_servers_of_this_machine_are_reached_through_the_gateway() -> None:
     assert LAN not in targets_on_this_machine(spec)
     assert targets_on_this_machine("10.0.0.7:8080") == ()
     assert targets_on_this_machine("localhost:11434,10.0.0.7:11434") == (OLLAMA,)
+    assert LocalTarget("10.0.0.7", 11434) not in targets_on_this_machine(
+        "localhost:11434,127.0.0.1:11434,10.0.0.7:11434"
+    )
 
 
 class _ConnectData:

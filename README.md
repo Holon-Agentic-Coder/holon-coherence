@@ -420,9 +420,11 @@ handles both:
   such as `10.0.0.7:8080`, is dialled at that address. When the container cannot reach it, the request fails with
   mitmproxy's 502 page carrying the connect error for that address, and the proxy log says
   `local server <host>:<port> could not be reached ... the request was not sent to any other server`. A host address
-  declared alone is recorded with its `host.docker.internal` spelling, so it still counts as this machine. In a server
-  list in the older comma form, without `;`, only loopback spellings and the host addresses an older proxy wrote beside
-  them are reached through the gateway; any other server in it, such as `10.0.0.7:11434`, is dialled where it is.
+  declared alone is recorded with its `host.docker.internal` spelling, so it still counts as this machine. `start` turns a
+  `HOLON_HOST_LOCAL_HOSTS` list in the older comma form, without `;`, into declared servers using this machine's
+  addresses, so a host address in it still counts as this machine. Inside the container a comma list reaches only its
+  loopback and `host.docker.internal` spellings through the gateway; any other server in it, such as `10.0.0.7:11434`,
+  is dialled where it is.
 - **Verified before it changes anything**: pruning happens only after the proxy container proves it can dial the
   endpoint through the host gateway. If it cannot, `NO_PROXY` is left alone and the CLI prints why -- a working direct
   call is preferred over a broken proxied one. A server bound only to `127.0.0.1` (Ollama's default on Linux) needs
