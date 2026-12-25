@@ -64,15 +64,22 @@ def _runner_kwargs(flags: RunnerFlags) -> AgentRunOptions:
     return kwargs
 
 
+def _runner_flag_error(words: list[str]) -> str | None:
+    try:
+        extract_runner_flags(words)
+    except CommandExit as exc:
+        return exc.message
+    return None
+
+
 def _agent_runner_flags(argv: list[str]) -> RunnerFlags:
     try:
         return extract_runner_flags(argv[1:])
     except CommandExit as exc:
-        # why: the flag parser repeats a value in its error, and a word or the value after '=' may carry a secret.
-        withheld = [part for word in argv if shown_word(word) != word for part in (word, word.partition("=")[2])]
-        if not any(part and part in (exc.message or "") for part in withheld):
-            raise
         shown = [shown_word(word) for word in argv]
+        # why: the flag parser repeats a value in its error; an error that the shown words raise too repeats no secret.
+        if exc.message is not None and exc.message == _runner_flag_error(shown[1:]):
+            raise
         raise CommandExit(exc.exit_code, _withheld_arguments_error(f"holon-coherence {argv[0]}", shown)) from None
 
 

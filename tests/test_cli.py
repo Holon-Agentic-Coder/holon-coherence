@@ -947,9 +947,34 @@ class TestArgumentErrorsRepeatNoValue:
                 ["agy", "--port", "99999", "-p", SECRET_ENDPOINT],
                 "Error: Port must be between 1 and 65535, got 99999.\n",
             ),
+            (
+                ["agy", "--port", "99999", "-p", "set x=1"],
+                "Error: Port must be between 1 and 65535, got 99999.\n",
+            ),
+            (
+                ["claude", "--port", "70000", "-p", "set DEBUG=1"],
+                "Error: Port must be between 1 and 65535, got 70000.\n",
+            ),
+            (
+                ["claude", "--port", "abc", "-p", "let x = a"],
+                "Error: Argument to --port must be an integer, got 'abc'.\n",
+            ),
+            (
+                ["claude", "--port", "abc", "-p", "say abc twice"],
+                "Error: Argument to --port must be an integer, got 'abc'.\n",
+            ),
             (["run-agent", "claude", "--port"], "Error: Option --port requires an argument.\n"),
         ],
-        ids=["plain-value", "plain-value-beside-a-prompt", "range-beside-a-secret", "missing-value"],
+        ids=[
+            "plain-value",
+            "plain-value-beside-a-prompt",
+            "range-beside-a-secret",
+            "range-beside-a-prompt-with-equals",
+            "range-beside-an-assignment-prompt",
+            "plain-value-beside-a-prompt-that-ends-in-it",
+            "plain-value-beside-a-prompt-that-holds-it",
+            "missing-value",
+        ],
     )
     def test_agent_port_error_that_repeats_no_withheld_word_keeps_the_reason(
         self, argv: list[str], reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
