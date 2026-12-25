@@ -71,6 +71,27 @@ def displayable_endpoint(value: str) -> str:
     return address if "://" in value else address.removeprefix("http://")
 
 
+def unusable_endpoint_error(value: str) -> str:
+    shown = displayable_endpoint(value)
+    if shown == UNREADABLE_ADDRESS:
+        lines = [f"Error: --local-llm-base has {UNREADABLE_ADDRESS}, so it is not a usable endpoint."]
+    else:
+        lines = [f"Error: --local-llm-base '{shown}' is not a usable endpoint."]
+        if shown != value:
+            lines.append(
+                "The value is shown without any user name, password, path, query or fragment, "
+                "which are not repeated because they may carry a secret."
+            )
+        # why: a readable value has its '@' before the host, and the route parser takes no user name or password.
+        if "@" in value:
+            lines.append("An endpoint takes no user name or password; leave them out.")
+    lines.append(
+        "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
+        "192.168.2.13:8081, http://localhost:11434/v1."
+    )
+    return "\n".join(lines)
+
+
 def shown_word(word: str) -> str:
     return word if _PLAIN_WORD.fullmatch(word) else WITHHELD_VALUE
 

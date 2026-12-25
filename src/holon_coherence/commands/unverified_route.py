@@ -116,9 +116,11 @@ def unverified_local_route_refusal(program: str, local_llm_base: str | None, *, 
     profile = _PROFILE_BY_PROGRAM.get(program_name)
     if not local_llm_base or profile is None:
         return None
+    endpoint = displayable_endpoint(local_llm_base)
+    server = f"declared with {UNREADABLE_ADDRESS}" if endpoint == UNREADABLE_ADDRESS else f"'{endpoint}'"
     return (
         f"Error: there is no verified way to make '{program_name}' use the local model server "
-        f"'{displayable_endpoint(local_llm_base)}' through 'holon-coherence {launcher}': it cannot pass the launch "
+        f"{server} through 'holon-coherence {launcher}': it cannot pass the launch "
         f"arguments that keep '{program_name}' on the local model server.\n"
         f"{_endpoint_advice(profile, local_llm_base)}"
     )

@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint, reads_ambiguously
+from holon_coherence.commands.address_display import (
+    UNREADABLE_ADDRESS,
+    displayable_endpoint,
+    reads_ambiguously,
+    unusable_endpoint_error,
+)
 from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, workload_bypass_warning
 from holon_coherence.commands.unverified_route import (
     UNVERIFIED_LOCAL_ROUTE_PROGRAMS,
@@ -18,8 +23,9 @@ from tests.commands.test_agents import _cli_exit_code, _RunnerSpies
 from tests.commands.test_agy_gateway_route import agy_calls, install_fake_agy
 
 AGY_PROGRAMS = frozenset(("agy", "antigravity"))
-SECRET_ENDPOINT = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
-ENDPOINT_SECRETS = ("user", "hunter2", "tok3n", "frag")
+# why: a refusal names "user name" and "fragment", so each secret is spelled unlike any word of a message.
+SECRET_ENDPOINT = "http://us3r:hunter2@localhost:8081/v1?token=tok3n#fr4g"
+ENDPOINT_SECRETS = ("us3r", "hunter2", "tok3n", "fr4g")
 UNUSABLE_ENDPOINTS = [
     ("http://user:1234#5678@host:8081", ("user", "1234", "5678")),
     ("http://user:12/34@host", ("user:12", "34@")),
@@ -31,9 +37,27 @@ UNUSABLE_ENDPOINTS = [
     ("http://hunter2:99/\ntok3n@host", ("hunter2", "tok3n")),
     ("http://hunter2%tok3n@host:8081", ("hunter2", "tok3n")),
 ]
-UNUSABLE_ENDPOINT_DISPLAYS = [
-    (SECRET_ENDPOINT, "http://localhost:8081", ENDPOINT_SECRETS),
-    *((value, UNREADABLE_ADDRESS, secrets) for value, secrets in UNUSABLE_ENDPOINTS),
+EXPECTED_ENDPOINT_FORMS = (
+    "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
+    "192.168.2.13:8081, http://localhost:11434/v1."
+)
+WITHHELD_PARTS_NOTE = (
+    "The value is shown without any user name, password, path, query or fragment, "
+    "which are not repeated because they may carry a secret.\n"
+)
+UNREADABLE_ENDPOINT_ERROR = (
+    f"Error: --local-llm-base has {UNREADABLE_ADDRESS}, so it is not a usable endpoint.\n{EXPECTED_ENDPOINT_FORMS}"
+)
+UNUSABLE_ENDPOINT_ERRORS = [
+    (
+        SECRET_ENDPOINT,
+        "Error: --local-llm-base 'http://localhost:8081' is not a usable endpoint.\n"
+        f"{WITHHELD_PARTS_NOTE}"
+        "An endpoint takes no user name or password; leave them out.\n"
+        f"{EXPECTED_ENDPOINT_FORMS}",
+        ENDPOINT_SECRETS,
+    ),
+    *((value, UNREADABLE_ENDPOINT_ERROR, secrets) for value, secrets in UNUSABLE_ENDPOINTS),
 ]
 
 
@@ -362,6 +386,33 @@ def test_at_sign_after_the_host_end_reads_ambiguously(value: str, ambiguous: boo
     assert reads_ambiguously(value) is ambiguous
 
 
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        *((value, error) for value, error, _ in UNUSABLE_ENDPOINT_ERRORS),
+        ("localhost:notaport", UNREADABLE_ENDPOINT_ERROR),
+        (
+            "0.0.0.0:8081",
+            f"Error: --local-llm-base '0.0.0.0:8081' is not a usable endpoint.\n{EXPECTED_ENDPOINT_FORMS}",
+        ),
+        (
+            "http://0.0.0.0:8081/v1?token=tok3n",
+            "Error: --local-llm-base 'http://0.0.0.0:8081' is not a usable endpoint.\n"
+            f"{WITHHELD_PARTS_NOTE}{EXPECTED_ENDPOINT_FORMS}",
+        ),
+        (
+            "user@localhost:8081",
+            "Error: --local-llm-base 'localhost:8081' is not a usable endpoint.\n"
+            f"{WITHHELD_PARTS_NOTE}"
+            "An endpoint takes no user name or password; leave them out.\n"
+            f"{EXPECTED_ENDPOINT_FORMS}",
+        ),
+    ],
+)
+def test_unusable_endpoint_error_names_what_is_withheld_and_refused(value: str, error: str) -> None:
+    assert unusable_endpoint_error(value) == error
+
+
 class TestAgentCommandWithUnusableEndpoint:
     @pytest.fixture(autouse=True)
     def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -374,7 +425,7 @@ class TestAgentCommandWithUnusableEndpoint:
 
     @pytest.mark.parametrize("agent_name", ["agy", "claude"])
     @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
-    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_DISPLAYS)
+    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_ERRORS)
     def test_agent_command_with_unusable_endpoint_repeats_no_secret(
         self,
         unusable: tuple[str, str, tuple[str, ...]],
@@ -383,13 +434,13 @@ class TestAgentCommandWithUnusableEndpoint:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        endpoint, shown, secrets = unusable
+        endpoint, error, secrets = unusable
         if from_env:
             monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
         flags = [] if from_env else ["--local-llm-base", endpoint]
         assert _cli_exit_code([agent_name, *flags, "--model", "qwen-x"]) == 1
         captured = capsys.readouterr()
-        assert f"'{shown}' is not a usable endpoint" in captured.err
+        assert f"{error}\n" in captured.err
         for secret in secrets:
             assert secret not in captured.out + captured.err
         assert self.spies.execute.calls == []
@@ -398,8 +449,11 @@ class TestAgentCommandWithUnusableEndpoint:
 @pytest.mark.parametrize(
     "refused",
     [
-        ("host:8081", "host:8081", "host:8081", ()),
-        *((value, UNREADABLE_ADDRESS, "<host:port>", secrets) for value, secrets in UNUSABLE_ENDPOINTS),
+        ("host:8081", "'host:8081'", "host:8081", ()),
+        *(
+            (value, f"declared with {UNREADABLE_ADDRESS}", "<host:port>", secrets)
+            for value, secrets in UNUSABLE_ENDPOINTS
+        ),
     ],
 )
 def test_run_agy_refusal_repeats_no_part_of_an_unusable_endpoint(
@@ -414,7 +468,7 @@ def test_run_agy_refusal_repeats_no_part_of_an_unusable_endpoint(
     monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
     assert _cli_exit_code(["run", "agy"]) == 1
     captured = capsys.readouterr()
-    assert f"the local model server '{shown}' through 'holon-coherence run'" in captured.err
+    assert f"the local model server {shown} through 'holon-coherence run'" in captured.err
     assert f"holon-coherence agy --local-llm-base {advised} --model <id>" in captured.err
     for secret in secrets:
         assert secret not in captured.out + captured.err

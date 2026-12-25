@@ -906,6 +906,60 @@ class TestArgumentErrorsRepeatNoValue:
         assert reason in err
         assert "<value>" not in err
 
+    @pytest.mark.parametrize(
+        ("argv", "shown"),
+        [
+            (
+                ["claude", "--port", SECRET_ENDPOINT],
+                "'holon-coherence claude' cannot read these arguments: claude --port <value>\n",
+            ),
+            (
+                ["claude", f"--port={SECRET_ENDPOINT}"],
+                "'holon-coherence claude' cannot read these arguments: claude <value>\n",
+            ),
+            (["agy", "-p", "hi", "--port", SECRET_ENDPOINT], "arguments: agy -p hi --port <value>\n"),
+            (["run-agent", "--port", SECRET_ENDPOINT, "claude"], "arguments: run-agent --port <value> claude\n"),
+            (["run-agent", "claude", f"--port={SECRET_ENDPOINT}"], "arguments: run-agent claude <value>\n"),
+        ],
+        ids=["claude", "claude-equals", "agy", "run-agent", "run-agent-equals"],
+    )
+    def test_agent_port_error_withholds_a_value_that_may_carry_a_secret(
+        self, argv: list[str], shown: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        launch = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", launch)
+        code, err = self._refused(argv, capsys, ENDPOINT_SECRETS)
+        assert code == 1
+        assert shown in err
+        assert "Each <value> stands for a word that is not repeated because it may carry a secret." in err
+        assert f"Run 'holon-coherence {argv[0]} --help' for the accepted options." in err
+        assert launch.calls == []
+
+    @pytest.mark.parametrize(
+        ("argv", "reason"),
+        [
+            (["claude", "--port", "abc"], "Error: Argument to --port must be an integer, got 'abc'.\n"),
+            (
+                ["claude", "--port", "abc", "-p", "fix the bug"],
+                "Error: Argument to --port must be an integer, got 'abc'.\n",
+            ),
+            (
+                ["agy", "--port", "99999", "-p", SECRET_ENDPOINT],
+                "Error: Port must be between 1 and 65535, got 99999.\n",
+            ),
+            (["run-agent", "claude", "--port"], "Error: Option --port requires an argument.\n"),
+        ],
+        ids=["plain-value", "plain-value-beside-a-prompt", "range-beside-a-secret", "missing-value"],
+    )
+    def test_agent_port_error_that_repeats_no_withheld_word_keeps_the_reason(
+        self, argv: list[str], reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        launch = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.cli.run_agent", launch)
+        code, err = self._refused(argv, capsys, ENDPOINT_SECRETS)
+        assert (code, err) == (1, reason)
+        assert launch.calls == []
+
     def test_unsupported_agent_name_is_withheld(self, capsys: pytest.CaptureFixture[str]) -> None:
         code, err = self._refused(["run-agent", SECRET_ENDPOINT], capsys, ENDPOINT_SECRETS)
         assert code == 1

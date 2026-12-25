@@ -28,6 +28,14 @@ COMMAND_MODULES = (
 __all__ = ["COMMAND_MODULES", "build_parser", "main"]
 
 
+def _withheld_arguments_error(prog: str, shown: Sequence[str]) -> str:
+    return (
+        f"Error: '{prog}' cannot read these arguments: {' '.join(shown)}\n"
+        f"Each {WITHHELD_VALUE} stands for a word that is not repeated because it may carry a secret.\n"
+        f"Run '{prog} --help' for the accepted options."
+    )
+
+
 def build_parser(words: Sequence[str] = ()) -> argparse.ArgumentParser:
     shown = [shown_word(word) for word in words]
 
@@ -36,12 +44,7 @@ def build_parser(words: Sequence[str] = ()) -> argparse.ArgumentParser:
         def error(self, message: str) -> NoReturn:
             if shown == list(words):
                 super().error(message)
-            raise CommandExit(
-                2,
-                f"Error: '{self.prog}' cannot read these arguments: {' '.join(shown)}\n"
-                f"Each {WITHHELD_VALUE} stands for a word that is not repeated because it may carry a secret.\n"
-                f"Run '{self.prog} --help' for the accepted options.",
-            )
+            raise CommandExit(2, _withheld_arguments_error(self.prog, shown))
 
     parser = Parser(
         prog="holon-coherence",
@@ -61,11 +64,23 @@ def _runner_kwargs(flags: RunnerFlags) -> AgentRunOptions:
     return kwargs
 
 
+def _agent_runner_flags(argv: list[str]) -> RunnerFlags:
+    try:
+        return extract_runner_flags(argv[1:])
+    except CommandExit as exc:
+        # why: the flag parser repeats a value in its error, and a word or the value after '=' may carry a secret.
+        withheld = [part for word in argv if shown_word(word) != word for part in (word, word.partition("=")[2])]
+        if not any(part and part in (exc.message or "") for part in withheld):
+            raise
+        shown = [shown_word(word) for word in argv]
+        raise CommandExit(exc.exit_code, _withheld_arguments_error(f"holon-coherence {argv[0]}", shown)) from None
+
+
 def _dispatch_run_agent(argv: list[str]) -> int:
     if not argv[1:]:
         _print_run_agent_help()
         return 1
-    flags = extract_runner_flags(argv[1:])
+    flags = _agent_runner_flags(argv)
     if flags.help_requested:
         if flags.agent_args and flags.agent_args[0] in SUPPORTED_AGENTS:
             _print_agent_help(flags.agent_args[0])
@@ -89,7 +104,7 @@ def _dispatch_run_agent(argv: list[str]) -> int:
 def _dispatch_agent_argv(argv: list[str]) -> int | None:
     first = argv[0]
     if first in SUPPORTED_AGENTS:
-        flags = extract_runner_flags(argv[1:])
+        flags = _agent_runner_flags(argv)
         if flags.help_requested:
             _print_agent_help(first)
             return 0

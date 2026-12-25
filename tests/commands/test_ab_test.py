@@ -437,12 +437,15 @@ class TestWorkloadLocalRoute:
 
     @pytest.mark.parametrize("command", COMMANDS_STARTING_AGY)
     def test_command_starting_agy_warns_once_with_loopback_gateway(
-        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
+        if command == WRAPPER_MISSING_ON_MACOS and shutil.which("timeout", path=os.defpath) is None:
+            pytest.skip("timeout is not installed")
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
         monkeypatch.setenv("AGY_LLM_GATEWAY_URL", LOOPBACK_GATEWAY)
         assert handle_ab_test(_workload_args(command)) == 0
         assert capsys.readouterr().err.count(BYPASS_WARNING) == 1
-        assert [call[0][0] for call in self.run.calls] == [command, command]
+        assert agy_calls(tmp_path) == ["-p hi", "-p hi"]
 
     def test_mixed_case_name_is_refused_with_endpoint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

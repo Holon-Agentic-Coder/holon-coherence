@@ -21,7 +21,7 @@ from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import LocalTarget, decode_declared_servers
 from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
-from tests.commands.test_workload_command import UNUSABLE_ENDPOINT_DISPLAYS, UNUSABLE_ENDPOINTS
+from tests.commands.test_workload_command import UNUSABLE_ENDPOINT_ERRORS, UNUSABLE_ENDPOINTS
 from tests.recorder import Recorder
 
 
@@ -164,7 +164,7 @@ class TestStartCommandRegistrationAndDispatch:
         assert args.port == DEFAULT_PROXY_PORT
 
     @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
-    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_DISPLAYS)
+    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_ERRORS)
     def test_cli_unusable_endpoint_repeats_no_secret(
         self,
         unusable: tuple[str, str, tuple[str, ...]],
@@ -172,7 +172,7 @@ class TestStartCommandRegistrationAndDispatch:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        endpoint, shown, secrets = unusable
+        endpoint, error, secrets = unusable
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
         if from_env:
             monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
@@ -184,7 +184,7 @@ class TestStartCommandRegistrationAndDispatch:
             main(["start", *([] if from_env else ["--local-llm-base", endpoint])])
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert f"'{shown}' is not a usable endpoint" in captured.err
+        assert f"{error}\n" in captured.err
         for secret in secrets:
             assert secret not in captured.out + captured.err
         assert run.calls == []
