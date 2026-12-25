@@ -415,6 +415,12 @@ handles both:
   rewritten. Other RFC1918 hosts, public endpoints and link-local addresses are left untouched, so a genuinely remote
   inference box on the LAN cannot be silently redirected onto the host. The port the proxy itself is published on is
   also never rewritten -- do not run the model server on the proxy port.
+- **Remote servers are dialled where they are**: only a server on this machine (a loopback spelling, together with the
+  host's own addresses declared beside it) is reached through `host.docker.internal`. A declared server elsewhere,
+  such as `10.0.0.7:8080`, is dialled at that address. When the container cannot reach it, the request fails with
+  mitmproxy's 502 page carrying the connect error for that address, and the proxy log says
+  `local server <host>:<port> could not be reached ... the request was not sent to any other server`. A host address
+  declared alone, without its loopback spelling, counts as a remote server.
 - **Verified before it changes anything**: pruning happens only after the proxy container proves it can dial the
   endpoint through the host gateway. If it cannot, `NO_PROXY` is left alone and the CLI prints why -- a working direct
   call is preferred over a broken proxied one. A server bound only to `127.0.0.1` (Ollama's default on Linux) needs
@@ -428,7 +434,19 @@ handles both:
   shell. Two sessions with different local servers can therefore share one proxy, and each reaches its own server
   whatever the order the servers were declared in. A request without a name reaches a server only when exactly one is
   declared; with several, it is refused with status 421. A garbled name, such as one whose port is not plain digits,
-  is refused with status 400.
+  is refused with status 400. `holon-coherence run` and `holon-coherence ab-test` name the server of
+  `HOLON_LOCAL_LLM_BASE` the same way for the agents they know (claude, codex, opencode, pi).
+  - **Answers stay with their server**: the response cache, both its exact and its similarity lookup, keys every
+    entry on the server a request is for (the named server, or the single declared server for an unnamed request), so
+    two sessions with different servers never share a stored answer. Requests without a local server keep their
+    entries as before. Streaming replies are never stored.
+  - **Old proxies are refused**: before the first request of a session with a local endpoint, the command line asks
+    the proxy for `/holon/api/capability`. A proxy that does not list local server names is refused with a message
+    naming the fix, `holon-coherence start --build`, and nothing is started or sent.
+  - **Older comma form**: an allow list such as `localhost:11434,10.0.0.7:11434` declares two servers, and an unnamed
+    request is refused with 421. A recreated proxy joins a bare address into a loopback server only when the list holds
+    both `localhost` and `127.0.0.1` on that port (the form an older proxy wrote) and the address is private; a list
+    you typed that spells all three on one port still reads as one server.
   - **Limits**: an endpoint without a port, and a non-loopback IPv6 endpoint such as `[fd00::5]:8080`, cannot be
     named. Such a session keeps the unprefixed address and works only while its server is the only one declared. A
     loopback IPv6 endpoint (`[::1]:11434`) is named by a bracket-free spelling of the same server
@@ -444,6 +462,9 @@ handles both:
   # or via raw container allow list:
   HOLON_HOST_LOCAL_HOSTS="localhost:11434,127.0.0.1:11434" holon-coherence start
   ```
+  When a proxy is already running on the requested port, `start` with a local endpoint keeps the servers it declares
+  beside the new one and prints `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a
+  local endpoint replaces the running proxy and its servers; stop it first with `holon-coherence stop` if you mean to.
   Nothing prunes `NO_PROXY` for you in this mode, because no runner is launching the agent: your shell's `NO_PROXY` must
   not match the local endpoint (drop `localhost` / `127.0.0.1` from it) or the host client bypasses the proxy entirely.
   Note also that `start --web` publishes the mitmweb inspector on port 8081. When `--local-llm-base` names a port, the

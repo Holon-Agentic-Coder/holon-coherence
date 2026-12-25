@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import enum
 import http.client
+import json
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from holon_coherence.container.docker_probe import is_container_running
+from holon_coherence.proxy_capability import CAPABILITY_PATH
 
+CAPABILITY_PROBE_TIMEOUT_SECONDS = 2.0
 _READINESS_PATHS = ("/holon/api/metrics", "/_holon/metrics")
 _READINESS_NETWORK_ERRORS = (
     urllib.error.URLError,
@@ -67,3 +71,18 @@ def poll_until_ready(port: int, container_name: str, timeout: float, poll_interv
             return True
         time.sleep(poll_interval)
     return False
+
+
+def _read_capability(port: int) -> bytes:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{CAPABILITY_PATH}", headers={"User-Agent": "holon-coherence-capability"}
+    )
+    with _urlopen_no_proxy(req, timeout=CAPABILITY_PROBE_TIMEOUT_SECONDS) as resp:
+        return bytes(resp.read())
+
+
+def fetch_capability(port: int, read_fn: Callable[[int], bytes] = _read_capability) -> object | None:
+    try:
+        return json.loads(read_fn(port).decode("utf-8"))
+    except (*_READINESS_NETWORK_ERRORS, json.JSONDecodeError, UnicodeDecodeError):
+        return None

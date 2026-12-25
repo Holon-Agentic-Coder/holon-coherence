@@ -66,5 +66,8 @@ def store_response(ctx: ResponseContext) -> Outcome:
     # why: telemetry is still computed for streams by the record_metrics steps
     is_non_streaming_response = not ctx.is_sse
     if is_non_streaming_response:
-        ctx.addon.interceptor.intercept_response(ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code)
+        scope = {"server_scope": ctx.server_scope} if ctx.server_scope else {}
+        ctx.addon.interceptor.intercept_response(
+            ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code, **scope
+        )
     return Outcome.CONTINUE

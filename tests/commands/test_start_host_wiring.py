@@ -20,6 +20,7 @@ from holon_coherence.container.docker_probe import container_host_local_spec, ho
 from holon_coherence.container.docker_run_args import docker_host_alias_args, host_local_container_args
 from holon_coherence.container.lifecycle import PORT_RELEASE_TIMEOUT_SECONDS, ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
+from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
 
 _LIFECYCLE = "holon_coherence.container.lifecycle"
@@ -56,6 +57,9 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(subprocess, "run", run)
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is True
 
         docker_cmd = run.calls[2][0][0]
@@ -127,6 +131,9 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(subprocess, "run", run)
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is False
         assert len(stop.calls) == 1
         docker_run_cmd = run.calls[2][0][0]

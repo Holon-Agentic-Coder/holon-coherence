@@ -24,8 +24,10 @@ from holon_coherence.host_local import (
     HOST_LOCAL_ENV_VAR,
     LocalTarget,
     decode_declared_servers,
+    decode_targets,
     encode_declared_servers,
 )
+from holon_coherence.proxy_capability import capability_document
 from holon_coherence.settings import CoherenceSettings
 from tests.recorder import Recorder
 
@@ -496,6 +498,9 @@ class TestProxyLifecycleDelegation:
             return True
 
         monkeypatch.setattr(ProxyLifecycle, "start", fake_start)
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         assert ensure_proxy_running(port=9100, host_local_spec="localhost:8081", container_name="box") is True
         (config,) = captured
         assert (config.port, config.host_local_spec, config.container_name) == (9100, "localhost:8081", "box")
@@ -892,4 +897,18 @@ class TestRecreationKeepsDeclaredServersApart:
         running = "localhost:8080,lanbox:8080"
         servers = _recreated_servers(monkeypatch, tmp_path, running, encode_declared_servers((LLAMA_SERVER,)))
         assert (LocalTarget("lanbox", 8080),) in servers
+        assert len(servers) == 3
+
+    @pytest.mark.parametrize(
+        "running",
+        ["localhost:11434,192.168.5.9:11434", "192.168.5.9:11434,localhost:11434", "localhost:11434,8.8.4.4:11434"],
+        ids=["lan-after-loopback", "lan-before-loopback", "public-ip"],
+    )
+    def test_legacy_comma_list_with_two_servers_stays_two_after_a_host_address_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, running: str
+    ) -> None:
+        monkeypatch.setattr(f"{LIFECYCLE}.detect_host_addresses", Recorder.returning(("10.0.0.5",)))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, encode_declared_servers((LLAMA_SERVER,)))
+        lan = next(target for target in decode_targets(running) if target.host != "localhost")
+        assert (lan,) in servers
         assert len(servers) == 3

@@ -233,3 +233,27 @@ def test_launch_hands_the_route_server_path_to_the_agent_env(
     assert run_agent("claude", [], port=8080, local_llm_base=local_llm_base) == 0
     ((_, kwargs),) = build.calls
     assert kwargs["server_path"] == server_path
+
+
+def _path_dropping_agy_client(gateway_url: str) -> str:
+    parts = urlsplit(gateway_url)
+    return f"{parts.scheme}://{parts.hostname}:{parts.port}"
+
+
+@pytest.mark.parametrize("order", ["a-b", "b-a"])
+def test_agy_client_that_drops_the_path_reaches_the_single_server_or_is_refused(
+    monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    own, other = _plan("localhost:11434"), _plan("127.0.0.1:8081")
+    gateway_url = _session_addresses("agy", "localhost:11434", own)["AGY_LLM_GATEWAY_URL"]
+    assert own.server_path in gateway_url
+    dropped = _path_dropping_agy_client(gateway_url)
+
+    _declare(monkeypatch, own)
+    _assert_reaches("AGY_LLM_GATEWAY_URL", dropped, own)
+
+    _declare(monkeypatch, *((own, other) if order == "a-b" else (other, own)))
+    outcome, ctx = _route_address("AGY_LLM_GATEWAY_URL", dropped)
+    assert outcome is Outcome.HALT
+    assert ctx.flow.response.status_code == 421
+    assert (ctx.flow.request.host, ctx.flow.request.port) == ("127.0.0.1", PROXY_PORT)

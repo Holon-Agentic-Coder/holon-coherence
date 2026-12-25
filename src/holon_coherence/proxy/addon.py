@@ -15,9 +15,10 @@ from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
     resolve_gateway_address,
     rewrite_connection,
-    targets_from_env,
 )
 from holon_coherence.hybrid_cache import HybridCacheStore
+from holon_coherence.local_server_cache_scope import cache_namespace
+from holon_coherence.local_server_groups import targets_on_this_machine
 from holon_coherence.payload_cleaner import CleaningResult, JSONContextCleaner
 from holon_coherence.providers.registry import UNKNOWN_PROVIDER_NAME, detect_provider_name
 from holon_coherence.proxy.metrics import CumulativeMetrics
@@ -89,7 +90,7 @@ class MITMProxyInterceptor:
         return func is not MITMProxyInterceptor.intercept_request
 
     def intercept_request_with_stats(
-        self, endpoint: str, request_json: dict[str, Any]
+        self, endpoint: str, request_json: dict[str, Any], server_scope: str = ""
     ) -> tuple[dict[str, Any], dict[str, Any] | None, CleaningResult | None]:
         if self._has_custom_intercept_request_override():
             cleaned_req, cached_resp = self.intercept_request(endpoint, request_json)
@@ -106,7 +107,9 @@ class MITMProxyInterceptor:
         is_streaming = _is_streaming_request(endpoint, request_json)
         if self.enable_caching and not is_streaming:
             try:
-                cached_response = self.cache_store.get(cleaned_request, provider=provider)
+                cached_response = self.cache_store.get(
+                    cleaned_request, provider=cache_namespace(provider, server_scope)
+                )
                 if cached_response is not None:
                     logger.info("Serving response from local cache for endpoint %s", endpoint)
                     return cleaned_request, cached_response, clean_res
@@ -116,9 +119,9 @@ class MITMProxyInterceptor:
         return cleaned_request, None, clean_res
 
     def intercept_request(
-        self, endpoint: str, request_json: dict[str, Any]
+        self, endpoint: str, request_json: dict[str, Any], server_scope: str = ""
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        cleaned_request, cached_response, _ = self.intercept_request_with_stats(endpoint, request_json)
+        cleaned_request, cached_response, _ = self.intercept_request_with_stats(endpoint, request_json, server_scope)
         return cleaned_request, cached_response
 
     def intercept_response(
@@ -127,6 +130,7 @@ class MITMProxyInterceptor:
         request_json: dict[str, Any],
         response_json: dict[str, Any],
         status_code: int = 200,
+        server_scope: str = "",
     ) -> None:
         if not self.enable_caching:
             return
@@ -145,7 +149,7 @@ class MITMProxyInterceptor:
         provider = self.detect_provider(endpoint, request_json)
         if provider != UNKNOWN_PROVIDER_NAME:
             try:
-                self.cache_store.put(request_json, response_json, provider=provider)
+                self.cache_store.put(request_json, response_json, provider=cache_namespace(provider, server_scope))
             except CACHE_ERRORS:  # why: a cache store failure must not fail the response
                 logger.exception("Cache store put failed for endpoint %s.", endpoint)
 
@@ -194,7 +198,7 @@ class MitmproxyAddon:
     def server_connect(self, data: Any) -> None:
         if not in_container():
             return
-        targets = targets_from_env()
+        targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
         if not targets:
             return
 
@@ -229,6 +233,17 @@ class MitmproxyAddon:
                 "created with --add-host=host.docker.internal:host-gateway (Linux), or bind the model "
                 "server to a non-loopback interface."
             )
+
+    def error(self, flow: Any) -> None:
+        scope = getattr(flow, "holon_server_scope", "")
+        request = getattr(flow, "request", None)
+        if not scope or request is None or getattr(flow, "response", None) is not None:
+            return
+        reason = getattr(getattr(flow, "error", None), "msg", "") or "connection failed"
+        log_telemetry(
+            f"holon: local server {scope} could not be reached at {request.host}:{request.port} ({reason}); "
+            "the request was not sent to any other server"
+        )
 
     def _dump_flow_transaction(self, flow: Any, resp_data: Any, status_code: int = 200, **fields: Any) -> None:
         if not is_wire_logging_enabled():

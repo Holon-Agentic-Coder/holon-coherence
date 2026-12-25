@@ -16,10 +16,12 @@ from holon_coherence.ab_testing.offline_replay import evaluate_offline_ab_run
 from holon_coherence.ab_testing.paired_runs import evaluate_runs
 from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunConfig
 from holon_coherence.ab_testing.trace_loading import load_trace_transactions, load_transactions_from_path
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test_live_replay import (
     run_live_replay_ab_test,
 )
 from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, agy_gateway_bypass_warning
+from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
 from holon_coherence.commands.unverified_route import (
     shell_command_programs,
     unverified_local_route_refusal,
@@ -92,6 +94,10 @@ def run_workload_ab_test(
         base_env = os.environ.copy()
         proxy_env_vars = build_proxy_env(proxy_url)
         base_env.update(proxy_env_vars)
+        if local_llm_base:
+            require_local_server_names(proxy_port)
+            for program in shell_command_programs(command_str):
+                name_local_server(base_env, program, proxy_port, local_llm_base)
 
         print("🚀 Running Variant A (Baseline / Control Workload): Real Traffic Interception...")
         set_proxy_mode("baseline", port=proxy_port, wire_log_dir=baseline_dir)
@@ -241,6 +247,8 @@ def handle_ab_test(args: argparse.Namespace) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error loading trace transactions: {exc}", file=sys.stderr)
         return 1
+    except CommandExit:
+        raise
     except Exception as exc:  # why: CLI top level reports any benchmark failure as exit 1
         print(f"Error during A/B benchmark execution: {exc}", file=sys.stderr)
         return 1

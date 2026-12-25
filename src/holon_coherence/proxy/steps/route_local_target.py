@@ -30,11 +30,11 @@ def _refuse_local_request(ctx: RequestContext, choice: LocalServerChoice) -> Out
     return Outcome.HALT
 
 
-def _forward_to_local_server(ctx: RequestContext, name: ServerName, target: LocalTarget) -> None:
+def _forward_to_local_server(ctx: RequestContext, name: ServerName, target: LocalTarget, on_this_machine: bool) -> None:
     request = ctx.flow.request
     if name.target is not None:
         request.path = name.remaining_path
-    request.host = GATEWAY_HOSTNAME if in_container() else target.host
+    request.host = GATEWAY_HOSTNAME if in_container() and on_this_machine else target.host
     if target.port:
         request.port = target.port
     request.scheme = "http"
@@ -54,7 +54,7 @@ def route_local_target(ctx: RequestContext) -> Outcome:
         return Outcome.CONTINUE
     if choice.target is None:
         return _refuse_local_request(ctx, choice)
-    _forward_to_local_server(ctx, name, choice.target)
+    _forward_to_local_server(ctx, name, choice.target, choice.on_this_machine)
     return Outcome.CONTINUE
 
 

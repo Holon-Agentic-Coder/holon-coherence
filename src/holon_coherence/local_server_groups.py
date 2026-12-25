@@ -14,7 +14,13 @@ from holon_coherence.host_local import (
     parse_local_target,
 )
 
-__all__ = ["LOCAL_SERVER_PATH_PREFIX", "join_declared_specs", "parse_server_name", "server_name_prefix"]
+__all__ = [
+    "LOCAL_SERVER_PATH_PREFIX",
+    "join_declared_specs",
+    "parse_server_name",
+    "server_name_prefix",
+    "targets_on_this_machine",
+]
 
 LOCAL_SERVER_PATH_PREFIX = "/holon-local/"
 
@@ -37,37 +43,51 @@ def server_name_prefix(target: LocalTarget) -> str | None:
     return f"{LOCAL_SERVER_PATH_PREFIX}{target.canonical}"
 
 
-def _is_ip_literal(host: str) -> bool:
+# why: a declared loopback server carries its host addresses in its group, so a group without loopback is remote
+def targets_on_this_machine(spec: str | None) -> tuple[LocalTarget, ...]:
+    servers = decode_declared_servers(spec)
+    return tuple(target for group in servers if any(is_loopback_host(t.host) for t in group) for target in group)
+
+
+def _is_private_ip(host: str) -> bool:
     try:
-        ipaddress.ip_address(host)
+        return ipaddress.ip_address(host).is_private
     except ValueError:
         return False
-    return True
+
+
+# why: an old proxy wrote a port's whole loopback class beside its private host addresses; a user list does not
+def _is_former_host_address(
+    group: tuple[LocalTarget, ...], whole_loopback_ports: set[int | None], host_addresses: tuple[str, ...]
+) -> bool:
+    (target, *rest) = group
+    return (
+        not rest
+        and target.port in whole_loopback_ports
+        and _is_private_ip(target.host)
+        and not is_loopback_host(target.host)
+        and target.host not in host_addresses
+    )
+
+
+def _whole_loopback_ports(groups: tuple[tuple[LocalTarget, ...], ...]) -> set[int | None]:
+    spelled = {(t.host, t.port) for group in groups for t in group}
+    return {port for host, port in spelled if host == "localhost" and ("127.0.0.1", port) in spelled}
+
+
+def _with_former_addresses(group: tuple[LocalTarget, ...], former: list[LocalTarget]) -> tuple[LocalTarget, ...]:
+    joined = (t for t in former if any(s.port == t.port and is_loopback_host(s.host) for s in group))
+    return (*group, *joined)
 
 
 def _regrouped_servers(spec: str, host_addresses: tuple[str, ...]) -> tuple[tuple[LocalTarget, ...], ...]:
     groups = decode_declared_servers(spec, host_addresses)
     if not spec or DECLARATION_END in spec:
         return groups
-    loopback_ports = {t.port for group in groups for t in group if is_loopback_host(t.host)}
-
-    # why: legacy specs got a bare IP on a loopback port only from host addresses, so a lost one is that server
-    def is_former_host_address(group: tuple[LocalTarget, ...]) -> bool:
-        (target, *rest) = group
-        return (
-            not rest
-            and target.port in loopback_ports
-            and _is_ip_literal(target.host)
-            and not is_loopback_host(target.host)
-            and target.host not in host_addresses
-        )
-
-    former = [group[0] for group in groups if is_former_host_address(group)]
-    return tuple(
-        (*group, *(t for t in former if any(s.port == t.port and is_loopback_host(s.host) for s in group)))
-        for group in groups
-        if not is_former_host_address(group)
-    )
+    whole_loopback_ports = _whole_loopback_ports(groups)
+    former = [g[0] for g in groups if _is_former_host_address(g, whole_loopback_ports, host_addresses)]
+    kept = (g for g in groups if not _is_former_host_address(g, whole_loopback_ports, host_addresses))
+    return tuple(_with_former_addresses(group, former) for group in kept)
 
 
 def join_declared_specs(running_spec: str, declared_spec: str, host_addresses: Callable[[], tuple[str, ...]]) -> str:

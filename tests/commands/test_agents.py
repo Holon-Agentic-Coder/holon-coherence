@@ -29,6 +29,7 @@ from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
 from holon_coherence.commands.start import ensure_proxy_running
 from holon_coherence.host_local import LocalTarget
+from holon_coherence.proxy_capability import capability_document
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 from tests.commands.test_agy_gateway_route import (
     EXPECTED_GATEWAY_ENV,
@@ -875,6 +876,9 @@ class TestAgyGatewayRouteRun:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         host = _fake_host(monkeypatch)
         ensure_proxy_running(port=8080, host_local_spec=_local_route_spec())
         assert len(_docker_run_cmds(host)) == 1
@@ -986,3 +990,45 @@ class TestAgyGatewayBypassWarning:
         assert "route refused" in err
         assert _BYPASS_FRAGMENT not in err
         assert spies.execute.calls == []
+
+
+class TestLocalServerNamesHandshake:
+    HANDSHAKE = "holon_coherence.commands.local_server_handshake.fetch_capability"
+
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+
+    @pytest.mark.parametrize("agent", ["claude", "codex"])
+    def test_older_proxy_is_refused_before_the_agent_starts(self, monkeypatch: pytest.MonkeyPatch, agent: str) -> None:
+        _fake_host(monkeypatch)
+        execute = Recorder.returning(0)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
+        monkeypatch.setattr(self.HANDSHAKE, lambda _port: None)
+        with pytest.raises(CommandExit) as exc_info:
+            run_agent(agent, ["-p", "x"], port=8080, local_llm_base="localhost:8081")
+        assert "holon-coherence start --build" in (exc_info.value.message or "")
+        assert execute.calls == []
+
+    def test_newer_proxy_lets_the_agent_start_with_its_named_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _fake_host(monkeypatch)
+        execute = Recorder.returning(0)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
+        probe = Recorder.returning(capability_document())
+        monkeypatch.setattr(self.HANDSHAKE, probe)
+        assert run_agent("claude", ["-p", "x"], port=8080, local_llm_base="localhost:8081") == 0
+        assert probe.calls == [((8080,), {})]
+        (_, env), _ = execute.calls[0]
+        assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8080/holon-local/localhost:8081"
+
+    def test_without_a_local_endpoint_the_proxy_is_not_asked(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _fake_host(monkeypatch)
+        execute = Recorder.returning(0)
+        monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
+        probe = Recorder.returning(None)
+        monkeypatch.setattr(self.HANDSHAKE, probe)
+        assert run_agent("claude", ["-p", "x"], port=8080) == 0
+        assert probe.calls == []
+        assert len(execute.calls) == 1

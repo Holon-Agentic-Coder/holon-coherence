@@ -8,7 +8,9 @@ from typing import NoReturn
 import pytest
 
 from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunConfig
+from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test import handle, handle_ab_test, register, run_workload_ab_test
+from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
 
 
@@ -193,6 +195,9 @@ class TestWorkloadLocalRoute:
             total_turns=1, token_reduction_pct=20.0, passed_threshold=True, semantic_parity_verified=True
         )
         monkeypatch.setattr("holon_coherence.commands.ab_test.evaluate_runs", lambda *a, **k: scorecard)
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
 
     @pytest.mark.parametrize(
         "command",
@@ -224,6 +229,44 @@ class TestWorkloadLocalRoute:
         assert "Nothing was started and nothing was sent." in err
         assert self.set_mode.calls == []
         assert self.run.calls == []
+
+    @pytest.mark.parametrize(
+        ("command", "variable", "expected"),
+        [
+            ("claude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
+            ("cd /tmp && codex exec hi", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "preset", ["", "http://127.0.0.1:8080/holon-local/127.0.0.1:9999"], ids=["clean", "hostile"]
+    )
+    def test_declared_endpoint_names_the_server_in_both_arms(
+        self, monkeypatch: pytest.MonkeyPatch, command: str, variable: str, expected: str, preset: str
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        if preset:
+            monkeypatch.setenv(variable, preset)
+        assert handle_ab_test(_workload_args(command)) == 0
+        assert [call[1]["env"][variable] for call in self.run.calls] == [expected, expected]
+
+    def test_older_proxy_is_refused_before_either_arm(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: None)
+        with pytest.raises(CommandExit) as exc_info:
+            handle_ab_test(_workload_args("claude -p hi"))
+        assert "holon-coherence start --build" in (exc_info.value.message or "")
+        assert self.set_mode.calls == []
+        assert self.run.calls == []
+
+    def test_without_endpoint_the_proxy_is_not_asked_and_env_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+        probe = Recorder.returning(None)
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.fetch_capability", probe)
+        assert handle_ab_test(_workload_args("claude -p hi")) == 0
+        assert probe.calls == []
+        assert all("ANTHROPIC_BASE_URL" not in call[1]["env"] for call in self.run.calls)
 
     def test_declared_endpoint_allows_agy_as_an_argument(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")

@@ -18,6 +18,7 @@ from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.steps.base import RequestContext, RequestInterceptor
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol
 from holon_coherence.proxy.wire_log import flush_wire_logs
+from holon_coherence.proxy_capability import capability_document
 from tests.proxy.test_addon_pipeline_parity import ParityFlow, ParityRequest, ParityResponse
 from tests.recorder import Recorder
 
@@ -102,6 +103,9 @@ def _fake_host(monkeypatch: pytest.MonkeyPatch, running_model: str | None = None
     monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
     monkeypatch.setattr(f"{AGENTS}.execute_interactive_process", Recorder.returning(0))
     monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(
+        "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+    )
     return _Host(run=run, stop=stop)
 
 

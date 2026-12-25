@@ -436,3 +436,106 @@ def test_server_name_prefix_is_read_back_as_the_same_server(target: LocalTarget)
 @pytest.mark.parametrize("target", [LocalTarget("localhost"), LocalTarget("0.0.0.0", 8080)], ids=str)
 def test_server_name_prefix_refuses_a_server_that_cannot_be_named(target: LocalTarget) -> None:
     assert server_name_prefix(target) is None
+
+
+def _in_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: True)
+
+
+def test_named_loopback_server_in_container_is_dialled_through_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    _in_container(monkeypatch)
+    _declare(monkeypatch, LAN, OLLAMA)
+    _, ctx = _route(_named(OLLAMA))
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
+
+
+@pytest.mark.parametrize("declared", [(LAN,), (LAN, OLLAMA), (OLLAMA, LAN), (LocalTarget("localhost", 8080), LAN)])
+def test_named_remote_server_in_container_is_dialled_at_its_declared_address(
+    monkeypatch: pytest.MonkeyPatch, declared: tuple[LocalTarget, ...]
+) -> None:
+    _in_container(monkeypatch)
+    _declare(monkeypatch, *declared)
+    outcome, ctx = _route(_named(LAN))
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == ("10.0.0.7", 8080, "http")
+
+
+def test_unnamed_request_with_a_single_remote_server_in_container_is_dialled_at_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _in_container(monkeypatch)
+    _declare(monkeypatch, LAN)
+    _, ctx = _route(CHAT_PATH)
+    assert _dialled(ctx) == ("10.0.0.7", 8080, "http")
+
+
+def test_choice_says_whether_the_server_is_on_this_machine() -> None:
+    servers = (_declaration(OLLAMA), _declaration(LAN))
+    assert choose_local_server(read_server_name(_named(LocalTarget(HOST_ADDRESS, 11434))), servers).on_this_machine
+    assert not choose_local_server(read_server_name(_named(LAN)), servers).on_this_machine
+    assert not choose_local_server(ServerName(None, CHAT_PATH), (_declaration(LAN),)).on_this_machine
+
+
+class _ConnectData:
+    def __init__(self, host: str, port: int) -> None:
+        self.server = SimpleNamespace(address=(host, port), error=None)
+
+
+def test_connection_to_a_remote_server_is_not_redirected_to_the_host_gateway(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "172.17.0.1")
+    _declare(monkeypatch, OLLAMA, LAN)
+    remote, loopback = _ConnectData("10.0.0.7", 8080), _ConnectData("localhost", 11434)
+    addon.server_connect(remote)
+    addon.server_connect(loopback)
+    assert remote.server.address == ("10.0.0.7", 8080)
+    assert loopback.server.address == ("172.17.0.1", 11434)
+
+
+def test_unreachable_remote_server_fails_with_an_error_naming_it(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _in_container(monkeypatch)
+    logged: list[str] = []
+    monkeypatch.setattr("holon_coherence.proxy.addon.log_telemetry", logged.append)
+    _declare(monkeypatch, OLLAMA, LAN)
+    outcome, ctx = _prelude(addon, _StubRequest(_named(LAN)))
+    assert outcome is Outcome.CONTINUE
+    ctx.flow.error = SimpleNamespace(msg="Connect call failed ('10.0.0.7', 8080)")
+    addon.error(ctx.flow)
+    assert len(logged) == 1
+    assert "local server 10.0.0.7:8080 could not be reached at 10.0.0.7:8080" in logged[0]
+    assert "not sent to any other server" in logged[0]
+    assert _dialled(ctx) == ("10.0.0.7", 8080, "http")
+
+
+def test_error_of_a_request_without_a_local_server_is_not_reported(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr("holon_coherence.proxy.addon.log_telemetry", logged.append)
+    _, ctx = _prelude(addon, _StubRequest(CHAT_PATH, host="api.openai.com", port=443))
+    ctx.flow.error = SimpleNamespace(msg="Connect call failed")
+    addon.error(ctx.flow)
+    assert logged == []
+
+
+@pytest.mark.parametrize("spec", ["localhost:11434,10.0.0.7:11434", "localhost:11434,10.0.0.7:8080"])
+def test_legacy_comma_list_with_two_servers_refuses_an_unnamed_request(
+    monkeypatch: pytest.MonkeyPatch, spec: str
+) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
+    outcome, ctx = _route(CHAT_PATH)
+    message = _assert_refused(outcome, ctx, 421)
+    assert "2 local servers are declared" in message
+
+
+def test_legacy_comma_list_with_two_servers_reaches_each_named_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434,10.0.0.7:11434")
+    _, local = _route(_named(OLLAMA))
+    _, lan = _route(_named(LocalTarget("10.0.0.7", 11434)))
+    assert _dialled(local) == ("localhost", 11434, "http")
+    assert _dialled(lan) == ("10.0.0.7", 11434, "http")

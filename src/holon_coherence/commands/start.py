@@ -11,9 +11,15 @@ from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
 )
+from holon_coherence.commands.local_server_handshake import require_local_server_names
 from holon_coherence.commands.runner import merge_no_proxy_values
 from holon_coherence.commands.web_token import resolve_web_password, save_web_token
-from holon_coherence.container.docker_probe import get_container_name, is_port_in_use
+from holon_coherence.container.docker_probe import (
+    container_host_local_spec,
+    get_container_name,
+    host_local_covered,
+    is_port_in_use,
+)
 from holon_coherence.container.docker_run_args import DEFAULT_IMAGE, DEFAULT_WEB_PORT, ProxyLifecycleConfig
 from holon_coherence.container.lifecycle import (
     PROXY_READY_TIMEOUT_SECONDS,
@@ -31,6 +37,7 @@ from holon_coherence.host_local import (
     parse_local_target,
     plan_no_proxy_pruning,
 )
+from holon_coherence.local_server_groups import join_declared_specs
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 TRUTHY_WEB_ENV_VALUES = ("1", "true", "yes", "on")
@@ -111,7 +118,10 @@ def ensure_proxy_running(
         container_name=container_name,
         world_accessible_mounts=False,
     )
-    return ProxyLifecycle(config).start()
+    container_started = ProxyLifecycle(config).start()
+    if host_local_spec:
+        require_local_server_names(port)
+    return container_started
 
 
 def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLlmRoute | None]:
@@ -198,11 +208,28 @@ def _dispatch_proxy_lifecycle(lifecycle: ProxyLifecycle) -> None:
     lifecycle.launch()
 
 
+def _keep_running_servers(container_name: str, declared_spec: str) -> str:
+    running_spec = container_host_local_spec(container_name)
+    if host_local_covered(running_spec, declared_spec):
+        return declared_spec
+    kept = ", ".join(group[0].canonical for group in decode_declared_servers(running_spec))
+    print(
+        f"♻️  Keeping the local server(s) declared by the running proxy: {kept}. "
+        "Stop it first with `holon-coherence stop` to drop them."
+    )
+    return join_declared_specs(running_spec, declared_spec, detect_host_addresses)
+
+
 def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str) -> None:
     require_docker_daemon()
+    container_name = getattr(args, "name", None) or get_container_name()
+    port = _resolve_start_proxy_port(args.port)
+    # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
+    if port != args.port and host_local_spec:
+        host_local_spec = _keep_running_servers(container_name, host_local_spec)
     config = ProxyLifecycleConfig(
-        port=_resolve_start_proxy_port(args.port),
-        container_name=getattr(args, "name", None) or get_container_name(),
+        port=port,
+        container_name=container_name,
         image=args.image,
         host_local_spec=host_local_spec,
         passive=getattr(args, "passive", False),

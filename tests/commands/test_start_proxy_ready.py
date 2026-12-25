@@ -12,6 +12,9 @@ import pytest
 from holon_coherence.commands.start import (
     wait_for_proxy_ready,
 )
+from holon_coherence.container import proxy_readiness
+from holon_coherence.container.proxy_readiness import fetch_capability
+from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
 
 
@@ -216,3 +219,51 @@ class TestWaitForProxyReady:
         assert len(attempts) == 3
         assert len(fake_time.sleep_calls) == 2
         assert len(fake_time.time_calls) == 0
+
+
+def test_capability_probe_returns_the_document_of_a_newer_proxy() -> None:
+    read = Recorder.returning(b'{"contract_version": 1, "features": ["local-server-names"]}')
+    assert fetch_capability(8080, read_fn=read) == capability_document()
+    assert read.calls == [((8080,), {})]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        urllib.error.HTTPError(
+            "http://127.0.0.1:8080/holon/api/capability", 404, "Not Found", email.message.Message(), None
+        ),
+        TimeoutError("timed out"),
+        ConnectionRefusedError(),
+        urllib.error.URLError("refused"),
+    ],
+    ids=["404", "hanging-probe", "refused", "url-error"],
+)
+def test_capability_probe_of_an_older_or_absent_proxy_is_none(answer: BaseException) -> None:
+    assert fetch_capability(8080, read_fn=_Raising(answer)) is None
+
+
+@pytest.mark.parametrize(
+    "body", [b"<html>404 page not found</html>", b"\xff\xfe", b""], ids=["html", "binary", "empty"]
+)
+def test_capability_probe_of_a_non_json_answer_is_none(body: bytes) -> None:
+    assert fetch_capability(8080, read_fn=Recorder.returning(body)) is None
+
+
+def test_capability_probe_reads_the_capability_path_without_a_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Answer:
+        def __enter__(self) -> _Answer:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"features": ["local-server-names"]}'
+
+    urlopen = Recorder.returning(_Answer())
+    monkeypatch.setattr(proxy_readiness, "_urlopen_no_proxy", urlopen)
+    assert proxy_readiness.fetch_capability(9191) == {"features": ["local-server-names"]}
+    (request,), kwargs = urlopen.calls[0]
+    assert request.full_url == "http://127.0.0.1:9191/holon/api/capability"
+    assert kwargs == {"timeout": proxy_readiness.CAPABILITY_PROBE_TIMEOUT_SECONDS}

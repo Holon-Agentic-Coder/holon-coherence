@@ -39,7 +39,7 @@ class RequestInterceptor(Protocol):
     def detect_provider(self, url_or_path: str, payload: dict[str, Any] | None = None) -> str: ...
 
     def intercept_request_with_stats(
-        self, endpoint: str, request_json: dict[str, Any]
+        self, endpoint: str, request_json: dict[str, Any], server_scope: str = ""
     ) -> tuple[dict[str, Any], dict[str, Any] | None, CleaningResult | None]: ...
 
     def intercept_request(
@@ -52,6 +52,7 @@ class RequestInterceptor(Protocol):
         request_json: dict[str, Any],
         response_json: dict[str, Any],
         status_code: int = 200,
+        server_scope: str = "",
     ) -> None: ...
 
 
@@ -106,6 +107,7 @@ class RequestContext(_FlowContext):
     is_local: bool = False
     cached_resp: Any = None
     clean_res: Any = None
+    server_scope: str = ""
 
     @classmethod
     def from_flow(cls, addon: ProxyAddon, flow: Any) -> RequestContext:
@@ -125,6 +127,7 @@ class ResponseContext(_FlowContext):
     is_sse: bool = False
     elapsed_ms: float = 0.0
     telemetry: Any = None
+    server_scope: str = ""
 
     @classmethod
     def from_flow(cls, addon: ProxyAddon, flow: Any) -> ResponseContext | None:
@@ -135,7 +138,10 @@ class ResponseContext(_FlowContext):
         provider = getattr(flow, "provider", "unknown")
         if provider == "unknown" or getattr(flow, "is_cached", False):
             return None
-        return cls(addon=addon, flow=flow, url=url, status_code=status_code, provider=provider)
+        server_scope = getattr(flow, "holon_server_scope", "")
+        return cls(
+            addon=addon, flow=flow, url=url, status_code=status_code, provider=provider, server_scope=server_scope
+        )
 
 
 StepMode = Literal["always", "active", "passive"]

@@ -13,6 +13,7 @@ from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
+from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
 from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.host_local import parse_no_proxy
@@ -160,7 +161,9 @@ def handle_run(
 
     env = os.environ.copy()
     env.update(env_builder(args.proxy_url, args.ca_cert))
-
+    if settings.local_llm_base:
+        require_local_server_names(proxy_port)
+        name_local_server(env, raw_cmd[0], proxy_port, settings.local_llm_base)
     return exec_proc(raw_cmd, env)
 
 
