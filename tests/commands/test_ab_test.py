@@ -11,6 +11,7 @@ from typing import NoReturn
 import pytest
 
 from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunConfig
+from holon_coherence.cli import main
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test import handle, handle_ab_test, register, run_workload_ab_test
 from holon_coherence.proxy_capability import capability_document
@@ -73,6 +74,23 @@ def test_register_ab_test() -> None:
     assert args.json is True
     assert args.handler == handle
     assert args.propagates_exit is True
+
+
+@pytest.mark.parametrize("flag", ["--local-llm-base", "--local-llm-endpoint", "--local-llm", "--lo"])
+@pytest.mark.parametrize("joined", [False, True], ids=["two-words", "equals"])
+@pytest.mark.parametrize("command", [["ab-test", "-c", "echo hi"], ["run"]], ids=["ab-test", "run"])
+def test_endpoint_flag_is_refused_without_repeating_its_value(
+    command: list[str], joined: bool, flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    words = [f"{flag}={SECRET_ENDPOINT}"] if joined else [flag, SECRET_ENDPOINT]
+    with pytest.raises(SystemExit) as exc_info:
+        main([*command, *words])
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert f"does not take {flag}." in captured.err
+    assert "HOLON_LOCAL_LLM_BASE" in captured.err
+    for secret in ENDPOINT_SECRETS:
+        assert secret not in captured.out + captured.err
 
 
 def test_handle_ab_test_no_arguments(capsys: pytest.CaptureFixture[str]) -> None:
@@ -271,6 +289,17 @@ class TestWorkloadLocalRoute:
             ("claude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
             ("true\n# step 2\nclaude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
             ("echo $(true)#x; claude", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
+            *(
+                (command, "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081")
+                for command in (
+                    'x="$(echo "see #12")"; claude -p "$x"',
+                    'claude -p "$(printf "don\'t stop")"',
+                    "l=${l%% #*}; claude -p hi",
+                    'x="$(echo "a # b")"; claude -p hi',
+                    "x=${x:-a # b}; claude -p hi",
+                    "cat <<EOF\nit's\nEOF\nclaude -p hi",
+                )
+            ),
             ("cd /tmp && codex exec hi", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
         ],
     )
@@ -424,7 +453,16 @@ class TestWorkloadLocalRoute:
         assert [call[0][0] for call in self.run.calls] == ["echo 'x", "echo 'x"]
 
     @pytest.mark.parametrize(
-        "command", ["echo hi # don't", "echo hi \\\n# don't", "cut -d$'\\t' -f1", "echo agyle", "echo a#b"]
+        "command",
+        [
+            "echo hi # don't",
+            "echo hi \\\n# don't",
+            "cut -d$'\\t' -f1",
+            "echo agyle",
+            "echo a#b",
+            "cat <<EOF\nit's\nEOF",
+            'echo "$(echo "it\'s")"',
+        ],
     )
     def test_command_not_naming_agy_runs_in_both_arms_with_endpoint(
         self, command: str, monkeypatch: pytest.MonkeyPatch

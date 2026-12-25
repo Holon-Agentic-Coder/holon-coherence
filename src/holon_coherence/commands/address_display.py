@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import argparse
 import ipaddress
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
+
+from holon_coherence.command_errors import CommandExit
 
 UNREADABLE_ADDRESS = "a value that cannot be read as an address"
 _HOST_NAME = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?")
@@ -59,3 +64,27 @@ def displayable_endpoint(value: str) -> str:
         return value
     address = displayable_address(value)
     return address if "://" in value else address.removeprefix("http://")
+
+
+class _EndpointFlagRefusal(argparse.Action):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: str | Sequence[Any] | None,
+        option_string: str | None = None,
+    ) -> NoReturn:
+        raise CommandExit(
+            1,
+            f"Error: '{parser.prog}' does not take {option_string}.\n"
+            "Nothing was started and nothing was sent.\n"
+            "Declare the local model server with HOLON_LOCAL_LLM_BASE=<host:port> instead.",
+        )
+
+
+def refuse_endpoint_flags(parser: argparse.ArgumentParser) -> None:
+    # why: argparse repeats the raw value of a shortened flag that fits more than one spelling.
+    spellings = {
+        flag[:end] for flag in ("--local-llm-base", "--local-llm-endpoint") for end in range(len("--lo"), len(flag) + 1)
+    }
+    parser.add_argument(*sorted(spellings), nargs="?", action=_EndpointFlagRefusal, help=argparse.SUPPRESS)

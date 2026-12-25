@@ -826,6 +826,15 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         assert builder.calls == []
         assert execute.calls == []
 
+    def test_local_llm_base_flag_after_the_command_belongs_to_the_command(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, execute = self._install_cli_spies(monkeypatch)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "mytool", "--local-llm-base", "localhost:8081"])
+        assert exc_info.value.code == 0
+        assert [call[0][0] for call in execute.calls] == [["mytool", "--local-llm-base", "localhost:8081"]]
+
     def test_agy_without_declared_endpoint_runs_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         builder = Recorder.returning({})
         execute = Recorder.returning(0)

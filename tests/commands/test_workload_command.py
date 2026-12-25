@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint
-from holon_coherence.commands.workload_command import named_program, text_without_comments
+from holon_coherence.commands.unverified_route import named_program, shell_command_programs
+from holon_coherence.commands.workload_command import text_without_comments
 from tests.commands.test_agents import _cli_exit_code, _RunnerSpies
 
 AGY_PROGRAMS = frozenset(("agy", "antigravity"))
@@ -175,10 +176,53 @@ def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) 
         'echo "it\'s"',
         "cut -d$'\\t' -f1",
         "grep 'a$' b 'c\\0d'",
+        "l=${l%%#*}; claude",
+        "cat <<<EOF; claude",
+        "echo $((1 << 2)); claude",
     ],
 )
 def test_text_without_a_comment_is_kept(command: str) -> None:
     assert text_without_comments(command) == command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'x="$(echo "see #12")"; claude -p "$x"',
+        'claude -p "$(printf "don\'t stop")"',
+        'x="$(echo "a # b")"; claude -p hi',
+        'x="`echo \\"it\'s # b\\"`"; claude -p hi',
+        'x="`echo "it\'s # b"`"; claude -p hi',
+        'echo "$(echo hi # it\'s\n)"; claude -p hi',
+        'x="$(echo "$(echo "it\'s # b")")"; claude -p hi',
+        "l=${l%% #*}; claude -p hi",
+        "l=${x:-a # b}; claude -p hi",
+        "FOO=${x:-a # b} claude -p hi",
+        'l="${x:-a # b}"; claude -p hi',
+        'l="${x:-it\'s # b}"; claude -p hi',
+        'l="${x:-"it\'s } # b"}"; claude -p hi',
+        'l="${x%\'"\'}"; claude -p hi',
+        "l=\"${x[0]%'}'}\"; claude -p hi",
+        "l=${x:-`echo it\\'s`}; claude -p hi",
+        'l=${x:-$(echo "it\'s")}; claude -p hi',
+        'FOO="$(date) x" claude -p hi',
+        'echo "$(claude -p hi)"',
+        'echo "`claude -p hi`"',
+        "cat <<EOF\nit's # b\nEOF\nclaude -p hi",
+        "cat <<'EOF' # it's\nit's \\\nEOF\nclaude -p hi",
+        "cat <<EOF\nit's \\\nEOF\nEOF\nclaude -p hi",
+        "cat <<-EOF\n\tit's\n\tEOF\nclaude -p hi",
+        "cat <<\\A <<B\nit's\nA\n\"\nB\nclaude -p hi",
+        "claude -p \"$(cat <<'EOF'\nit's\nEOF\n)\"",
+        "sh <<'EOF'\nclaude -p \"it's\"\nEOF",
+        "cat <<EOF\nit's $(claude -p hi)\nEOF",
+        "echo $((1 << 2))\nclaude -p hi",
+        "((x<<2))\nclaude -p hi",
+    ],
+)
+def test_program_beside_nested_quoting_is_found(command: str) -> None:
+    assert text_without_comments(command) is not None
+    assert "claude" in shell_command_programs(command)
 
 
 @pytest.mark.parametrize(
@@ -190,6 +234,10 @@ def test_text_without_a_comment_is_kept(command: str) -> None:
         "$'\\x61gy'",
         "$'\\141gy'",
         "echo $(true)#x; $'\\x61gy'",
+        'echo "$(echo hi"',
+        'echo "${x"',
+        'echo "`echo \'x`"',
+        "echo ${x:-$'\\x61gy'}",
         "echo '" + "a\\" * 5000,
     ],
     ids=[
@@ -199,6 +247,10 @@ def test_text_without_a_comment_is_kept(command: str) -> None:
         "hex",
         "octal",
         "hex-after-inner-hash",
+        "unclosed-substitution-in-quotes",
+        "unclosed-brace-in-quotes",
+        "single-quote-in-quoted-backticks",
+        "hex-in-brace",
         "long-unclosed-quote",
     ],
 )

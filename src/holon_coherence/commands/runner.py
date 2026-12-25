@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from holon_coherence.ca_generator import HOLON_ROOT_CA_CERT_FILENAME, MITMPROXY_CA_CERT_FILENAME
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.address_display import refuse_endpoint_flags
 from holon_coherence.commands.ca import CA_ENV_VARS, get_or_create_merged_ca_bundle
 from holon_coherence.commands.gateway_bypass_warning import agy_gateway_bypass_warning
 from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
@@ -186,6 +187,7 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
         default=os.path.expanduser(os.path.join("~/.holon/proxy-ca", MITMPROXY_CA_CERT_FILENAME)),
         help="Path to CA certificate PEM",
     )
+    refuse_endpoint_flags(run_parser)
     run_parser.add_argument("cmd", nargs=argparse.REMAINDER, help="Command and arguments to execute")
     run_parser.set_defaults(handler=handle, propagates_exit=True)
     return run_parser

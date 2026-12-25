@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 
 from holon_coherence.commands.address_display import displayable_endpoint, split_user_address
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, AgentProfile
-from holon_coherence.commands.workload_command import named_program, text_without_comments
+from holon_coherence.commands.workload_command import QUOTING, text_without_comments
 
 UNVERIFIED_LOCAL_ROUTE_PROFILES: tuple[AgentProfile, ...] = tuple(
     profile for profile in AGENT_PROFILES.values() if not profile.verifies_local_route
@@ -31,6 +31,18 @@ _PUNCTUATION_CHARS = frozenset(";&|()<>")
 _OPERATOR = re.compile(r"&>>|&>|;;&|;;|;&|&&|\|\||\|&|<<<|<<-|<<|>>|<&|>&|<>|>\||[;&|()<>]")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
+_JOINED_LINE = "\0"
+# why: a lone surrogate is never read from a command line or decoded from an escape, so it cannot be mistaken for text.
+_CONTROL_LETTER = "\ud800"
+# why: printf %b reads '\0' and three more octal digits, while a printf format and $'...' stop after three in all.
+_ESCAPES = tuple(
+    re.compile(
+        rf"""\\(?:(?P<control>[abfnrtv])|c.|(?P<octal>{octal})"""
+        r"""|(?P<byte>x\{[0-9A-Fa-f]+|x[0-9A-Fa-f]{1,2})\}?|(?P<unicode>u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}))""",
+        re.DOTALL,
+    )
+    for octal in ("0?[0-7]{1,3}", "[0-7]{1,3}")
+)
 
 
 def _shell_words(command: str) -> list[str]:
@@ -90,6 +102,32 @@ def unverified_workload_program(command: str) -> str | None:
     for program in shell_command_programs(command):
         if os.path.basename(program) in UNVERIFIED_LOCAL_ROUTE_PROGRAMS:
             return os.path.basename(program)
+    return None
+
+
+def _escaped_character(escape: re.Match[str]) -> str:
+    if escape["control"]:
+        return _CONTROL_LETTER + escape["control"]
+    code = ord(" ")
+    if escape["octal"]:
+        code = int(escape["octal"], 8) & 0xFF
+    elif escape["byte"]:
+        code = int(escape["byte"][1:].lstrip("{"), 16) & 0xFF
+    elif escape["unicode"]:
+        code = int(escape["unicode"][1:], 16)
+    return chr(code) if code < 128 else " "
+
+
+def named_program(command: str, programs: Collection[str]) -> str | None:
+    letters_between = f"{_JOINED_LINE}*{_CONTROL_LETTER}?"
+    spellings = "|".join(letters_between.join(program) for program in sorted(programs))
+    # why: each '\n' or '\a' may be a control character, which ends a word, or the plain letter in a second shell.
+    word_start = rf"(?:(?<![\w{_CONTROL_LETTER}])|(?<={_CONTROL_LETTER}\w)){_CONTROL_LETTER}?"
+    named = re.compile(rf"{word_start}(?P<program>{spellings})(?!\w)", re.IGNORECASE)
+    joined = command.replace("\\\n", _JOINED_LINE)
+    for reading in (joined, *(escape.sub(_escaped_character, joined) for escape in _ESCAPES)):
+        if match := named.search(QUOTING.sub("", reading)):
+            return match["program"].replace(_JOINED_LINE, "").replace(_CONTROL_LETTER, "").lower()
     return None
 
 

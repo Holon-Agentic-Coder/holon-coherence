@@ -20,6 +20,7 @@ from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test_live_replay import (
     run_live_replay_ab_test,
 )
+from holon_coherence.commands.address_display import refuse_endpoint_flags
 from holon_coherence.commands.gateway_bypass_warning import workload_bypass_warning
 from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
 from holon_coherence.commands.unverified_route import shell_command_programs, workload_refusal
@@ -291,5 +292,6 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
         action="store_true",
         help="Output raw JSON comparison scorecard",
     )
+    refuse_endpoint_flags(ab_parser)
     ab_parser.set_defaults(handler=handle, propagates_exit=True)
     return ab_parser

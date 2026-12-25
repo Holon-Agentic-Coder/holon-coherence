@@ -5,7 +5,8 @@ from collections.abc import Mapping
 
 from holon_coherence.commands.address_display import displayable_address, split_user_address
 from holon_coherence.commands.agent_profiles import agent_profile
-from holon_coherence.commands.workload_command import named_program, text_without_comments
+from holon_coherence.commands.unverified_route import named_program
+from holon_coherence.commands.workload_command import text_without_comments
 from holon_coherence.host_local import is_loopback_host
 
 AGY_LLM_GATEWAY_URL_VARIABLE = "AGY_LLM_GATEWAY_URL"
