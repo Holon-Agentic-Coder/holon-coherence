@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from holon_coherence.cli import main
 from holon_coherence.commands.local_llm_route import report_local_llm_route
 from holon_coherence.commands.start import (
     ensure_proxy_running,
@@ -144,6 +145,27 @@ class TestStartCommandRegistrationAndDispatch:
         register(parser.add_subparsers(dest="command"))
         args = parser.parse_args(["start"])
         assert args.port == DEFAULT_PROXY_PORT
+
+    @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
+    def test_cli_unusable_endpoint_repeats_no_secret(
+        self, from_env: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        endpoint = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        if from_env:
+            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+        run = Recorder.returning(SimpleNamespace(returncode=0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr(subprocess, "run", run)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["start", *([] if from_env else ["--local-llm-base", endpoint])])
+        assert exc_info.value.code == 1
+        captured = capsys.readouterr()
+        assert "'http://localhost:8081' is not a usable endpoint" in captured.err
+        for secret in ("user", "hunter2", "tok3n", "frag"):
+            assert secret not in captured.out + captured.err
+        assert run.calls == []
 
 
 class TestStartLocalModelSuite:

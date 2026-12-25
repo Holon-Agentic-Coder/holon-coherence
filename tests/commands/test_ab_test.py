@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
@@ -11,7 +14,33 @@ from holon_coherence.ab_testing.scorecard import ABComparisonScorecard, ABRunCon
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test import handle, handle_ab_test, register, run_workload_ab_test
 from holon_coherence.proxy_capability import capability_document
+from tests.commands.test_agy_gateway_route import agy_calls, install_fake_agy
 from tests.recorder import Recorder
+
+RUN_IN_SHELL = subprocess.run
+SECRET_ENDPOINT = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+ENDPOINT_SECRETS = ("user", "hunter2", "tok3n", "frag")
+WRAPPER_MISSING_ON_MACOS = "timeout 5 agy -p hi"
+COMMANDS_STARTING_AGY = [
+    "true\n# step 2\nagy -p hi",
+    "echo a#b && agy -p hi",
+    "curl http://x/#frag; agy -p hi",
+    "# x\\\nagy -p hi",
+    '"agy" -p hi',
+    "'agy' -p hi",
+    "a'g'y -p hi",
+    'a"g"y -p hi',
+    "a\\gy -p hi",
+    "a\\\ngy -p hi",
+    "env agy -p hi",
+    "sh -c 'agy -p hi'",
+    "nohup agy -p hi",
+    "nice agy -p hi",
+    WRAPPER_MISSING_ON_MACOS,
+    "echo $(agy -p hi)",
+    "echo `agy -p hi`",
+    "printf 'true\\nagy -p hi' | sh",
+]
 
 
 def test_register_ab_test() -> None:
@@ -237,6 +266,7 @@ class TestWorkloadLocalRoute:
         ("command", "variable", "expected"),
         [
             ("claude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
+            ("true\n# step 2\nclaude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
             ("cd /tmp && codex exec hi", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
         ],
     )
@@ -324,16 +354,106 @@ class TestWorkloadLocalRoute:
             assert env["ANTHROPIC_API_KEY"] == env["ANTHROPIC_AUTH_TOKEN"] == (agent_key or "sk-ant-local")
             assert not {"sk-ant-real", "tok-real"} & set(env.values())
 
-    def test_declared_endpoint_allows_agy_as_an_argument(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
-        assert handle_ab_test(_workload_args("echo agy")) == 0
-        assert len(self.run.calls) == 2
-
-    def test_loopback_gateway_without_endpoint_warns_once_and_runs_both_variants(
+    def test_declared_endpoint_refuses_agy_as_an_argument(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://u:secret@localhost:11434")
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args("echo agy")) == 1
+        err = capsys.readouterr().err
+        assert "the workload command names 'agy'" in err
+        assert "take the name out of the command" in err
+        assert "Nothing was started and nothing was sent." in err
+        assert "holon-coherence agy --local-llm-base localhost:8081 --model <id>" in err
+        assert self.set_mode.calls == []
+        assert self.run.calls == []
+
+    @staticmethod
+    def _fake_agy_in_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        bin_dir = install_fake_agy(tmp_path).parent
+        fake_curl = bin_dir / "curl"
+        fake_curl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_curl.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.defpath}")
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("holon_coherence.commands.ab_test.subprocess.run", RUN_IN_SHELL)
+
+    @pytest.mark.parametrize("command", COMMANDS_STARTING_AGY)
+    def test_command_starts_the_fake_agy_in_both_arms_without_endpoint(
+        self, command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if command == WRAPPER_MISSING_ON_MACOS and shutil.which("timeout", path=os.defpath) is None:
+            pytest.skip("timeout is not installed")
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        assert handle_ab_test(_workload_args(command)) == 0
+        assert agy_calls(tmp_path) == ["-p hi", "-p hi"]
+
+    @pytest.mark.parametrize("command", COMMANDS_STARTING_AGY)
+    def test_command_never_starts_the_fake_agy_with_endpoint(
+        self, command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args(command)) == 1
+        assert "Nothing was started and nothing was sent." in capsys.readouterr().err
+        assert agy_calls(tmp_path) == []
+        assert self.set_mode.calls == []
+
+    @pytest.mark.parametrize("command", ["echo 'x", 'echo "x', "echo x\\", "$'\\x61gy' -p hi"])
+    def test_unreadable_command_is_refused_with_endpoint(
+        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args(command)) == 1
+        err = capsys.readouterr().err
+        assert "cannot read the workload command reliably" in err
+        assert "Nothing was started and nothing was sent." in err
+        assert self.set_mode.calls == []
+        assert self.run.calls == []
+
+    def test_unreadable_command_without_endpoint_warns_and_runs_both_variants(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://localhost:11434")
+        assert handle_ab_test(_workload_args("echo 'x")) == 0
+        assert capsys.readouterr().err.count("bypass the holon-coherence proxy on port 8080") == 1
+        assert [call[0][0] for call in self.run.calls] == ["echo 'x", "echo 'x"]
+
+    @pytest.mark.parametrize("command", ["echo hi # don't", "cut -d$'\\t' -f1", "echo agyle", "echo a#b"])
+    def test_command_not_naming_agy_runs_in_both_arms_with_endpoint(
+        self, command: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args(command)) == 0
+        assert [call[0][0] for call in self.run.calls] == [command, command]
+
+    @pytest.mark.parametrize("command", ["agy -p hi", "echo agy", "echo 'x"])
+    def test_no_refusal_repeats_an_endpoint_secret(
+        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", SECRET_ENDPOINT)
+        assert handle_ab_test(_workload_args(command)) == 1
+        captured = capsys.readouterr()
+        assert "Nothing was started and nothing was sent." in captured.err
+        for secret in ENDPOINT_SECRETS:
+            assert secret not in captured.out + captured.err
+
+    @pytest.mark.parametrize(("gateway_port", "warnings"), [(9191, 0), (8080, 1)])
+    def test_configured_proxy_port_decides_the_warning_and_receives_the_mode(
+        self, gateway_port: int, warnings: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", f"http://localhost:{gateway_port}")
         assert handle_ab_test(_workload_args("agy -p hi")) == 0
+        assert capsys.readouterr().err.count("bypass the holon-coherence proxy on port 9191") == warnings
+        assert [call[1]["port"] for call in self.set_mode.calls] == [9191, 9191]
+
+    @pytest.mark.parametrize("command", ["agy -p hi", "echo agy > log", "true\n# step 2\nagy", "sh -c 'agy'"])
+    def test_loopback_gateway_without_endpoint_warns_once_and_runs_both_variants(
+        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://u:secret@localhost:11434")
+        assert handle_ab_test(_workload_args(command)) == 0
         err = capsys.readouterr().err
         assert err.count("bypass the holon-coherence proxy on port 8080") == 1
         assert "secret" not in err
@@ -345,7 +465,7 @@ class TestWorkloadLocalRoute:
         [
             ("agy -p hi", "https://gateway.example.com"),
             ("claude -p hi", "http://localhost:11434"),
-            ("echo agy > log", "http://localhost:11434"),
+            ("echo agyle > log", "http://localhost:11434"),
         ],
     )
     def test_non_loopback_gateway_or_other_program_does_not_warn(

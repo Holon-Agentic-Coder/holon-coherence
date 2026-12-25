@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 UNREADABLE_ADDRESS = "a value that cannot be read as an address"
 _HOST_NAME = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?")
+_HOST_AND_PORT_WORD = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]*")
 
 
 @dataclass(frozen=True)
@@ -51,3 +52,10 @@ def displayable_address(value: str) -> str:
     host = f"[{address.spelled_host}]" if ":" in address.spelled_host else address.spelled_host
     port = f":{address.port}" if address.port is not None else ""
     return f"{address.scheme}://{host}{port}"
+
+
+def displayable_endpoint(value: str) -> str:
+    if split_user_address(value) is None and _HOST_AND_PORT_WORD.fullmatch(value):
+        return value
+    address = displayable_address(value)
+    return address if "://" in value else address.removeprefix("http://")

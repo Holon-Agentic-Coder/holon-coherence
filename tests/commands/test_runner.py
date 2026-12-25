@@ -768,6 +768,52 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         assert builder.calls == []
         assert execute.calls == []
 
+    def test_cli_run_refusal_repeats_no_endpoint_secret(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "http://user:hunter2@localhost:8081/v1?token=tok3n#frag")
+        _builder, execute = self._install_cli_spies(monkeypatch)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["run", "agy"])
+        assert exc_info.value.code == 1
+        captured = capsys.readouterr()
+        assert "'http://localhost:8081'" in captured.err
+        for secret in ("user", "hunter2", "tok3n", "frag"):
+            assert secret not in captured.out + captured.err
+        assert execute.calls == []
+
+    @pytest.mark.parametrize(
+        ("configured_port", "proxy_flags", "used_port"),
+        [
+            (None, [], 8080),
+            ("9191", [], 9191),
+            ("9191", ["--proxy-url", "http://127.0.0.1:7000"], 7000),
+        ],
+        ids=["default", "configured", "explicit-url"],
+    )
+    def test_cli_run_uses_one_proxy_port_for_traffic_and_warning(
+        self,
+        configured_port: str | None,
+        proxy_flags: list[str],
+        used_port: int,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
+        if configured_port:
+            monkeypatch.setenv("HOLON_PROXY_PORT", configured_port)
+        execute = Recorder.returning(0)
+        monkeypatch.setattr("holon_coherence.commands.runner.execute_interactive_process", execute)
+        for gateway_port in (7000, 8080, 9191):
+            monkeypatch.setenv("AGY_LLM_GATEWAY_URL", f"http://127.0.0.1:{gateway_port}")
+            with pytest.raises(SystemExit) as exc_info:
+                main(["run", *proxy_flags, "agy"])
+            assert exc_info.value.code == 0
+            warnings = capsys.readouterr().err.count(f"bypass the holon-coherence proxy on port {used_port}")
+            assert warnings == (0 if gateway_port == used_port else 1)
+        proxy_addresses = [call[0][1]["HTTPS_PROXY"] for call in execute.calls]
+        assert proxy_addresses == [f"http://127.0.0.1:{used_port}"] * 3
+
     def test_run_rejects_local_llm_base_flag_before_running(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

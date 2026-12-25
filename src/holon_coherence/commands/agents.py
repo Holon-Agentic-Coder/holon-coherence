@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, NamedTuple, TypedDict, Unpack
 
+from holon_coherence.commands.address_display import displayable_endpoint
 from holon_coherence.commands.agent_flags import MAX_TCP_PORT, MIN_TCP_PORT
 from holon_coherence.commands.agent_flags import extract_runner_flags as extract_runner_flags
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, agent_profile
@@ -111,7 +112,7 @@ def _plan_agent_route(
     route = plan_route(local_llm_base)
     if route is None:
         print(
-            f"Error: --local-llm-base '{local_llm_base}' is not a usable endpoint.\n"
+            f"Error: --local-llm-base '{displayable_endpoint(local_llm_base)}' is not a usable endpoint.\n"
             "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
             "192.168.2.13:8081, http://localhost:11434/v1.",
             file=sys.stderr,

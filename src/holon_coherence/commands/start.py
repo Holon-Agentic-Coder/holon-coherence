@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.address_display import displayable_endpoint
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
@@ -140,7 +141,7 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
     if route is None:
         raise CommandExit(
             1,
-            f"Error: --local-llm-base '{raw_base}' is not a usable endpoint.\n"
+            f"Error: --local-llm-base '{displayable_endpoint(raw_base)}' is not a usable endpoint.\n"
             "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
             "192.168.2.13:8081, http://localhost:11434/v1.",
         )

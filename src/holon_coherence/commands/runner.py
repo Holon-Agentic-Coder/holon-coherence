@@ -17,7 +17,7 @@ from holon_coherence.commands.local_server_handshake import name_local_server, r
 from holon_coherence.commands.process_signals import forwarded_signals, install_handlers, real_fd, restore_handlers
 from holon_coherence.commands.unverified_route import unverified_local_route_refusal
 from holon_coherence.host_local import parse_no_proxy
-from holon_coherence.settings import CoherenceSettings
+from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 NO_PROXY_HOSTS = "localhost,127.0.0.1,::1,169.254.169.254,api.github.com,github.com"
 
@@ -178,8 +178,8 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--proxy-url",
-        default="http://127.0.0.1:8080",
-        help="Proxy URL (default: http://127.0.0.1:8080)",
+        default=f"http://127.0.0.1:{CoherenceSettings.from_env().proxy_port}",
+        help=f"Proxy URL (default: http://127.0.0.1:{DEFAULT_PROXY_PORT}, or the port in HOLON_PROXY_PORT)",
     )
     run_parser.add_argument(
         "--ca-cert",

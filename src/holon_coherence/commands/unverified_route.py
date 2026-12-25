@@ -6,7 +6,9 @@ import shlex
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from holon_coherence.commands.address_display import displayable_endpoint, split_user_address
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, AgentProfile
+from holon_coherence.commands.workload_command import named_program, text_without_comments
 
 UNVERIFIED_LOCAL_ROUTE_PROFILES: tuple[AgentProfile, ...] = tuple(
     profile for profile in AGENT_PROFILES.values() if not profile.verifies_local_route
@@ -32,8 +34,10 @@ _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
 
 
 def _shell_words(command: str) -> list[str]:
-    lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=True)
+    text = text_without_comments(command)
+    lexer = shlex.shlex((command if text is None else text).replace("\n", ";"), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         words = list(lexer)
     except ValueError:
@@ -89,18 +93,48 @@ def unverified_workload_program(command: str) -> str | None:
     return None
 
 
+def _endpoint_advice(profile: AgentProfile, local_llm_base: str) -> str:
+    endpoint = displayable_endpoint(local_llm_base) if split_user_address(local_llm_base) else "<host:port>"
+    return (
+        "Nothing was started and nothing was sent.\n"
+        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {endpoint} "
+        "--model <id>\n"
+        "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
+        f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
+    )
+
+
 def unverified_local_route_refusal(program: str, local_llm_base: str | None, *, launcher: str = "run") -> str | None:
     program_name = os.path.basename(program)
     profile = _PROFILE_BY_PROGRAM.get(program_name)
     if not local_llm_base or profile is None:
         return None
     return (
-        f"Error: there is no verified way to make '{program_name}' use the local model server '{local_llm_base}' "
-        f"through 'holon-coherence {launcher}': it cannot pass the launch arguments that keep '{program_name}' on the "
-        "local model server.\n"
-        "Nothing was started and nothing was sent.\n"
-        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {local_llm_base} "
-        "--model <id>\n"
-        "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
-        f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
+        f"Error: there is no verified way to make '{program_name}' use the local model server "
+        f"'{displayable_endpoint(local_llm_base)}' through 'holon-coherence {launcher}': it cannot pass the launch "
+        f"arguments that keep '{program_name}' on the local model server.\n"
+        f"{_endpoint_advice(profile, local_llm_base)}"
     )
+
+
+def workload_refusal(command: str, local_llm_base: str | None) -> str | None:
+    if not local_llm_base:
+        return None
+    if started := unverified_workload_program(command):
+        return unverified_local_route_refusal(started, local_llm_base, launcher="ab-test")
+    if named := named_program(command, UNVERIFIED_LOCAL_ROUTE_PROGRAMS):
+        return (
+            f"Error: the workload command names '{named}', so 'holon-coherence ab-test' cannot tell that it does "
+            f"not start '{named}', which it cannot keep on the local model server.\n"
+            f"If the command does not start '{named}', take the name out of the command.\n"
+            f"{_endpoint_advice(_PROFILE_BY_PROGRAM[named], local_llm_base)}"
+        )
+    if text_without_comments(command) is None:
+        return (
+            "Error: 'holon-coherence ab-test' cannot read the workload command reliably, so it cannot tell which "
+            "programs the command starts.\n"
+            "Nothing was started and nothing was sent.\n"
+            "Close every quote and write names without $'...' escapes, or run it again without "
+            "HOLON_LOCAL_LLM_BASE to use the cloud."
+        )
+    return None

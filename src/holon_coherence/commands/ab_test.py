@@ -20,13 +20,9 @@ from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test_live_replay import (
     run_live_replay_ab_test,
 )
-from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, agy_gateway_bypass_warning
+from holon_coherence.commands.gateway_bypass_warning import workload_bypass_warning
 from holon_coherence.commands.local_server_handshake import name_local_server, require_local_server_names
-from holon_coherence.commands.unverified_route import (
-    shell_command_programs,
-    unverified_local_route_refusal,
-    unverified_workload_program,
-)
+from holon_coherence.commands.unverified_route import shell_command_programs, workload_refusal
 from holon_coherence.providers._common import safe_int
 from holon_coherence.settings import CoherenceSettings
 
@@ -71,16 +67,8 @@ def run_workload_ab_test(
     command_str = config.command
     if not command_str:
         raise ValueError("No command specified for workload A/B benchmark.")
-    workload_program = next(
-        (
-            program
-            for program in shell_command_programs(command_str)
-            if os.path.basename(program) in AGY_GATEWAY_PROGRAMS
-        ),
-        "",
-    )
     local_llm_base = CoherenceSettings.from_env().local_llm_base
-    bypass_warning = agy_gateway_bypass_warning(workload_program, os.environ, proxy_port, local_llm_base)
+    bypass_warning = workload_bypass_warning(command_str, os.environ, proxy_port, local_llm_base)
     if bypass_warning:
         print(bypass_warning, file=sys.stderr)
 
@@ -182,7 +170,7 @@ def _dispatch_trace_file_ab_test(config: ABRunConfig) -> ABComparisonScorecard:
 
 def _dispatch_ab_test(config: ABRunConfig) -> ABComparisonScorecard:
     if config.command:
-        return run_workload_ab_test(config)
+        return run_workload_ab_test(config, proxy_port=CoherenceSettings.from_env().proxy_port)
 
     if config.baseline_path and config.optimized_path:
         base_txs = load_transactions_from_path(config.baseline_path)
@@ -225,19 +213,11 @@ def _render_and_gate_ab_test(scorecard: ABComparisonScorecard, config: ABRunConf
     return 0
 
 
-def _workload_refusal(config: ABRunConfig) -> str | None:
-    workload_program = unverified_workload_program(config.command) if config.command else None
-    if workload_program is None:
-        return None
-    local_llm_base = CoherenceSettings.from_env().local_llm_base
-    return unverified_local_route_refusal(workload_program, local_llm_base, launcher="ab-test")
-
-
 def handle_ab_test(args: argparse.Namespace) -> int:
     config = _parse_ab_run_config(args)
     if config is None:
         return 1
-    refusal = _workload_refusal(config)
+    refusal = workload_refusal(config.command or "", CoherenceSettings.from_env().local_llm_base)
     if refusal:
         print(refusal, file=sys.stderr)
         return 1
