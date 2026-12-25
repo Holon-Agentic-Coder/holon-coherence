@@ -351,7 +351,7 @@ class TestCLIDispatchAndMain:
         run = _stub_docker_start(monkeypatch)
         _stub_port_in_use(monkeypatch, fake_in_use)
         main(["start", "-d"])
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
         port_index = docker_cmd.index("-p") + 1
         assert docker_cmd[port_index] == "127.0.0.1:8081:8080"
         assert "HOLON_PROXY_PORT=8081" in docker_cmd
@@ -377,7 +377,7 @@ class TestCLIDispatchAndMain:
         _stub_port_in_use(monkeypatch, fake_in_use)
         monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
         main(["start", "-d", "--web"])
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
         expected_proxy_fallback_mapping = "127.0.0.1:8082:8080"
         expected_web_fallback_mapping = "127.0.0.1:8083:8081"
         assert expected_proxy_fallback_mapping in docker_cmd

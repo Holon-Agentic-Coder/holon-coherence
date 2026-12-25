@@ -216,9 +216,25 @@ def _dispatch_proxy_lifecycle(lifecycle: ProxyLifecycle) -> None:
     lifecycle.launch()
 
 
-def _keep_running_servers(container_name: str, declared_spec: str) -> str:
+def _announce_dropped_servers(running_spec: str, declared_spec: str) -> None:
+    dropped = [
+        group[0].canonical
+        for group in decode_declared_servers(running_spec)
+        if not host_local_covered(encode_declared_servers((group,)), declared_spec)
+    ]
+    if dropped:
+        print(
+            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; start with "
+            "--local-llm-base to keep them, or stop it first with `holon-coherence stop`."
+        )
+
+
+def _keep_running_servers(container_name: str, declared_spec: str, keep: bool) -> str:
     running_spec = container_host_local_spec(container_name)
     if host_local_covered(running_spec, declared_spec):
+        return declared_spec
+    if not keep:
+        _announce_dropped_servers(running_spec, declared_spec)
         return declared_spec
     kept = ", ".join(group[0].canonical for group in decode_declared_servers(running_spec))
     print(
@@ -233,8 +249,8 @@ def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str)
     container_name = getattr(args, "name", None) or get_container_name()
     port = _resolve_start_proxy_port(args.port)
     # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
-    if port != args.port and host_local_spec:
-        host_local_spec = _keep_running_servers(container_name, host_local_spec)
+    if port != args.port:
+        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=route is not None)
     config = ProxyLifecycleConfig(
         port=port,
         container_name=container_name,

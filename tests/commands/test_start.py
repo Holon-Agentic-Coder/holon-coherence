@@ -224,7 +224,7 @@ class TestStandaloneStartKeepsRunningServers:
         assert handle(args) == 0
         docker_run = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
         prefix = "HOLON_HOST_LOCAL_HOSTS="
-        return next(token[len(prefix) :] for token in docker_run if token.startswith(prefix)), inspect
+        return next((token[len(prefix) :] for token in docker_run if token.startswith(prefix)), ""), inspect
 
     @pytest.mark.parametrize("build", [False, True], ids=["start", "start-build"])
     def test_running_server_is_kept_beside_the_new_one_and_announced(
@@ -250,6 +250,23 @@ class TestStandaloneStartKeepsRunningServers:
         assert decode_declared_servers(spec) == (
             (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434)),
         )
+
+    def test_start_without_endpoint_names_every_dropped_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        running = f"{self.SERVER_A}localhost:8081,127.0.0.1:8081;"
+        spec, inspect = self._start(tmp_path, monkeypatch, running, self._args(None))
+        assert decode_declared_servers(spec) == ()
+        assert len(inspect.calls) == 1
+        out = capsys.readouterr().out
+        assert "Dropping the local server(s) declared by the running proxy: localhost:11434, localhost:8081" in out
+        assert "Keeping" not in out
+
+    def test_start_without_endpoint_and_no_running_servers_prints_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._start(tmp_path, monkeypatch, "", self._args(None))
+        assert "Dropping" not in capsys.readouterr().out
 
     def test_no_running_proxy_declares_only_the_new_server(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

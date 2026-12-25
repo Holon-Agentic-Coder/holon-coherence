@@ -480,7 +480,8 @@ again; declare it with a port, for example --local-llm-base <host>:11434`. A non
   ```
   When a proxy is already running on the requested port, `start` with a local endpoint keeps the servers it declares
   beside the new one and prints `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a
-  local endpoint replaces the running proxy and its servers; stop it first with `holon-coherence stop` if you mean to.
+  local endpoint replaces the running proxy and prints
+  `Dropping the local server(s) declared by the running proxy: ...` naming every server it drops.
   Nothing prunes `NO_PROXY` for you in this mode, because no runner is launching the agent: your shell's `NO_PROXY` must
   not match the local endpoint (drop `localhost` / `127.0.0.1` from it) or the host client bypasses the proxy entirely.
   Note also that `start --web` publishes the mitmweb inspector on port 8081. When `--local-llm-base` names a port, the
