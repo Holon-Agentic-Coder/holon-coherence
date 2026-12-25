@@ -87,7 +87,15 @@ def _propagated_code(args: argparse.Namespace, result: object) -> int | None:
     return None
 
 
+def _without_leading_separators(argv: list[str]) -> list[str]:
+    start = 0
+    while start < len(argv) and argv[start] == "--":
+        start += 1
+    return argv[start:]
+
+
 def _run(argv: list[str]) -> int | None:
+    argv = _without_leading_separators(argv)
     if argv and (code := _dispatch_agent_argv(argv)) is not None:
         return code
     parser = build_parser()

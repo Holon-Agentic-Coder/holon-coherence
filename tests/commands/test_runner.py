@@ -669,6 +669,7 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         [
             (["agy", "-p", "x"], "agy"),
             (["--", "agy"], "agy"),
+            (["--", "--", "agy", "-p", "x"], "agy"),
             (["/usr/local/bin/agy"], "agy"),
             (["antigravity"], "antigravity"),
             (["/opt/bin/antigravity", "-p", "x"], "antigravity"),
@@ -690,6 +691,59 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         assert "holon-coherence agy --local-llm-base localhost:8081 --model <id>" in message
         assert builder.calls == []
         assert execute.calls == []
+
+    def test_repeated_separators_exec_the_command_after_them(self) -> None:
+        execute = Recorder.returning(4)
+        assert self._run(["--", "--", "echo", "hi"], Recorder.returning({}), execute) == 4
+        assert execute.calls[0][0][0] == ["echo", "hi"]
+
+    @pytest.mark.parametrize("cmd", [["--"], ["--", "--"]])
+    def test_only_separators_report_missing_command(self, cmd: list[str]) -> None:
+        with pytest.raises(CommandExit) as exc_info:
+            self._run(cmd, Recorder.returning({}), Recorder())
+        assert exc_info.value.message == "Error: No command specified after '--'."
+
+    def test_loopback_agy_gateway_warns_once_and_execs_with_value_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:11434")
+        execute = Recorder.returning(3)
+        assert self._run(["--", "agy", "-p", "hi"], Recorder.returning({}), execute) == 3
+        assert capsys.readouterr().err.count("bypass the holon-coherence proxy on port 8080") == 1
+        ((command, env),) = [call[0] for call in execute.calls]
+        assert command == ["agy", "-p", "hi"]
+        assert env["AGY_LLM_GATEWAY_URL"] == "http://127.0.0.1:11434"
+
+    @pytest.mark.parametrize(
+        ("cmd", "gateway_url"),
+        [(["agy", "-p", "hi"], "http://127.0.0.1:8080"), (["echo"], "http://127.0.0.1:11434")],
+    )
+    def test_proxy_port_gateway_or_other_program_does_not_warn(
+        self, cmd: list[str], gateway_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", gateway_url)
+        assert self._run(cmd, Recorder.returning({}), Recorder.returning(0)) == 0
+        assert "bypass" not in capsys.readouterr().err
+
+    def test_declared_endpoint_is_refused_without_bypass_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:11434")
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        with pytest.raises(CommandExit):
+            self._run(["agy"], Recorder.returning({}), Recorder())
+        assert "bypass" not in capsys.readouterr().err
+
+    def test_unparseable_proxy_url_falls_back_to_configured_proxy_port(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:9191")
+        monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
+        args = argparse.Namespace(cmd=["agy"], proxy_url="http://127.0.0.1:notaport", ca_cert="ca.pem")
+        env_builder: Any = Recorder.returning({})
+        exec_proc: Any = Recorder.returning(0)
+        assert handle_run(args, env_builder_fn=env_builder, exec_proc_fn=exec_proc) == 0
+        assert "bypass" not in capsys.readouterr().err
 
     def test_cli_run_agy_with_declared_endpoint_exits_non_zero(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
