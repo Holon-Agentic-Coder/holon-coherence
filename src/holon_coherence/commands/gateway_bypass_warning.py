@@ -5,6 +5,8 @@ from collections.abc import Mapping
 
 from holon_coherence.commands.address_display import displayable_address, split_user_address
 from holon_coherence.commands.agent_profiles import agent_profile
+from holon_coherence.commands.unverified_route import named_program
+from holon_coherence.commands.workload_command import text_without_comments
 from holon_coherence.host_local import is_loopback_host
 
 AGY_LLM_GATEWAY_URL_VARIABLE = "AGY_LLM_GATEWAY_URL"
@@ -36,3 +38,12 @@ def agy_gateway_bypass_warning(
         f"Unset {AGY_LLM_GATEWAY_URL_VARIABLE}, or declare the server with "
         "--local-llm-base <host:port> --model <id> so requests go through the proxy."
     )
+
+
+def workload_bypass_warning(
+    command: str, calling_env: Mapping[str, str], proxy_port: int, local_llm_base: str | None
+) -> str | None:
+    program = named_program(command, AGY_GATEWAY_PROGRAMS)
+    if program is None and text_without_comments(command) is not None:
+        return None
+    return agy_gateway_bypass_warning(program or "agy", calling_env, proxy_port, local_llm_base)

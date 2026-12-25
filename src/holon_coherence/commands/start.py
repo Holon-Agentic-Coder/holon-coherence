@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.address_display import reads_ambiguously, unusable_endpoint_error
 from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints, token_recovery_command
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
@@ -87,7 +88,7 @@ def plan_local_llm_route(
     merge_no_proxy = merge_no_proxy_fn or merge_no_proxy_values
     detect_addrs = detect_addrs_fn or detect_host_addresses
     target = parse_local_target(raw_base)
-    if target is None:
+    if target is None or reads_ambiguously(raw_base):
         return None
     host_addresses = detect_addrs()
     targets = (target, *(t for t in expand_equivalence_class(target, host_addresses) if t != target))
@@ -138,12 +139,7 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
         return initial_spec, None
     route = plan_local_llm_route(raw_base)
     if route is None:
-        raise CommandExit(
-            1,
-            f"Error: --local-llm-base '{raw_base}' is not a usable endpoint.\n"
-            "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
-            "192.168.2.13:8081, http://localhost:11434/v1.",
-        )
+        raise CommandExit(1, unusable_endpoint_error(raw_base))
     if route.target.port == args.port:
         raise CommandExit(
             1,

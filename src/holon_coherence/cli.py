@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
+from typing import NoReturn
 
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands import ab_test, agents, ca, docker_ops, metrics, runner, start, stop, web_token
+from holon_coherence.commands.address_display import WITHHELD_VALUE, refuse_endpoint_flags, shown_word
 from holon_coherence.commands.agent_flags import RunnerFlags, extract_runner_flags
 from holon_coherence.commands.agent_help import _print_agent_help, _print_run_agent_help
 from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
@@ -25,11 +28,29 @@ COMMAND_MODULES = (
 __all__ = ["COMMAND_MODULES", "build_parser", "main"]
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _withheld_arguments_error(prog: str, shown: Sequence[str]) -> str:
+    return (
+        f"Error: '{prog}' cannot read these arguments: {' '.join(shown)}\n"
+        f"Each {WITHHELD_VALUE} stands for a word that is not repeated because it may carry a secret.\n"
+        f"Run '{prog} --help' for the accepted options."
+    )
+
+
+def build_parser(words: Sequence[str] = ()) -> argparse.ArgumentParser:
+    shown = [shown_word(word) for word in words]
+
+    class Parser(argparse.ArgumentParser):
+        # why: argparse repeats the words of the command line in its errors, and a word may carry a secret.
+        def error(self, message: str) -> NoReturn:
+            if shown == list(words):
+                super().error(message)
+            raise CommandExit(2, _withheld_arguments_error(self.prog, shown))
+
+    parser = Parser(
         prog="holon-coherence",
         description="High-coherence, low-entropy optimization gateway for fractal coding agents.",
     )
+    refuse_endpoint_flags(parser)
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
     for cmd_mod in COMMAND_MODULES:
         cmd_mod.register(subparsers)
@@ -43,11 +64,30 @@ def _runner_kwargs(flags: RunnerFlags) -> AgentRunOptions:
     return kwargs
 
 
+def _runner_flag_error(words: list[str]) -> str | None:
+    try:
+        extract_runner_flags(words)
+    except CommandExit as exc:
+        return exc.message
+    return None
+
+
+def _agent_runner_flags(argv: list[str]) -> RunnerFlags:
+    try:
+        return extract_runner_flags(argv[1:])
+    except CommandExit as exc:
+        shown = [shown_word(word) for word in argv]
+        # why: the flag parser repeats a value in its error; an error that the shown words raise too repeats no secret.
+        if exc.message is not None and exc.message == _runner_flag_error(shown[1:]):
+            raise
+        raise CommandExit(exc.exit_code, _withheld_arguments_error(f"holon-coherence {argv[0]}", shown)) from None
+
+
 def _dispatch_run_agent(argv: list[str]) -> int:
     if not argv[1:]:
         _print_run_agent_help()
         return 1
-    flags = extract_runner_flags(argv[1:])
+    flags = _agent_runner_flags(argv)
     if flags.help_requested:
         if flags.agent_args and flags.agent_args[0] in SUPPORTED_AGENTS:
             _print_agent_help(flags.agent_args[0])
@@ -61,7 +101,7 @@ def _dispatch_run_agent(argv: list[str]) -> int:
     if agent_target not in SUPPORTED_AGENTS:
         supported_list = ", ".join(sorted(set(SUPPORTED_AGENTS)))
         print(
-            f"Error: Unsupported agent '{agent_target}'. Supported agents: {supported_list}.",
+            f"Error: Unsupported agent '{shown_word(agent_target)}'. Supported agents: {supported_list}.",
             file=sys.stderr,
         )
         return 1
@@ -71,7 +111,7 @@ def _dispatch_run_agent(argv: list[str]) -> int:
 def _dispatch_agent_argv(argv: list[str]) -> int | None:
     first = argv[0]
     if first in SUPPORTED_AGENTS:
-        flags = extract_runner_flags(argv[1:])
+        flags = _agent_runner_flags(argv)
         if flags.help_requested:
             _print_agent_help(first)
             return 0
@@ -98,7 +138,7 @@ def _run(argv: list[str]) -> int | None:
     argv = _without_leading_separators(argv)
     if argv and (code := _dispatch_agent_argv(argv)) is not None:
         return code
-    parser = build_parser()
+    parser = build_parser(argv)
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
     if argv and args.command is not None and handler is not None:

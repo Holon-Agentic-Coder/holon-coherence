@@ -3,10 +3,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 
+from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, AgentProfile
+from holon_coherence.commands.workload_command import QUOTING, text_without_comments
 
 UNVERIFIED_LOCAL_ROUTE_PROFILES: tuple[AgentProfile, ...] = tuple(
     profile for profile in AGENT_PROFILES.values() if not profile.verifies_local_route
@@ -32,8 +34,10 @@ _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
 
 
 def _shell_words(command: str) -> list[str]:
-    lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=True)
+    text = text_without_comments(command)
+    lexer = shlex.shlex((command if text is None else text).replace("\n", ";"), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         words = list(lexer)
     except ValueError:
@@ -89,18 +93,59 @@ def unverified_workload_program(command: str) -> str | None:
     return None
 
 
+def named_program(command: str, programs: Collection[str]) -> str | None:
+    # why: the shell joins a line that ends in a backslash with the next one, so the letters may sit on two lines.
+    letters = QUOTING.sub("", command.replace("\\\n", "")).lower()
+    return next((program for program in sorted(programs) if program in letters), None)
+
+
+def _endpoint_advice(profile: AgentProfile, local_llm_base: str) -> str:
+    endpoint = displayable_endpoint(local_llm_base)
+    return (
+        "Nothing was started and nothing was sent.\n"
+        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base "
+        f"{'<host:port>' if endpoint == UNREADABLE_ADDRESS else endpoint} "
+        "--model <id>\n"
+        "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
+        f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
+    )
+
+
 def unverified_local_route_refusal(program: str, local_llm_base: str | None, *, launcher: str = "run") -> str | None:
     program_name = os.path.basename(program)
     profile = _PROFILE_BY_PROGRAM.get(program_name)
     if not local_llm_base or profile is None:
         return None
+    endpoint = displayable_endpoint(local_llm_base)
+    server = f"declared with {UNREADABLE_ADDRESS}" if endpoint == UNREADABLE_ADDRESS else f"'{endpoint}'"
     return (
-        f"Error: there is no verified way to make '{program_name}' use the local model server '{local_llm_base}' "
-        f"through 'holon-coherence {launcher}': it cannot pass the launch arguments that keep '{program_name}' on the "
-        "local model server.\n"
-        "Nothing was started and nothing was sent.\n"
-        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {local_llm_base} "
-        "--model <id>\n"
-        "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
-        f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
+        f"Error: there is no verified way to make '{program_name}' use the local model server "
+        f"{server} through 'holon-coherence {launcher}': it cannot pass the launch "
+        f"arguments that keep '{program_name}' on the local model server.\n"
+        f"{_endpoint_advice(profile, local_llm_base)}"
+    )
+
+
+def workload_refusal(command: str, local_llm_base: str | None) -> str | None:
+    if not local_llm_base:
+        return None
+    named = named_program(command, UNVERIFIED_LOCAL_ROUTE_PROGRAMS)
+    if named is None and text_without_comments(command) is None:
+        return (
+            "Error: 'holon-coherence ab-test' cannot read the workload command reliably, so it cannot tell which "
+            "programs the command starts.\n"
+            "Nothing was started and nothing was sent.\n"
+            "Close every quote and write names without $'...' escapes, or run it again without "
+            "HOLON_LOCAL_LLM_BASE to use the cloud."
+        )
+    if named is None:
+        return None
+    if started := unverified_workload_program(command):
+        return unverified_local_route_refusal(started, local_llm_base, launcher="ab-test")
+    return (
+        f"Error: the workload command contains the letters '{named}', so 'holon-coherence ab-test' cannot tell that "
+        f"it does not start '{named}', which it cannot keep on the local model server.\n"
+        f"If the command does not start '{named}', write it without these letters, for example by renaming the word "
+        "or the file that contains them.\n"
+        f"{_endpoint_advice(_PROFILE_BY_PROGRAM[named], local_llm_base)}"
     )

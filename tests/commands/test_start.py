@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from holon_coherence.cli import main
 from holon_coherence.commands.local_llm_route import report_local_llm_route
 from holon_coherence.commands.start import (
     ensure_proxy_running,
@@ -20,6 +21,7 @@ from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import LocalTarget, decode_declared_servers
 from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
+from tests.commands.test_workload_command import UNUSABLE_ENDPOINT_ERRORS, UNUSABLE_ENDPOINTS
 from tests.recorder import Recorder
 
 
@@ -36,6 +38,22 @@ class TestPlanAndReportLocalLlmRouteSuite:
     def test_plan_local_llm_route_invalid(self) -> None:
         assert plan_local_llm_route("localhost:") is None
         assert plan_local_llm_route("localhost:notaport") is None
+
+    @pytest.mark.parametrize("endpoint", [value for value, _ in UNUSABLE_ENDPOINTS])
+    def test_plan_local_llm_route_refuses_an_ambiguous_value(
+        self, endpoint: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        assert plan_local_llm_route(endpoint) is None
+
+    @pytest.mark.parametrize("endpoint", ["host:8081", "localhost:8081 ", "http://localhost:8081/v1"])
+    def test_plan_local_llm_route_keeps_an_unambiguous_spelling(
+        self, endpoint: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        route = plan_local_llm_route(endpoint)
+        assert route is not None
+        assert route.target.port == 8081
 
     def test_report_local_llm_route_reachable(
         self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -144,6 +162,32 @@ class TestStartCommandRegistrationAndDispatch:
         register(parser.add_subparsers(dest="command"))
         args = parser.parse_args(["start"])
         assert args.port == DEFAULT_PROXY_PORT
+
+    @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
+    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_ERRORS)
+    def test_cli_unusable_endpoint_repeats_no_secret(
+        self,
+        unusable: tuple[str, str, tuple[str, ...]],
+        from_env: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        endpoint, error, secrets = unusable
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        if from_env:
+            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+        run = Recorder.returning(SimpleNamespace(returncode=0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr(subprocess, "run", run)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["start", *([] if from_env else ["--local-llm-base", endpoint])])
+        assert exc_info.value.code == 1
+        captured = capsys.readouterr()
+        assert f"{error}\n" in captured.err
+        for secret in secrets:
+            assert secret not in captured.out + captured.err
+        assert run.calls == []
 
 
 class TestStartLocalModelSuite:

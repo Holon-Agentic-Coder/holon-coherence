@@ -398,7 +398,7 @@ def test_resolve_start_local_llm_rejects_unusable_endpoint(monkeypatch: pytest.M
         _resolve_start_local_llm(SimpleNamespace(local_llm_base="localhost:notaport", port=8080), "")
     assert exc_info.value.exit_code == 1
     assert exc_info.value.message == (
-        "Error: --local-llm-base 'localhost:notaport' is not a usable endpoint.\n"
+        "Error: --local-llm-base has a value that cannot be read as an address, so it is not a usable endpoint.\n"
         "Expected host:port or a base URL, e.g. localhost:8081, 127.0.0.1:8081, "
         "192.168.2.13:8081, http://localhost:11434/v1."
     )
