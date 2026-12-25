@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from holon_coherence.host_local import LocalTarget, is_loopback_host
+from holon_coherence.host_local import LocalTarget
 from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, parse_server_name, server_name_prefix
 
 __all__ = [
@@ -33,7 +33,6 @@ class LocalServerChoice(NamedTuple):
     target: LocalTarget | None
     refusal: str | None = None
     status: int = 200
-    on_this_machine: bool = False
 
 
 def read_server_name(path: str) -> ServerName:
@@ -73,15 +72,9 @@ def _refuse(
     return LocalServerChoice(None, f"{message}; {advice}" if advice else message, status)
 
 
-def _forward(target: LocalTarget, group: tuple[LocalTarget, ...]) -> LocalServerChoice:
-    on_this_machine = any(is_loopback_host(spelling.host) for spelling in group)
-    return LocalServerChoice(target, on_this_machine=on_this_machine)
-
-
 def _choose_named(target: LocalTarget, servers: tuple[tuple[LocalTarget, ...], ...]) -> LocalServerChoice:
-    group = next((group for group in servers if target in group), None)
-    if group is not None:
-        return _forward(target, group)
+    if any(target in group for group in servers):
+        return LocalServerChoice(target)
     return _refuse(f"{target.canonical} is not a declared local server", servers, UNMATCHED_SERVER_STATUS)
 
 
@@ -93,7 +86,7 @@ def choose_local_server(name: ServerName, servers: tuple[tuple[LocalTarget, ...]
     if not servers:
         return None
     if len(servers) == 1:
-        return _forward(servers[0][0], servers[0])
+        return LocalServerChoice(servers[0][0])
     return _refuse(
         f"{len(servers)} local servers are declared and the request names none",
         servers,

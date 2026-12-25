@@ -86,6 +86,10 @@ def addon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddon:
     return proxy
 
 
+def _recorded_scope(flow: _Flow) -> object:
+    return vars(flow)["holon_server_scope"]
+
+
 def _declare(monkeypatch: pytest.MonkeyPatch, *targets: LocalTarget) -> None:
     groups = tuple((target, *(s for s in expand_equivalence_class(target) if s != target)) for target in targets)
     monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", encode_declared_servers(groups))
@@ -144,7 +148,7 @@ def test_unnamed_request_shares_the_scope_of_the_single_declared_server(
     _declare(monkeypatch, SERVER_A)
     named = _send(addon, _session_path(SERVER_A), BODY)
     unnamed = _send(addon, _session_path(None), BODY)
-    assert named.holon_server_scope == unnamed.holon_server_scope == server_scope_of((SERVER_A,))
+    assert _recorded_scope(named) == _recorded_scope(unnamed) == server_scope_of((SERVER_A,))
     assert _served_from_cache(unnamed)
 
 
@@ -163,7 +167,7 @@ def test_intercepted_request_to_a_declared_server_is_scoped_to_it(
     _declare(monkeypatch, SERVER_A, SERVER_B)
     _send(addon, CHAT_PATH, BODY, host="localhost", port=11434)
     intercepted_b = _send(addon, CHAT_PATH, BODY, host="127.0.0.1", port=8081)
-    assert intercepted_b.holon_server_scope == server_scope_of((SERVER_B,))
+    assert _recorded_scope(intercepted_b) == server_scope_of((SERVER_B,))
     assert not _served_from_cache(intercepted_b)
     assert _served_from_cache(_send(addon, _session_path(SERVER_A), BODY))
 
@@ -175,7 +179,7 @@ def test_request_without_a_local_server_keeps_the_bare_provider_namespace(
     cleaned = addon.interceptor.cleaner.process_payload_with_stats(BODY, provider="openai").payload
     HybridCacheStore(cache_dir=addon.interceptor.cache_dir).put(cleaned, ANSWER, provider="openai")
     flow = _send(addon, CHAT_PATH, BODY, host="api.openai.com", port=443)
-    assert flow.holon_server_scope == ""
+    assert _recorded_scope(flow) == ""
     assert _served_from_cache(flow)
 
 

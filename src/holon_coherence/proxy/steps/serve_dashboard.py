@@ -12,7 +12,7 @@ from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
 from holon_coherence.proxy.wire_log import is_passive_monitoring
 from holon_coherence.settings import CoherenceSettings
 
-__all__ = ["serve_dashboard", "serve_html", "serve_metrics", "serve_mode"]
+__all__ = ["is_loopback_request", "serve_dashboard", "serve_html", "serve_metrics", "serve_mode"]
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _METRICS_PATHS = ("/holon/api/metrics", "/_holon/metrics")
@@ -43,7 +43,7 @@ def _is_loopback_host(raw_host: str) -> bool:
     return parsed.hostname in _LOOPBACK_HOSTS and parsed.username is None and parsed.password is None
 
 
-def _is_loopback_request(ctx: RequestContext) -> bool:
+def is_loopback_request(ctx: RequestContext) -> bool:
     host_header = _get_header(ctx.flow, "host").strip()
     if host_header:
         return _is_loopback_host(host_header)
@@ -117,7 +117,7 @@ def _json_response(flow: Any, status: int, payload: dict[str, Any]) -> None:
 
 
 def serve_metrics(ctx: RequestContext) -> Outcome:
-    if ctx.method != "GET" or ctx.path_clean not in _METRICS_PATHS or not _is_loopback_request(ctx):
+    if ctx.method != "GET" or ctx.path_clean not in _METRICS_PATHS or not is_loopback_request(ctx):
         return Outcome.CONTINUE
     metrics_bytes = json.dumps(ctx.addon.metrics.to_dict(), indent=2).encode("utf-8")
     ctx.flow.response = _make_http_response(ctx.flow, 200, metrics_bytes, _JSON_HEADERS)
@@ -166,7 +166,7 @@ def _mode_get(ctx: RequestContext) -> None:
 
 
 def serve_mode(ctx: RequestContext) -> Outcome:
-    if ctx.path_clean not in _MODE_PATHS or not _is_loopback_request(ctx):
+    if ctx.path_clean not in _MODE_PATHS or not is_loopback_request(ctx):
         return Outcome.CONTINUE
     if ctx.method == "POST":
         _mode_post(ctx)
@@ -178,7 +178,7 @@ def serve_mode(ctx: RequestContext) -> Outcome:
 
 
 def serve_html(ctx: RequestContext) -> Outcome:
-    if ctx.method != "GET" or ctx.path_clean != "/holon" or not _is_loopback_request(ctx):
+    if ctx.method != "GET" or ctx.path_clean != "/holon" or not is_loopback_request(ctx):
         return Outcome.CONTINUE
     dashboard_bytes = render_dashboard_html().encode("utf-8")
     ctx.flow.response = _make_http_response(
@@ -188,7 +188,7 @@ def serve_html(ctx: RequestContext) -> Outcome:
 
 
 def serve_dashboard(ctx: RequestContext) -> Outcome:
-    if not _is_loopback_request(ctx):
+    if not is_loopback_request(ctx):
         return Outcome.CONTINUE
     for handler in (serve_metrics, serve_mode, serve_html):
         if handler(ctx) is Outcome.HALT:

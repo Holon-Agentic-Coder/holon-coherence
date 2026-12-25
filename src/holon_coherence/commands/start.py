@@ -30,6 +30,7 @@ from holon_coherence.container.lifecycle import (
 )
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
+    LocalTarget,
     decode_declared_servers,
     detect_host_addresses,
     encode_declared_servers,
@@ -87,10 +88,12 @@ def plan_local_llm_route(
         return None
     host_addresses = detect_addrs()
     targets = (target, *(t for t in expand_equivalence_class(target, host_addresses) if t != target))
+    # why: the gateway spelling tells the proxy a host address is this machine, which a lone address cannot show
+    on_this_machine = (LocalTarget(GATEWAY_HOSTNAME, target.port),) if target.host in host_addresses else ()
     return LocalLlmRoute(
         target=target,
         targets=targets,
-        container_env_value=encode_declared_servers((targets,)),
+        container_env_value=encode_declared_servers(((*targets, *on_this_machine),)),
         host_addresses=host_addresses,
         no_proxy_plan=plan_no_proxy_pruning(merge_no_proxy(None), target, host_addresses),
     )

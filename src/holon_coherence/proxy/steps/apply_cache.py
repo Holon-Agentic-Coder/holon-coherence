@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 try:
     from mitmproxy import http
 except ImportError:
     http = None  # type: ignore[assignment]
 
+from holon_coherence.local_server_cache_scope import ScopedRequestInterceptor
 from holon_coherence.proxy.steps._headers import writable_headers
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, ResponseContext, hit_rate
 from holon_coherence.proxy.wire_log import log_telemetry
@@ -66,8 +67,11 @@ def store_response(ctx: ResponseContext) -> Outcome:
     # why: telemetry is still computed for streams by the record_metrics steps
     is_non_streaming_response = not ctx.is_sse
     if is_non_streaming_response:
-        scope = {"server_scope": ctx.server_scope} if ctx.server_scope else {}
-        ctx.addon.interceptor.intercept_response(
-            ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code, **scope
-        )
+        interceptor = ctx.addon.interceptor
+        if ctx.server_scope:
+            cast(ScopedRequestInterceptor, interceptor).intercept_response(
+                ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code, server_scope=ctx.server_scope
+            )
+        else:
+            interceptor.intercept_response(ctx.url, ctx.req_data, ctx.resp_data, status_code=ctx.status_code)
     return Outcome.CONTINUE

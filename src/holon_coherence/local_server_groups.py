@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from holon_coherence.host_local import (
     DECLARATION_END,
+    GATEWAY_HOSTNAME,
     LocalTarget,
     decode_declared_servers,
     decode_targets,
@@ -43,10 +44,17 @@ def server_name_prefix(target: LocalTarget) -> str | None:
     return f"{LOCAL_SERVER_PATH_PREFIX}{target.canonical}"
 
 
-# why: a declared loopback server carries its host addresses in its group, so a group without loopback is remote
+def _names_this_machine(target: LocalTarget) -> bool:
+    return is_loopback_host(target.host) or target.host == GATEWAY_HOSTNAME
+
+
+# why: a declared server of this machine carries a loopback or gateway spelling in its group, so a group without one
+# why: is remote; a flat list predates remote servers and named only hosts of this machine
 def targets_on_this_machine(spec: str | None) -> tuple[LocalTarget, ...]:
+    if spec and DECLARATION_END not in spec:
+        return decode_targets(spec)
     servers = decode_declared_servers(spec)
-    return tuple(target for group in servers if any(is_loopback_host(t.host) for t in group) for target in group)
+    return tuple(target for group in servers if any(map(_names_this_machine, group)) for target in group)
 
 
 def _is_private_ip(host: str) -> bool:

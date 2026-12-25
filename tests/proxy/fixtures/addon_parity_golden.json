@@ -4754,7 +4754,7 @@
         },
         "req_data_is_raw": false,
         "request": {
-          "host": "192.168.1.50",
+          "host": "host.docker.internal",
           "path": "/v1/chat/completions",
           "port": 8081,
           "scheme": "http",
@@ -4903,7 +4903,7 @@
           "tool_outputs_omitted": 0,
           "turns_summarized": 0
         },
-        "endpoint": "http://192.168.1.50:8081/v1/chat/completions",
+        "endpoint": "http://host.docker.internal:8081/v1/chat/completions",
         "flow_id": "parity-flow",
         "headers": {
           "content-type": "application/json"

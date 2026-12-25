@@ -39,7 +39,7 @@ class RequestInterceptor(Protocol):
     def detect_provider(self, url_or_path: str, payload: dict[str, Any] | None = None) -> str: ...
 
     def intercept_request_with_stats(
-        self, endpoint: str, request_json: dict[str, Any], server_scope: str = ""
+        self, endpoint: str, request_json: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any] | None, CleaningResult | None]: ...
 
     def intercept_request(
@@ -52,7 +52,6 @@ class RequestInterceptor(Protocol):
         request_json: dict[str, Any],
         response_json: dict[str, Any],
         status_code: int = 200,
-        server_scope: str = "",
     ) -> None: ...
 
 

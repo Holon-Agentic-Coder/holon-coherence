@@ -8,8 +8,9 @@ from typing import cast
 
 import pytest
 
+from holon_coherence.commands.start import plan_local_llm_route
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, encode_declared_servers, expand_equivalence_class
-from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, server_name_prefix
+from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, server_name_prefix, targets_on_this_machine
 from holon_coherence.proxy.addon import MitmproxyAddon
 from holon_coherence.proxy.local_server_selection import (
     ServerName,
@@ -470,11 +471,38 @@ def test_unnamed_request_with_a_single_remote_server_in_container_is_dialled_at_
     assert _dialled(ctx) == ("10.0.0.7", 8080, "http")
 
 
-def test_choice_says_whether_the_server_is_on_this_machine() -> None:
-    servers = (_declaration(OLLAMA), _declaration(LAN))
-    assert choose_local_server(read_server_name(_named(LocalTarget(HOST_ADDRESS, 11434))), servers).on_this_machine
-    assert not choose_local_server(read_server_name(_named(LAN)), servers).on_this_machine
-    assert not choose_local_server(ServerName(None, CHAT_PATH), (_declaration(LAN),)).on_this_machine
+def _host_address_declaration(target: LocalTarget) -> str:
+    route = plan_local_llm_route(
+        target.canonical, merge_no_proxy_fn=lambda _env: "", detect_addrs_fn=lambda: (target.host,)
+    )
+    assert route is not None
+    return route.container_env_value
+
+
+@pytest.mark.parametrize("path", [_named(LocalTarget(HOST_ADDRESS, 11434)), CHAT_PATH], ids=["named", "unnamed"])
+def test_host_address_declared_alone_in_container_is_dialled_through_the_gateway(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", _host_address_declaration(LocalTarget(HOST_ADDRESS, 11434)))
+    _, ctx = _route(path)
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
+
+
+def test_flat_list_in_container_is_dialled_through_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "192.168.1.50:8081")
+    _, ctx = _route(CHAT_PATH)
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 8081, "http")
+
+
+def test_only_servers_of_this_machine_are_reached_through_the_gateway() -> None:
+    host_address = LocalTarget(HOST_ADDRESS, 11434)
+    spec = _host_address_declaration(host_address) + encode_declared_servers((_declaration(OLLAMA), _declaration(LAN)))
+    assert host_address in targets_on_this_machine(spec)
+    assert OLLAMA in targets_on_this_machine(spec)
+    assert LAN not in targets_on_this_machine(spec)
+    assert targets_on_this_machine("10.0.0.7:8080") == (LAN,)
 
 
 class _ConnectData:

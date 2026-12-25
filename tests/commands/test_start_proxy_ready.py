@@ -222,9 +222,14 @@ class TestWaitForProxyReady:
 
 
 def test_capability_probe_returns_the_document_of_a_newer_proxy() -> None:
-    read = Recorder.returning(b'{"contract_version": 1, "features": ["local-server-names"]}')
+    asked: list[int] = []
+
+    def read(port: int) -> bytes:
+        asked.append(port)
+        return b'{"contract_version": 1, "features": ["local-server-names"]}'
+
     assert fetch_capability(8080, read_fn=read) == capability_document()
-    assert read.calls == [((8080,), {})]
+    assert asked == [8080]
 
 
 @pytest.mark.parametrize(
@@ -247,7 +252,7 @@ def test_capability_probe_of_an_older_or_absent_proxy_is_none(answer: BaseExcept
     "body", [b"<html>404 page not found</html>", b"\xff\xfe", b""], ids=["html", "binary", "empty"]
 )
 def test_capability_probe_of_a_non_json_answer_is_none(body: bytes) -> None:
-    assert fetch_capability(8080, read_fn=Recorder.returning(body)) is None
+    assert fetch_capability(8080, read_fn=lambda _port: body) is None
 
 
 def test_capability_probe_reads_the_capability_path_without_a_proxy(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3,8 +3,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
-from typing import Any
+from typing import Any, cast
 
+from holon_coherence.local_server_cache_scope import ScopedRequestInterceptor
 from holon_coherence.payload_cleaner import in_place_cleaning
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, RequestInterceptor
@@ -31,7 +32,8 @@ def _intercept(interceptor: RequestInterceptor, url: str, data: Any, server_scop
     if hasattr(interceptor, "intercept_request_with_stats"):
         # why: an interceptor without the keyword still serves cloud traffic; a scoped request must reach the scope
         if server_scope:
-            return interceptor.intercept_request_with_stats(url, data, server_scope=server_scope)
+            scoped = cast(ScopedRequestInterceptor, interceptor)
+            return scoped.intercept_request_with_stats(url, data, server_scope=server_scope)
         return interceptor.intercept_request_with_stats(url, data)
     cleaned_data, cached_resp = interceptor.intercept_request(url, data)
     return cleaned_data, cached_resp, None

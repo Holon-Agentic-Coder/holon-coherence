@@ -415,12 +415,13 @@ handles both:
   rewritten. Other RFC1918 hosts, public endpoints and link-local addresses are left untouched, so a genuinely remote
   inference box on the LAN cannot be silently redirected onto the host. The port the proxy itself is published on is
   also never rewritten -- do not run the model server on the proxy port.
-- **Remote servers are dialled where they are**: only a server on this machine (a loopback spelling, together with the
-  host's own addresses declared beside it) is reached through `host.docker.internal`. A declared server elsewhere,
+- **Remote servers are dialled where they are**: only a server on this machine (a loopback spelling or one of the
+  host's own addresses) is reached through `host.docker.internal`. A declared server elsewhere,
   such as `10.0.0.7:8080`, is dialled at that address. When the container cannot reach it, the request fails with
   mitmproxy's 502 page carrying the connect error for that address, and the proxy log says
   `local server <host>:<port> could not be reached ... the request was not sent to any other server`. A host address
-  declared alone, without its loopback spelling, counts as a remote server.
+  declared alone is recorded with its `host.docker.internal` spelling, so it still counts as this machine. A server
+  list in the older comma form, without `;`, names only servers of this machine and is reached through the gateway.
 - **Verified before it changes anything**: pruning happens only after the proxy container proves it can dial the
   endpoint through the host gateway. If it cannot, `NO_PROXY` is left alone and the CLI prints why -- a working direct
   call is preferred over a broken proxied one. A server bound only to `127.0.0.1` (Ollama's default on Linux) needs
