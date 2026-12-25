@@ -4,11 +4,16 @@ import re
 from collections.abc import Collection
 
 _JOINED_LINE = "\0"
+_CONTROL_LETTER = "\1"
 _QUOTING = re.compile(r"""\$?['"]|\\""")
-_ESCAPE = re.compile(
-    r"""\\(?:[abfnrtv]|c.|0?(?P<octal>[0-7]{1,3})"""
-    r"""|(?P<hexadecimal>x\{[0-9A-Fa-f]+|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8})\}?)""",
-    re.DOTALL,
+# why: printf %b reads '\0' and three more octal digits, while a printf format and $'...' stop after three in all.
+_ESCAPES = tuple(
+    re.compile(
+        rf"""\\(?:(?P<control>[abfnrtv])|c.|(?P<octal>{octal})"""
+        r"""|(?P<byte>x\{[0-9A-Fa-f]+|x[0-9A-Fa-f]{1,2})\}?|(?P<unicode>u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}))""",
+        re.DOTALL,
+    )
+    for octal in ("0?[0-7]{1,3}", "[0-7]{1,3}")
 )
 _SHELL_PIECE = re.compile(
     r"""(?P<unreadable>\$'(?:\\[^0-7xuUc]|[^'\\])*\\[0-7xuUc])"""
@@ -19,6 +24,7 @@ _SHELL_PIECE = re.compile(
     re.DOTALL,
 )
 _HASH_INSIDE_WORD = re.compile(r"(?:\\\n)*\#")
+_CASE_WORD = re.compile(r"(?<!\w)case(?!\w)")
 
 
 def _closes_substitution(bracket: str, opened: list[str]) -> bool:
@@ -44,7 +50,10 @@ def text_without_comments(command: str) -> str | None:
             continue
         end = piece.end()
         word_goes_on = piece["quoted"] or _closes_substitution(piece["bracket"], opened)
-        if word_goes_on and (inside_word := _HASH_INSIDE_WORD.match(command, end)):
+        # why: a case pattern also ends in ')', so after 'case' a ')' may close a substitution unnoticed.
+        if (inside_word := _HASH_INSIDE_WORD.match(command, end)) and (
+            word_goes_on or (piece["bracket"] == ")" and _CASE_WORD.search(command, 0, end))
+        ):
             end = inside_word.end()
         kept.append(command[position:end])
         position = end
@@ -52,19 +61,26 @@ def text_without_comments(command: str) -> str | None:
 
 
 def _escaped_character(escape: re.Match[str]) -> str:
+    if escape["control"]:
+        return _CONTROL_LETTER + escape["control"]
     code = ord(" ")
     if escape["octal"]:
-        code = int(escape["octal"], 8)
-    elif escape["hexadecimal"]:
-        code = int(escape["hexadecimal"][1:].lstrip("{"), 16)
+        code = int(escape["octal"], 8) & 0xFF
+    elif escape["byte"]:
+        code = int(escape["byte"][1:].lstrip("{"), 16) & 0xFF
+    elif escape["unicode"]:
+        code = int(escape["unicode"][1:], 16)
     return chr(code) if code < 128 else " "
 
 
 def named_program(command: str, programs: Collection[str]) -> str | None:
-    spellings = "|".join(f"{_JOINED_LINE}*".join(program) for program in sorted(programs))
-    named = re.compile(rf"(?<!\w)(?:{spellings})(?!\w)", re.IGNORECASE)
+    letters_between = f"{_JOINED_LINE}*{_CONTROL_LETTER}?"
+    spellings = "|".join(letters_between.join(program) for program in sorted(programs))
+    # why: each '\n' or '\a' may be a control character, which ends a word, or the plain letter in a second shell.
+    word_start = rf"(?:(?<![\w{_CONTROL_LETTER}])|(?<={_CONTROL_LETTER}\w)){_CONTROL_LETTER}?"
+    named = re.compile(rf"{word_start}(?P<program>{spellings})(?!\w)", re.IGNORECASE)
     joined = command.replace("\\\n", _JOINED_LINE)
-    for reading in (joined, _ESCAPE.sub(" ", joined), _ESCAPE.sub(_escaped_character, joined)):
+    for reading in (joined, *(escape.sub(_escaped_character, joined) for escape in _ESCAPES)):
         if match := named.search(_QUOTING.sub("", reading)):
-            return match[0].replace(_JOINED_LINE, "").lower()
+            return match["program"].replace(_JOINED_LINE, "").replace(_CONTROL_LETTER, "").lower()
     return None

@@ -45,6 +45,14 @@ AGY_PROGRAMS = frozenset(("agy", "antigravity"))
         ("bash -c \"$'\\u0061g\\U00000079'\"", "agy"),
         ("bash -c \"eval $'true\\cJagy'\"", "agy"),
         ("echo $(true)#x; $'\\x61gy'", "agy"),
+        ("printf 'true\\n\\141gy\\0121' | sh", "agy"),
+        ("bash -c \"$'\\541gy' -p hi\"", "agy"),
+        ("printf '\\541gy -p hi' | sh", "agy"),
+        ("bash -c \"$'\\x{161}gy' -p hi\"", "agy"),
+        ("bash -c \"\\a$'\\x67'y\"", "agy"),
+        ("printf 'true\\n\\\\a\\x67y' | sh", "agy"),
+        ("printf 'true\\nagy\\ntrue' | sh", "agy"),
+        ("bash -c \"a\\n$'\\x74'igravity\"", "antigravity"),
     ],
 )
 def test_named_program_finds_the_name_anywhere(command: str, program: str) -> None:
@@ -61,6 +69,8 @@ def test_named_program_finds_the_name_anywhere(command: str, program: str) -> No
         "echo hi",
         "sed 's/\\(a\\)b/\\1/'",
         "printf '\\033[1m\\U7fffffffgy'",
+        "printf '\\u0161gy'",
+        "printf 'x\\agy'",
     ],
 )
 def test_named_program_ignores_longer_words(command: str) -> None:
@@ -80,6 +90,8 @@ def test_named_program_ignores_longer_words(command: str) -> None:
         ("echo hi # `don't`; x\nclaude", "echo hi \nclaude"),
         ("(true)# don't\nclaude", "(true)\nclaude"),
         ("echo $( (true)# don't\n)", "echo $( (true)\n)"),
+        ("(true)# in case\nclaude", "(true)\nclaude"),
+        ("case x in x) echo;; esac # don't\nclaude", "case x in x) echo;; esac \nclaude"),
     ],
 )
 def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) -> None:
@@ -101,6 +113,8 @@ def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) 
         "echo $((1 + (2)))#x; claude",
         "echo `true`#x; claude",
         "echo $(echo `true`)#x; claude",
+        "echo $(case x in x) echo;; esac)#x; claude",
+        "(echo $(case x in x) echo;; esac)#x; claude)",
         "echo a\\\n#b; claude",
         'echo "a"\\\n#b; claude',
         "echo a\f#b; claude",
