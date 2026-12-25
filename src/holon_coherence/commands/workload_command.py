@@ -16,62 +16,117 @@ _ESCAPES = tuple(
     )
     for octal in ("0?[0-7]{1,3}", "[0-7]{1,3}")
 )
+_COMMENT = re.compile(r"(?:\\\n)*\#(?P<until_backtick>(?:\\[^\n]?|[^\n`\\])*)[^\n]*")
 _SHELL_PIECE = re.compile(
     r"""(?P<unreadable>\$'(?:\\[^0-7xuUc]|[^'\\])*\\[0-7xuUc])"""
-    r"""|(?P<comment>(?<![^ \t\n;&|()<>`])(?:\\\n)*\#(?:\\[^\n]?|[^\n`\\])*)(?P<after_backtick>[^\n]*)"""
+    r"""|(?P<blank>[ \t]+)"""
+    r"""|(?P<word>(?:\\\n|\$(?!['(])|[^ \t\n;&|()<>`'"\\$])+)(?P<whole>(?=[ \t\n;&|()<>`]|\Z))?"""
     r"""|(?P<quoted>\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*")"""
     r"""|(?P<bracket>[$<>]?\(|\)|`)"""
-    r"""|(?P<separator>[;&|\n]|(?<![^ \t\n;&|()<>`])in(?=(?:[ \t]|\\\n)+esac))"""
-    r"""|(?P<unclosed>['"\\])""",
+    r"""|(?P<redirection>[<>][&|]?)"""
+    r"""|(?P<separator>;;&?|;&|[;&|\n])""",
     re.DOTALL,
 )
-_HASH_INSIDE_WORD = re.compile(r"(?:\\\n)*\#")
-_CASE_KEYWORD = re.compile(
-    r"""(?:[ \t]|\\\n)*(?:(?:if|then|elif|else|while|until|do|time|coproc|!|\{)(?:[ \t]|\\\n)+)*"""
-    r"""(?:(?P<case>case)(?=[ \t]|\\\n)|esac(?=[ \t\n;&|()<>`]|\\\n|\Z))"""
-)
+_BLOCK_WORDS = ("if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "{", "}")
+_EXPECTED_AFTER = {
+    **dict.fromkeys((*_BLOCK_WORDS, "!", "time", "-p", "--"), "command"),
+    **dict.fromkeys(("function", "for", "select"), "name"),
+    "coproc": "command or name",
+    "case": "subject",
+    "[[": "argument",
+}
 
 
-def _track_case(command: str, position: int, opened: list[str]) -> None:
-    keyword = _CASE_KEYWORD.match(command, position)
-    if keyword and keyword["case"]:
-        opened.append("case")
-    elif keyword and opened[-1:] == ["case"]:
-        opened.pop()
+class _ShellReader:
+    def __init__(self) -> None:
+        self.opened = [""]
+        self.expected = "command"
+        self.in_word = False
 
+    def read(self, piece: re.Match[str]) -> None:
+        if piece["bracket"]:
+            self._read_bracket(piece["bracket"], after_equals=piece.string.endswith("=", 0, piece.start()))
+        elif piece["separator"]:
+            self._read_separator(piece["separator"])
+        elif piece["blank"]:
+            self.in_word = False
+        elif piece["word"]:
+            self._read_word(piece["word"].replace("\\\n", ""), whole=piece["whole"] is not None)
+        else:
+            self.expected = "argument"
+            self.in_word = bool(piece["quoted"])
 
-def _closes_substitution(bracket: str, opened: list[str]) -> bool:
-    if bracket == "`" and "`" in opened:
-        del opened[opened.index("`") :]
-        return True
-    if bracket == ")":
-        # why: inside an open case a ')' ends a pattern and closes nothing.
-        return bool(opened) and opened[-1] not in ("`", "case") and opened.pop() != "("
-    opened.append(bracket)
-    return False
+    def _read_word(self, word: str, *, whole: bool) -> None:
+        if not word or self.in_word:
+            return
+        self.in_word = True
+        place = (self.opened[-1], self.expected, word if whole else "")
+        if place == ("case", "argument", "in"):
+            self.opened[-1] = self.expected = "pattern"
+            return
+        if place in (("pattern", "pattern", "esac"), ("branch", "command", "esac"), ("[[", "argument", "]]")):
+            self.opened.pop()
+            self.expected = "command"
+            return
+        may_be_keyword = whole and self.expected.startswith("command")
+        if may_be_keyword and word in ("case", "[["):
+            self.opened.append(word)
+        after_plain_word = "command" if self.expected.endswith("name") else "argument"
+        self.expected = _EXPECTED_AFTER.get(word, after_plain_word) if may_be_keyword else after_plain_word
+
+    def _read_separator(self, separator: str) -> None:
+        self.in_word = False
+        if self.opened[-1] == "branch" and separator in (";;", ";&", ";;&"):
+            self.opened[-1] = self.expected = "pattern"
+        elif self.opened[-1] not in ("case", "pattern", "[[", "list"):
+            self.expected = "command"
+
+    def _read_bracket(self, bracket: str, *, after_equals: bool) -> None:
+        if bracket == ")":
+            self._close_bracket()
+        elif bracket == "`" and "`" in self.opened:
+            del self.opened[self.opened.index("`") :]
+            self.expected = "argument"
+            self.in_word = True
+        elif bracket == "(" and self.expected == "pattern":
+            self.expected = "argument"
+            self.in_word = False
+        else:
+            is_list = bracket == "(" and (after_equals or self.opened[-1] in ("pattern", "[[", "list"))
+            self.opened.append("list" if is_list else bracket)
+            self.expected = "argument" if is_list else "command"
+            self.in_word = False
+
+    def _close_bracket(self) -> None:
+        if self.opened[-1] == "pattern":
+            self.opened[-1] = "branch"
+            self.expected = "command"
+            self.in_word = False
+            return
+        # why: a ')' cannot stand here in a real case or '[[', so the word was plain text, as in '$((case + 1))'.
+        while self.opened[-1] in ("case", "branch", "[["):
+            self.opened.pop()
+        self.in_word = self.opened[-1] in ("$(", "<(", ">(", "list")
+        self.expected = "argument" if self.in_word else "command"
+        if self.opened[-1] not in ("", "`"):
+            self.opened.pop()
 
 
 def text_without_comments(command: str) -> str | None:
     kept: list[str] = []
-    opened: list[str] = []
+    reader = _ShellReader()
     position = 0
-    _track_case(command, position, opened)
-    while piece := _SHELL_PIECE.search(command, position):
-        if piece["unreadable"] or piece["unclosed"]:
-            return None
-        if piece["comment"]:
-            kept.append(command[position : piece.start()])
-            position = piece.end("comment" if "`" in opened else "after_backtick")
+    while position < len(command):
+        if not reader.in_word and (comment := _COMMENT.match(command, position)):
+            position = comment.end("until_backtick" if "`" in reader.opened else 0)
             continue
-        end = piece.end()
-        word_goes_on = piece["quoted"] or (piece["bracket"] and _closes_substitution(piece["bracket"], opened))
-        if word_goes_on and (inside_word := _HASH_INSIDE_WORD.match(command, end)):
-            end = inside_word.end()
-        elif not piece["quoted"]:
-            _track_case(command, end, opened)
-        kept.append(command[position:end])
-        position = end
-    return "".join(kept) + command[position:]
+        piece = _SHELL_PIECE.match(command, position)
+        if piece is None or piece["unreadable"]:
+            return None
+        reader.read(piece)
+        kept.append(piece.group())
+        position = piece.end()
+    return "".join(kept)
 
 
 def _escaped_character(escape: re.Match[str]) -> str:
