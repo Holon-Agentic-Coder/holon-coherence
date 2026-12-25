@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -241,6 +242,15 @@ class TestStandaloneStartKeepsRunningServers:
         assert len(decode_declared_servers(spec)) == 1
         assert "Keeping" not in capsys.readouterr().out
 
+    def test_this_machines_host_name_is_declared_with_the_gateway_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(socket, "gethostname", lambda: "devbox")
+        spec, _ = self._start(tmp_path, monkeypatch, "", self._args("devbox:11434"))
+        assert decode_declared_servers(spec) == (
+            (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434)),
+        )
+
     def test_no_running_proxy_declares_only_the_new_server(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -255,11 +265,13 @@ class TestPortlessEndpoint:
         assert route is not None
         assert route.server_path == ""
 
-    def test_single_portless_server_receives_unnamed_requests(self) -> None:
+    def test_single_portless_server_refuses_unnamed_requests(self) -> None:
         servers = decode_declared_servers("localhost;")
         choice = choose_local_server(read_server_name("/v1/chat/completions"), servers)
         assert choice is not None
-        assert choice.target == LocalTarget("localhost")
+        assert choice.target is None
+        assert choice.status == 421
+        assert choice.refusal is not None and "localhost was declared without a port" in choice.refusal
 
     def test_portless_server_beside_a_named_one_refuses_unnamed_requests(self) -> None:
         servers = decode_declared_servers("localhost;127.0.0.1:8081;")

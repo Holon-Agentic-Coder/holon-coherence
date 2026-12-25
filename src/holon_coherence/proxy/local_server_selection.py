@@ -21,6 +21,10 @@ UNNAMED_WITH_SEVERAL_SERVERS_ADVICE = (
     "server stays declared until the proxy is stopped with `holon-coherence stop`"
 )
 PORTLESS_SERVERS_ADVICE = "declare the local server with a port so a request can name it"
+PORTLESS_SERVER_REFUSAL = (
+    "local server {host} was declared without a port, and its requests would reach this proxy again; "
+    "declare it with a port, for example --local-llm-base {host}:11434"
+)
 
 
 class ServerName(NamedTuple):
@@ -72,9 +76,20 @@ def _refuse(
     return LocalServerChoice(None, f"{message}; {advice}" if advice else message, status)
 
 
+def _refuse_portless(host: str, servers: tuple[tuple[LocalTarget, ...], ...]) -> LocalServerChoice:
+    return LocalServerChoice(
+        None,
+        f"holon-coherence: refused local request; {PORTLESS_SERVER_REFUSAL.format(host=host)}; "
+        f"declared local servers: {_describe(servers)}",
+        UNMATCHED_SERVER_STATUS,
+    )
+
+
 def _choose_named(target: LocalTarget, servers: tuple[tuple[LocalTarget, ...], ...]) -> LocalServerChoice:
     if any(target in group for group in servers):
         return LocalServerChoice(target)
+    if LocalTarget(target.host) in (spelling for group in servers for spelling in group):
+        return _refuse_portless(target.host, servers)
     return _refuse(f"{target.canonical} is not a declared local server", servers, UNMATCHED_SERVER_STATUS)
 
 
@@ -86,6 +101,9 @@ def choose_local_server(name: ServerName, servers: tuple[tuple[LocalTarget, ...]
     if not servers:
         return None
     if len(servers) == 1:
+        # why: a request without a name reached this proxy's own port, which a portless server would keep
+        if servers[0][0].port is None:
+            return _refuse_portless(servers[0][0].host, servers)
         return LocalServerChoice(servers[0][0])
     return _refuse(
         f"{len(servers)} local servers are declared and the request names none",

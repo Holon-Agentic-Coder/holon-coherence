@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Callable
 
 from holon_coherence.host_local import (
@@ -49,37 +48,6 @@ def _names_this_machine(target: LocalTarget) -> bool:
     return is_loopback_host(target.host) or target.host == GATEWAY_HOSTNAME
 
 
-def _is_private_ip(host: str) -> bool:
-    try:
-        return ipaddress.ip_address(host).is_private
-    except ValueError:
-        return False
-
-
-# why: an old proxy wrote a port's whole loopback class beside its private host addresses; a user list does not
-def _is_former_host_address(
-    group: tuple[LocalTarget, ...], whole_loopback_ports: set[int | None], host_addresses: tuple[str, ...]
-) -> bool:
-    (target, *rest) = group
-    return (
-        not rest
-        and target.port in whole_loopback_ports
-        and _is_private_ip(target.host)
-        and not is_loopback_host(target.host)
-        and target.host not in host_addresses
-    )
-
-
-def _whole_loopback_ports(groups: tuple[tuple[LocalTarget, ...], ...]) -> set[int | None]:
-    spelled = {(t.host, t.port) for group in groups for t in group}
-    return {port for host, port in spelled if host == "localhost" and ("127.0.0.1", port) in spelled}
-
-
-def _with_former_addresses(group: tuple[LocalTarget, ...], former: list[LocalTarget]) -> tuple[LocalTarget, ...]:
-    joined = (t for t in former if any(s.port == t.port and is_loopback_host(s.host) for s in group))
-    return (*group, *joined)
-
-
 # why: the container cannot detect host addresses, so a lone host address must carry the gateway spelling to count
 def _with_gateway_spelling(group: tuple[LocalTarget, ...], host_addresses: tuple[str, ...]) -> tuple[LocalTarget, ...]:
     if any(map(_names_this_machine, group)) or not any(t.host in host_addresses for t in group):
@@ -87,21 +55,19 @@ def _with_gateway_spelling(group: tuple[LocalTarget, ...], host_addresses: tuple
     return (*group, LocalTarget(GATEWAY_HOSTNAME, group[0].port))
 
 
+# why: an older comma list cannot say which spellings were one server; only this machine's spellings are known alike
+def _flat_servers(spec: str, host_addresses: tuple[str, ...]) -> tuple[tuple[LocalTarget, ...], ...]:
+    servers: dict[object, tuple[LocalTarget, ...]] = {}
+    for target in decode_targets(spec):
+        key = target.port if _names_this_machine(target) or target.host in host_addresses else target
+        servers[key] = (*servers.get(key, ()), target)
+    return tuple(servers.values())
+
+
 def _declared_servers(spec: str, host_addresses: tuple[str, ...]) -> tuple[tuple[LocalTarget, ...], ...]:
-    groups = decode_declared_servers(spec, host_addresses)
     if not spec or DECLARATION_END in spec:
-        return groups
-    return tuple(_with_gateway_spelling(group, host_addresses) for group in groups)
-
-
-def _running_servers(spec: str, host_addresses: tuple[str, ...]) -> tuple[tuple[LocalTarget, ...], ...]:
-    groups = decode_declared_servers(spec, host_addresses)
-    if not spec or DECLARATION_END in spec:
-        return groups
-    whole_loopback_ports = _whole_loopback_ports(groups)
-    former = [g[0] for g in groups if _is_former_host_address(g, whole_loopback_ports, host_addresses)]
-    kept = (g for g in groups if not _is_former_host_address(g, whole_loopback_ports, host_addresses))
-    return tuple(_with_gateway_spelling(_with_former_addresses(g, former), host_addresses) for g in kept)
+        return decode_declared_servers(spec, host_addresses)
+    return tuple(_with_gateway_spelling(group, host_addresses) for group in _flat_servers(spec, host_addresses))
 
 
 # why: the container groups a flat list without host addresses, the same way server selection does, so only its
@@ -130,5 +96,5 @@ def join_declared_specs(running_spec: str, declared_spec: str, host_addresses: C
     if _names_only_loopback(specs):
         return encode_targets(decode_targets(",".join(specs)))
     current = host_addresses() if any(spec and DECLARATION_END not in spec for spec in specs) else ()
-    running, declared = _running_servers(running_spec, current), _declared_servers(declared_spec, current)
+    running, declared = _declared_servers(running_spec, current), _declared_servers(declared_spec, current)
     return encode_declared_servers((*running, *declared))

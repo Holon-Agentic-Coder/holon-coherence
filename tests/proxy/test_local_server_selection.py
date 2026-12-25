@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import itertools
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,13 @@ from typing import cast
 import pytest
 
 from holon_coherence.commands.start import plan_local_llm_route
-from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, encode_declared_servers, expand_equivalence_class
+from holon_coherence.host_local import (
+    GATEWAY_HOSTNAME,
+    LocalTarget,
+    decode_declared_servers,
+    encode_declared_servers,
+    expand_equivalence_class,
+)
 from holon_coherence.local_server_groups import (
     LOCAL_SERVER_PATH_PREFIX,
     declare_servers_of_this_machine,
@@ -30,6 +37,10 @@ from holon_coherence.proxy.steps.route_local_target import route_local_target
 ROUTE_MODULE = "holon_coherence.proxy.steps.route_local_target"
 PROXY_PORT = 8080
 CHAT_PATH = "/v1/chat/completions"
+PORTLESS_REFUSAL = (
+    "local server {host} was declared without a port, and its requests would reach this proxy again; "
+    "declare it with a port, for example --local-llm-base {host}:11434"
+)
 OPENAI_BODY = json.dumps({"model": "m", "messages": [{"role": "user", "content": "project secret"}]})
 HOST_ADDRESS = "192.168.1.5"
 
@@ -374,13 +385,50 @@ class TestSelectionRule:
     def test_unnamed_request_without_servers_keeps_behaviour(self) -> None:
         assert choose_local_server(ServerName(None, "/"), ()) is None
 
-    def test_portless_legacy_declaration_forwards_unnamed_request_without_changing_port(
+    def test_portless_legacy_declaration_refuses_an_unnamed_request_instead_of_dialling_the_proxy(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "custom-host")
         outcome, ctx = _route(CHAT_PATH)
-        assert outcome is Outcome.CONTINUE
-        assert _dialled(ctx) == ("custom-host", PROXY_PORT, "http")
+        assert outcome is Outcome.HALT
+        assert ctx.flow.response.status_code == 421
+        assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+        message = json.loads(ctx.flow.response.content)["error"]["message"]
+        assert PORTLESS_REFUSAL.format(host="custom-host") in message
+
+    @pytest.mark.parametrize("spec", ["localhost", "localhost;"])
+    def test_single_portless_server_refuses_an_unnamed_request_to_the_proxy_port(
+        self, monkeypatch: pytest.MonkeyPatch, spec: str
+    ) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
+        outcome, ctx = _route(CHAT_PATH)
+        assert outcome is Outcome.HALT
+        assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+        message = json.loads(ctx.flow.response.content)["error"]["message"]
+        assert PORTLESS_REFUSAL.format(host="localhost") in message
+
+    def test_named_request_for_the_portless_spelling_beside_a_named_server_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost;127.0.0.1:8081;")
+        outcome, ctx = _route(_named(OLLAMA))
+        assert outcome is Outcome.HALT
+        assert ctx.flow.response.status_code == 421
+        assert _dialled(ctx) == ("127.0.0.1", PROXY_PORT, "http")
+        message = json.loads(ctx.flow.response.content)["error"]["message"]
+        assert PORTLESS_REFUSAL.format(host="localhost") in message
+        _, named = _route(_named(LLAMA))
+        assert _dialled(named) == ("127.0.0.1", 8081, "http")
+
+    def test_request_to_a_portless_server_itself_is_left_to_the_connect_rewrite(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost")
+        request = _StubRequest(CHAT_PATH, host="localhost", port=11434)
+        ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(request))
+        assert route_local_target(ctx) is Outcome.CONTINUE
+        assert ctx.flow.response is None
+        assert _dialled(ctx) == ("localhost", 11434, "http")
 
     def test_refusal_names_every_declared_server_by_its_declared_spelling(self) -> None:
         servers = (_declaration(OLLAMA), _declaration(LAN))
@@ -516,12 +564,58 @@ def test_all_loopback_typed_flat_list_is_left_flat() -> None:
     assert declare_servers_of_this_machine("localhost:11434", no_detection) == "localhost:11434"
 
 
-def test_old_proxy_flat_list_is_joined_with_its_former_host_address(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_old_proxy_flat_list_keeps_a_former_host_address_as_its_own_server(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = join_declared_specs("localhost:8081,127.0.0.1:8081,192.168.1.50:8081", "localhost:8081", lambda: ())
     _in_container(monkeypatch)
     monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
     _, ctx = _route(_named(LocalTarget("192.168.1.50", 8081)))
-    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 8081, "http")
+    assert _dialled(ctx) == ("192.168.1.50", 8081, "http")
+
+
+def _spellings(port: int) -> tuple[LocalTarget, ...]:
+    hosts = ("localhost", "127.0.0.1", "::1", GATEWAY_HOSTNAME, HOST_ADDRESS, "10.0.0.7", "203.0.113.9")
+    return tuple(LocalTarget(host, port) for host in hosts)
+
+
+def _means_this_machine(target: LocalTarget) -> bool:
+    return target.host in ("localhost", "127.0.0.1", "::1", GATEWAY_HOSTNAME, HOST_ADDRESS)
+
+
+def _expected_servers(mix: tuple[LocalTarget, ...]) -> set[frozenset[LocalTarget]]:
+    here = {port: frozenset(t for t in mix if t.port == port and _means_this_machine(t)) for port in (11434, 8081)}
+    return {group for group in here.values() if group} | {frozenset({t}) for t in mix if not _means_this_machine(t)}
+
+
+def _assert_old_flat_list_is_regrouped(mix: tuple[LocalTarget, ...]) -> None:
+    spec = join_declared_specs(",".join(t.canonical for t in mix), "", lambda: (HOST_ADDRESS,))
+    servers = decode_declared_servers(spec)
+    assert {frozenset(group) & set(mix) for group in servers} == _expected_servers(mix), mix
+    on_this_machine = set(targets_on_this_machine(spec))
+    assert {t for t in mix if _means_this_machine(t)} <= on_this_machine, mix
+    assert not {t for t in mix if not _means_this_machine(t)} & on_this_machine, mix
+    for target in mix:
+        assert choose_local_server(ServerName(target, "/"), servers) == (target, None, 200), mix
+
+
+def test_old_flat_list_in_every_order_is_this_machine_once_and_every_other_address_alone() -> None:
+    for mix in itertools.permutations(_spellings(11434)):
+        _assert_old_flat_list_is_regrouped(mix)
+
+
+def test_old_flat_list_in_every_mix_over_two_ports_is_this_machine_once_per_port() -> None:
+    for size in (1, 2, 3):
+        for mix in itertools.permutations((*_spellings(11434), *_spellings(8081)), size):
+            _assert_old_flat_list_is_regrouped(mix)
+
+
+def test_old_flat_list_dials_a_named_private_server_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = join_declared_specs("localhost:11434,127.0.0.1:11434,10.0.0.7:11434", "", lambda: (HOST_ADDRESS,))
+    _in_container(monkeypatch)
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
+    _, ctx = _route(_named(LocalTarget("10.0.0.7", 11434)))
+    assert _dialled(ctx) == ("10.0.0.7", 11434, "http")
+    _, ctx = _route(_named(OLLAMA))
+    assert _dialled(ctx) == (GATEWAY_HOSTNAME, 11434, "http")
 
 
 def test_flat_list_in_container_dials_a_private_server_beside_the_loopback_class_where_it_is(
@@ -616,3 +710,21 @@ def test_legacy_comma_list_with_two_servers_reaches_each_named_one(monkeypatch: 
     _, lan = _route(_named(LocalTarget("10.0.0.7", 11434)))
     assert _dialled(local) == ("localhost", 11434, "http")
     assert _dialled(lan) == ("10.0.0.7", 11434, "http")
+
+
+def test_cloud_request_with_the_callers_key_continues_unchanged_beside_a_declared_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _declare(monkeypatch, OLLAMA)
+    cloud = _StubRequest("/v1/messages", host="api.anthropic.com", port=443)
+    cloud.scheme = "https"
+    cloud.headers["x-api-key"] = "sk-ant-real"
+    ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(cloud))
+    assert route_local_target(ctx) is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert (cloud.host, cloud.port, cloud.scheme, cloud.path) == ("api.anthropic.com", 443, "https", "/v1/messages")
+    assert cloud.headers["x-api-key"] == "sk-ant-real"
+    outcome, local = _route(_named(OLLAMA))
+    assert outcome is Outcome.CONTINUE
+    assert _dialled(local) == ("localhost", 11434, "http")
+    assert "sk-ant-real" not in local.flow.request.headers.values()

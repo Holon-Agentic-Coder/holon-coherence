@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -35,6 +36,7 @@ from holon_coherence.host_local import (
     detect_host_addresses,
     encode_declared_servers,
     expand_equivalence_class,
+    normalize_host,
     parse_local_target,
     plan_no_proxy_pruning,
 )
@@ -80,6 +82,7 @@ def plan_local_llm_route(
     *,
     merge_no_proxy_fn: Callable[[dict[str, str] | None], str] | None = None,
     detect_addrs_fn: Callable[[], tuple[str, ...]] | None = None,
+    host_name_fn: Callable[[], str] | None = None,
 ) -> LocalLlmRoute | None:
     merge_no_proxy = merge_no_proxy_fn or merge_no_proxy_values
     detect_addrs = detect_addrs_fn or detect_host_addresses
@@ -89,7 +92,9 @@ def plan_local_llm_route(
     host_addresses = detect_addrs()
     targets = (target, *(t for t in expand_equivalence_class(target, host_addresses) if t != target))
     # why: the gateway spelling tells the proxy a host address is this machine, which a lone address cannot show
-    on_this_machine = (LocalTarget(GATEWAY_HOSTNAME, target.port),) if target.host in host_addresses else ()
+    host_name = normalize_host((host_name_fn or socket.gethostname)())
+    names_this_machine = target.host in host_addresses or target.host == host_name
+    on_this_machine = (LocalTarget(GATEWAY_HOSTNAME, target.port),) if names_this_machine else ()
     return LocalLlmRoute(
         target=target,
         targets=targets,
@@ -123,7 +128,7 @@ def ensure_proxy_running(
     )
     container_started = ProxyLifecycle(config).start()
     if host_local_spec:
-        require_local_server_names(port)
+        require_local_server_names(port, started=container_started)
     return container_started
 
 
@@ -145,7 +150,7 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
             f"Error: --local-llm-base port ({route.target.port}) cannot be the same as proxy port ({args.port}).",
         )
     inherited = decode_declared_servers(initial_spec, route.host_addresses)
-    return encode_declared_servers((*inherited, route.targets)), route
+    return encode_declared_servers((*inherited, *decode_declared_servers(route.container_env_value))), route
 
 
 def _in_container_inspector_banner(web_port: int) -> str:

@@ -853,7 +853,9 @@ class TestRunNamesItsLocalServer:
         with pytest.raises(CommandExit) as exc_info:
             self._run(["claude", "-p", "x"], execute)
         assert exc_info.value.exit_code == 1
-        assert "holon-coherence start --build" in (exc_info.value.message or "")
+        assert "stop it with `holon-coherence stop`, then run `holon-coherence start --build`" in (
+            exc_info.value.message or ""
+        )
         assert execute.calls == []
 
     def test_without_a_local_endpoint_the_proxy_is_not_asked_and_env_is_unchanged(
@@ -878,3 +880,62 @@ class TestRunNamesItsLocalServer:
         assert probe.calls == [((9191,), {})]
         (_, env), _ = execute.calls[0]
         assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:9191/holon-local/localhost:8081"
+
+
+CALLER_ANTHROPIC_KEYS = {"ANTHROPIC_API_KEY": "sk-ant-real", "ANTHROPIC_AUTH_TOKEN": "tok-real"}
+
+
+class TestCallerAnthropicKeyOnRun:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        for var in ("HOLON_LOCAL_LLM_BASE", "HOLON_LOCAL_LLM_ENDPOINT", "HOLON_AGENT_KEY", "HOLON_PROXY_PORT"):
+            monkeypatch.delenv(var, raising=False)
+        for var, value in CALLER_ANTHROPIC_KEYS.items():
+            monkeypatch.setenv(var, value)
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
+
+    @staticmethod
+    def _child_env(cmd: list[str]) -> dict[str, str]:
+        execute = Recorder.returning(0)
+        args = argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+        env_builder: Any = Recorder.returning({})
+        exec_proc: Any = execute
+        assert handle_run(args, env_builder_fn=env_builder, exec_proc_fn=exec_proc) == 0
+        ((_, env), _) = execute.calls[0]
+        return env
+
+    @pytest.mark.parametrize(
+        ("endpoint", "cmd"),
+        [
+            (None, ["claude", "-p", "hi"]),
+            ("localhost", ["claude", "-p", "hi"]),
+            ("localhost:11434", ["python", "x.py"]),
+            ("localhost:11434", ["codex", "exec", "hi"]),
+            ("localhost:11434", ["opencode"]),
+            ("localhost:11434", ["pi"]),
+        ],
+        ids=["no-endpoint", "portless", "python", "codex", "opencode", "pi"],
+    )
+    def test_cloud_traffic_keeps_the_callers_key(
+        self, monkeypatch: pytest.MonkeyPatch, endpoint: str | None, cmd: list[str]
+    ) -> None:
+        if endpoint:
+            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+        env = self._child_env(cmd)
+        assert {var: env[var] for var in CALLER_ANTHROPIC_KEYS} == CALLER_ANTHROPIC_KEYS
+        assert "holon-local" not in env.get("ANTHROPIC_BASE_URL", "")
+
+    @pytest.mark.parametrize("agent_key", [None, "holon-key"])
+    def test_named_local_route_never_carries_the_callers_key(
+        self, monkeypatch: pytest.MonkeyPatch, agent_key: str | None
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:11434")
+        if agent_key:
+            monkeypatch.setenv("HOLON_AGENT_KEY", agent_key)
+        env = self._child_env(["claude", "-p", "hi"])
+        assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8080/holon-local/localhost:11434"
+        assert env["ANTHROPIC_API_KEY"] == env["ANTHROPIC_AUTH_TOKEN"] == (agent_key or "sk-ant-local")
+        assert not {"sk-ant-real", "tok-real"} & set(env.values())

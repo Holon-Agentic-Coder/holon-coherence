@@ -95,7 +95,7 @@ def run_workload_ab_test(
         proxy_env_vars = build_proxy_env(proxy_url)
         base_env.update(proxy_env_vars)
         if local_llm_base:
-            require_local_server_names(proxy_port)
+            require_local_server_names(proxy_port, started=False)
             for program in shell_command_programs(command_str):
                 name_local_server(base_env, program, proxy_port, local_llm_base)
 

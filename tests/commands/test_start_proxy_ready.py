@@ -1,21 +1,32 @@
 from __future__ import annotations
 
+import argparse
 import email.message
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn, cast
 
 import pytest
 
+from holon_coherence.command_errors import CommandExit
+from holon_coherence.commands.local_server_handshake import OLD_PROXY_REFUSAL, STARTED_OLD_PROXY_REFUSAL
+from holon_coherence.commands.runner import handle_run
 from holon_coherence.commands.start import (
+    ensure_proxy_running,
+    handle_start,
     wait_for_proxy_ready,
 )
 from holon_coherence.container import proxy_readiness
+from holon_coherence.container.docker_run_args import ProxyLifecycleConfig
+from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.container.proxy_readiness import fetch_capability
 from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
+
+START = "holon_coherence.commands.start"
 
 
 class _Raising:
@@ -272,3 +283,123 @@ def test_capability_probe_reads_the_capability_path_without_a_proxy(monkeypatch:
     (request,), kwargs = urlopen.calls[0]
     assert request.full_url == "http://127.0.0.1:9191/holon/api/capability"
     assert kwargs == {"timeout": proxy_readiness.CAPABILITY_PROBE_TIMEOUT_SECONDS}
+
+
+class _OldProxyOnThePort:
+    def __init__(self) -> None:
+        self.old_running = True
+        self.new_running = False
+        self.launched: list[ProxyLifecycleConfig] = []
+
+    def port_in_use(self, port: int, **_kwargs: object) -> bool:
+        return port == 8080 and (self.old_running or self.new_running)
+
+    def fetch(self, port: int) -> object | None:
+        return capability_document() if port == 8080 and self.new_running else None
+
+    def stop(self) -> None:
+        self.old_running = False
+
+    def launch(self, lifecycle: ProxyLifecycle) -> None:
+        self.launched.append(lifecycle.config)
+        self.new_running = lifecycle.config.port == 8080 and lifecycle.config.rebuild
+
+
+class TestOldProxyRefusalNamesAWorkingFix:
+    HANDSHAKE = "holon_coherence.commands.local_server_handshake"
+
+    @pytest.fixture
+    def host(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _OldProxyOnThePort:
+        host = _OldProxyOnThePort()
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:11434")
+        for var in ("HOLON_HOST_LOCAL_HOSTS", "HOLON_PROXY_PORT", "HOLON_COHERENCE_WEB", "HOLON_CONTAINER_NAME"):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setattr(f"{self.HANDSHAKE}.fetch_capability", host.fetch)
+        monkeypatch.setattr(f"{self.HANDSHAKE}.is_port_in_use", host.port_in_use)
+        monkeypatch.setattr(f"{START}.is_port_in_use", host.port_in_use)
+        monkeypatch.setattr(f"{START}.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr(f"{START}.require_docker_daemon", Recorder.returning(None))
+        monkeypatch.setattr(f"{START}.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr(ProxyLifecycle, "prepare", Recorder.returning(None))
+        monkeypatch.setattr(ProxyLifecycle, "launch", lambda lifecycle: host.launch(lifecycle))
+        return host
+
+    @staticmethod
+    def _session(execute: Recorder) -> int:
+        args = argparse.Namespace(cmd=["claude", "-p", "hi"], proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+        env_builder: Any = Recorder.returning({})
+        exec_proc: Any = execute
+        return handle_run(args, env_builder_fn=env_builder, exec_proc_fn=exec_proc)
+
+    def test_refusal_names_stop_then_start_build_and_that_sequence_ends_with_a_new_proxy_on_the_port(
+        self, host: _OldProxyOnThePort
+    ) -> None:
+        execute = Recorder.returning(0)
+        with pytest.raises(CommandExit) as exc_info:
+            self._session(execute)
+        message = exc_info.value.message or ""
+        assert message == OLD_PROXY_REFUSAL
+        assert message.index("`holon-coherence stop`") < message.index("`holon-coherence start --build`")
+        assert "nothing was started and nothing was sent" in message
+        assert execute.calls == []
+
+        host.stop()
+        start_args = argparse.Namespace(
+            command="start",
+            port=8080,
+            detach=True,
+            image="holon-coherence:latest",
+            passive=False,
+            build=True,
+            local_llm_base=None,
+            web=False,
+            name=None,
+        )
+        handle_start(start_args)
+        (config,) = host.launched
+        assert (config.port, config.rebuild) == (8080, True)
+
+        assert self._session(execute) == 0
+        assert len(execute.calls) == 1
+
+    def test_start_build_with_the_old_proxy_still_running_does_not_take_its_port(
+        self, host: _OldProxyOnThePort, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{START}.find_available_port", Recorder.returning(8090))
+        handle_start(
+            argparse.Namespace(
+                command="start",
+                port=8080,
+                detach=True,
+                image="holon-coherence:latest",
+                passive=False,
+                build=True,
+                local_llm_base=None,
+                web=False,
+                name=None,
+            )
+        )
+        assert [config.port for config in host.launched] == [8090]
+        assert host.fetch(8080) is None
+
+    def test_proxy_started_by_this_command_from_a_stale_image_is_not_called_nothing_started(
+        self, host: _OldProxyOnThePort, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ProxyLifecycle, "start", Recorder.returning(True))
+        with pytest.raises(CommandExit) as exc_info:
+            ensure_proxy_running(port=8080, host_local_spec="localhost:11434")
+        message = exc_info.value.message or ""
+        assert message == STARTED_OLD_PROXY_REFUSAL
+        assert "nothing was started" not in message
+        assert "the proxy this command started does not understand local server names" in message
+        assert "nothing was sent" in message
+        assert message.index("`holon-coherence stop`") < message.index("`holon-coherence start --build`")
+
+    def test_reused_old_proxy_is_told_nothing_was_started(
+        self, host: _OldProxyOnThePort, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ProxyLifecycle, "start", Recorder.returning(False))
+        with pytest.raises(CommandExit) as exc_info:
+            ensure_proxy_running(port=8080, host_local_spec="localhost:11434")
+        assert exc_info.value.message == OLD_PROXY_REFUSAL

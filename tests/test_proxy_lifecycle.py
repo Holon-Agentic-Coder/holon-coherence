@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import itertools
 import os
 import stat
 import subprocess
@@ -872,15 +873,25 @@ class TestRecreationKeepsDeclaredServersApart:
         running = "localhost:11434,127.0.0.1:11434,192.168.2.13:11434"
         assert _recreated_servers(monkeypatch, tmp_path, running, "", local_model="b") == (OLLAMA_SERVER,)
 
-    def test_legacy_running_spec_after_a_host_address_change_keeps_one_server(
+    def test_legacy_running_spec_after_a_host_address_change_keeps_the_former_address_its_own_server(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(f"{LIFECYCLE}.detect_host_addresses", Recorder.returning(("10.0.0.5",)))
         running = "localhost:11434,127.0.0.1:11434,192.168.2.13:11434"
         moved = tuple(LocalTarget(host, 11434) for host in ("localhost", "127.0.0.1", "::1", "10.0.0.5"))
         servers = _recreated_servers(monkeypatch, tmp_path, running, encode_declared_servers((moved,)))
-        assert len(servers) == 1
-        assert {LocalTarget("192.168.2.13", 11434), *moved} == set(servers[0])
+        assert [set(server) for server in servers] == [set(moved), {LocalTarget("192.168.2.13", 11434)}]
+
+    @pytest.mark.parametrize(
+        "order",
+        list(itertools.permutations(("localhost:8080", "127.0.0.1:8080", "192.168.2.13:8080", "10.0.0.7:8080"))),
+    )
+    def test_legacy_running_spec_in_any_order_is_this_machine_once_and_a_remote_server_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: tuple[str, ...]
+    ) -> None:
+        servers = _recreated_servers(monkeypatch, tmp_path, ",".join(order), "", local_model="b")
+        here = {LocalTarget(host, 8080) for host in ("localhost", "127.0.0.1", "192.168.2.13")}
+        assert sorted(map(frozenset, servers), key=len) == [{LocalTarget("10.0.0.7", 8080)}, here]
 
     def test_grouped_running_spec_after_a_host_address_change_keeps_one_server(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _host_addresses: Recorder

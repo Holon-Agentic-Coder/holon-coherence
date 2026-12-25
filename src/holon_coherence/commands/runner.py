@@ -162,7 +162,7 @@ def handle_run(
     env = os.environ.copy()
     env.update(env_builder(args.proxy_url, args.ca_cert))
     if settings.local_llm_base:
-        require_local_server_names(proxy_port)
+        require_local_server_names(proxy_port, started=False)
         name_local_server(env, raw_cmd[0], proxy_port, settings.local_llm_base)
     return exec_proc(raw_cmd, env)
 

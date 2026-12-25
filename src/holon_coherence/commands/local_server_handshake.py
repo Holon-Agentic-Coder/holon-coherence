@@ -17,11 +17,16 @@ from holon_coherence.host_local import (
 )
 from holon_coherence.proxy_capability import supports_local_server_names
 
-__all__ = ["OLD_PROXY_REFUSAL", "name_local_server", "require_local_server_names"]
+__all__ = ["OLD_PROXY_REFUSAL", "STARTED_OLD_PROXY_REFUSAL", "name_local_server", "require_local_server_names"]
 
+OLD_PROXY_FIX = "stop it with `holon-coherence stop`, then run `holon-coherence start --build`."
 OLD_PROXY_REFUSAL = (
     "Error: the running proxy does not understand local server names, so nothing was started and nothing was sent; "
-    "rebuild it with `holon-coherence start --build`."
+    f"{OLD_PROXY_FIX}"
+)
+STARTED_OLD_PROXY_REFUSAL = (
+    "Error: the proxy this command started does not understand local server names, so nothing was sent; "
+    f"{OLD_PROXY_FIX}"
 )
 
 _PROFILE_BY_PROGRAM: Mapping[str, AgentProfile] = MappingProxyType(
@@ -29,10 +34,12 @@ _PROFILE_BY_PROGRAM: Mapping[str, AgentProfile] = MappingProxyType(
 )
 
 
-def require_local_server_names(port: int, fetch_fn: Callable[[int], object | None] | None = None) -> None:
+def require_local_server_names(
+    port: int, fetch_fn: Callable[[int], object | None] | None = None, *, started: bool = False
+) -> None:
     # why: with nothing listening there is no older proxy to refuse, and the first request reports the absent proxy
     if not supports_local_server_names((fetch_fn or fetch_capability)(port)) and is_port_in_use(port):
-        raise CommandExit(1, OLD_PROXY_REFUSAL)
+        raise CommandExit(1, STARTED_OLD_PROXY_REFUSAL if started else OLD_PROXY_REFUSAL)
 
 
 def _route_without_host_addresses(local_llm_base: str) -> LocalLlmRoute | None:
@@ -47,5 +54,6 @@ def _route_without_host_addresses(local_llm_base: str) -> LocalLlmRoute | None:
 def name_local_server(env: dict[str, str], program: str, proxy_port: int, local_llm_base: str) -> None:
     profile = _PROFILE_BY_PROGRAM.get(os.path.basename(program))
     route = _route_without_host_addresses(local_llm_base)
-    if profile is not None and route is not None:
+    # why: without a name the session's traffic stays on its own route, so the caller's base address and key stay too
+    if profile is not None and route is not None and route.server_path:
         profile.apply_local_llm_env(env, proxy_port, None, env.get("HOLON_AGENT_KEY"), route.server_path)

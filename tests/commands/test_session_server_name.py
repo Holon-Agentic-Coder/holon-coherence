@@ -13,6 +13,7 @@ from holon_coherence.commands.agent_profiles import SUPPORTED_AGENTS
 from holon_coherence.commands.agents import build_agent_env, run_agent
 from holon_coherence.commands.agy_gateway_route import AgyGatewayRoute
 from holon_coherence.commands.local_llm_route import LocalLlmRoute
+from holon_coherence.commands.local_server_handshake import name_local_server
 from holon_coherence.commands.start import plan_local_llm_route
 from holon_coherence.host_local import LocalTarget, decode_declared_servers, encode_declared_servers
 from holon_coherence.proxy.steps.base import Outcome, ProxyAddon, RequestContext
@@ -280,7 +281,9 @@ class TestLocalServerNamesHandshake:
         monkeypatch.setattr("holon_coherence.commands.local_server_handshake.is_port_in_use", Recorder.returning(True))
         with pytest.raises(CommandExit) as exc_info:
             run_agent(agent, ["-p", "x"], port=8080, local_llm_base="localhost:8081")
-        assert "holon-coherence start --build" in (exc_info.value.message or "")
+        assert "stop it with `holon-coherence stop`, then run `holon-coherence start --build`" in (
+            exc_info.value.message or ""
+        )
         assert execute.calls == []
 
     def test_newer_proxy_lets_the_agent_start_with_its_named_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -303,3 +306,39 @@ class TestLocalServerNamesHandshake:
         assert run_agent("claude", ["-p", "x"], port=8080) == 0
         assert probe.calls == []
         assert len(execute.calls) == 1
+
+
+def test_this_machines_host_name_is_declared_and_reached_as_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    route = plan_local_llm_route(
+        "devbox:11434",
+        detect_addrs_fn=lambda: ("192.168.1.5",),
+        merge_no_proxy_fn=lambda _: "",
+        host_name_fn=lambda: "DevBox",
+    )
+    assert route is not None
+    (group,) = decode_declared_servers(route.container_env_value)
+    assert LocalTarget("host.docker.internal", 11434) in group
+    _declare(monkeypatch, route, _plan("10.0.0.7:9000"))
+    monkeypatch.setattr(importlib.import_module(ROUTE_MODULE), "in_container", lambda: True)
+    outcome, ctx = _route_address("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}/holon-local/devbox:11434/v1")
+    assert outcome is Outcome.CONTINUE
+    assert (ctx.flow.request.host, ctx.flow.request.port) == ("host.docker.internal", 11434)
+
+
+def test_another_host_name_is_not_this_machine() -> None:
+    route = plan_local_llm_route(
+        "lanbox:11434", detect_addrs_fn=tuple, merge_no_proxy_fn=lambda _: "", host_name_fn=lambda: "devbox"
+    )
+    assert route is not None
+    assert decode_declared_servers(route.container_env_value) == ((LocalTarget("lanbox", 11434),),)
+
+
+def test_loopback_ipv6_endpoint_is_named_by_127_0_0_1_on_the_agent_and_run_paths() -> None:
+    agent_env = build_agent_env(
+        "claude", PROXY_PORT, model=MODEL, local_llm_base="[::1]:11434", server_path=_plan("[::1]:11434").server_path
+    )
+    run_env: dict[str, str] = {}
+    name_local_server(run_env, "claude", PROXY_PORT, "[::1]:11434")
+    expected = f"http://127.0.0.1:{PROXY_PORT}/holon-local/127.0.0.1:11434"
+    assert agent_env["ANTHROPIC_BASE_URL"] == expected
+    assert run_env["ANTHROPIC_BASE_URL"] == expected
