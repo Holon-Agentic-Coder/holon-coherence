@@ -1,24 +1,29 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Protocol
 
 from holon_coherence.commands.address_display import displayable_address, split_user_address
 from holon_coherence.host_local import is_loopback_host
 
-LocalLlmEnvApplier = Callable[[dict[str, str], int, str, str | None, str | None], None]
+
+class LocalLlmEnvApplier(Protocol):
+    def __call__(
+        self, env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+    ) -> None: ...
 
 
 def _apply_no_local_llm_env(
-    env: dict[str, str], port: int, server_path: str, model: str | None, holon_key: str | None
+    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
 ) -> None:
     pass
 
 
 def _apply_anthropic_env(
-    env: dict[str, str], port: int, server_path: str, model: str | None, holon_key: str | None
+    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
 ) -> None:
     env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}{server_path}"
     env["ANTHROPIC_AUTH_TOKEN"] = holon_key or "sk-ant-local"
@@ -42,7 +47,7 @@ def loopback_gateway_diagnostic(gateway_url: str) -> str | None:
 
 
 def _apply_gemini_gateway_env(
-    env: dict[str, str], port: int, server_path: str, model: str | None, holon_key: str | None
+    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
 ) -> None:
     existing_gateway = env.get("AGY_GATEWAY_URL")
     if existing_gateway:
@@ -57,7 +62,7 @@ def _apply_gemini_gateway_env(
 
 
 def _apply_openai_compatible_env(
-    env: dict[str, str], port: int, server_path: str, model: str | None, holon_key: str | None
+    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
 ) -> None:
     env["OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}{server_path}/v1"
     if model:

@@ -16,9 +16,9 @@ MALFORMED_NAME_STATUS = 400
 UNMATCHED_SERVER_STATUS = 421
 
 UNNAMED_WITH_SEVERAL_SERVERS_ADVICE = (
-    "a session started by holon-coherence names its own server; a request without a name reaches a server only "
-    "when exactly one is declared; a declared server stays declared until the proxy is stopped with "
-    "`holon-coherence stop`"
+    "a session started by holon-coherence names its own server; for requests without a name, use one local server "
+    "at a time, or stop the proxy with `holon-coherence stop` before switching to another local server; a declared "
+    "server stays declared until the proxy is stopped with `holon-coherence stop`"
 )
 PORTLESS_SERVERS_ADVICE = "declare the local server with a port so a request can name it"
 

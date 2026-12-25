@@ -60,7 +60,7 @@ def build_agent_env(  # noqa: PLR0913
     profile.apply_default_env(env)
     if local_llm_base or CoherenceSettings.from_env().local_llm_base:
         env.setdefault("USER", "holon")
-        profile.apply_local_llm_env(env, port, server_path, model, holon_key)
+        profile.apply_local_llm_env(env, port, model, holon_key, server_path)
     if holon_key:
         profile.apply_auth_key_env(env, holon_key)
     return env

@@ -421,7 +421,6 @@ def test_refusal_no_longer_says_base_addresses_cannot_name_a_server() -> None:
     refusal = choose_local_server(ServerName(None, "/"), (_declaration(OLLAMA), _declaration(LLAMA)))
     assert refusal is not None and refusal.refusal is not None
     assert "do not name" not in refusal.refusal
-    assert "one local server at a time" not in refusal.refusal
 
 
 @pytest.mark.parametrize(

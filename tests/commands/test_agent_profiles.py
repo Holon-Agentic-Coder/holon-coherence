@@ -100,7 +100,7 @@ def test_appliers_put_the_server_path_into_every_base_address(
 ) -> None:
     env: dict[str, str] = {}
     for name in AGENT_PROFILES:
-        AGENT_PROFILES[name].apply_local_llm_env(env, 8080, server_path, None, None)
+        AGENT_PROFILES[name].apply_local_llm_env(env, 8080, None, None, server_path)
     assert (env["ANTHROPIC_BASE_URL"], env["OPENAI_BASE_URL"], env["AGY_GATEWAY_URL"]) == (anthropic, openai, gemini)
 
 
@@ -366,7 +366,7 @@ def test_unknown_agent_resolves_own_binary_and_gets_no_agent_env(clean_agent_env
     profile = agent_profile("zz")
     assert profile.binaries == ("zz",)
     env: dict[str, str] = {}
-    profile.apply_local_llm_env(env, 8080, "/holon-local/localhost:8081", "m1", "hk")
+    profile.apply_local_llm_env(env, 8080, "m1", "hk")
     profile.apply_auth_key_env(env, "hk")
     assert env == {}
     clean_agent_env.setattr("holon_coherence.commands.agents.shutil.which", lambda name: f"/opt/{name}")
