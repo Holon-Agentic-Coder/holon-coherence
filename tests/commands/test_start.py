@@ -206,10 +206,18 @@ class TestStandaloneStartKeepsRunningServers:
         )
 
     def _start(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, running_spec: str, args: argparse.Namespace
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        running_spec: str,
+        args: argparse.Namespace,
+        env_hosts: str | None = None,
     ) -> tuple[str, Recorder]:
         monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
+        if env_hosts is None:
+            monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", env_hosts)
         run = Recorder.returning(SimpleNamespace(returncode=0))
         inspect = Recorder.returning(running_spec)
         monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
@@ -250,6 +258,16 @@ class TestStandaloneStartKeepsRunningServers:
         assert decode_declared_servers(spec) == (
             (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434)),
         )
+
+    def test_env_declared_server_keeps_the_running_ones(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spec, _ = self._start(tmp_path, monkeypatch, self.SERVER_A, self._args(None), env_hosts="localhost:8081")
+        servers = decode_declared_servers(spec)
+        assert [group[0].canonical for group in servers] == ["localhost:11434", "localhost:8081"]
+        out = capsys.readouterr().out
+        assert "Keeping the local server(s) declared by the running proxy: localhost:11434" in out
+        assert "Dropping" not in out
 
     def test_start_without_endpoint_names_every_dropped_server(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

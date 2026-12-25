@@ -478,9 +478,10 @@ again; declare it with a port, for example --local-llm-base <host>:11434`. A non
   # or via raw container allow list:
   HOLON_HOST_LOCAL_HOSTS="localhost:11434,127.0.0.1:11434" holon-coherence start
   ```
-  When a proxy is already running on the requested port, `start` with a local endpoint keeps the servers it declares
-  beside the new one and prints `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a
-  local endpoint replaces the running proxy and prints
+  When a proxy is already running on the requested port, `start` with a local endpoint (`--local-llm-base` or
+  `HOLON_HOST_LOCAL_HOSTS`) keeps the servers it declares beside the new one and prints
+  `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a local endpoint replaces the
+  running proxy and prints
   `Dropping the local server(s) declared by the running proxy: ...` naming every server it drops.
   Nothing prunes `NO_PROXY` for you in this mode, because no runner is launching the agent: your shell's `NO_PROXY` must
   not match the local endpoint (drop `localhost` / `127.0.0.1` from it) or the host client bypasses the proxy entirely.

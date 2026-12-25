@@ -224,8 +224,9 @@ def _announce_dropped_servers(running_spec: str, declared_spec: str) -> None:
     ]
     if dropped:
         print(
-            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; start with "
-            "--local-llm-base to keep them, or stop it first with `holon-coherence stop`."
+            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; "
+            "declare a local endpoint (--local-llm-base or HOLON_HOST_LOCAL_HOSTS) to keep them, "
+            "or stop it first with `holon-coherence stop`."
         )
 
 
@@ -250,7 +251,7 @@ def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str)
     port = _resolve_start_proxy_port(args.port)
     # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
     if port != args.port:
-        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=route is not None)
+        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=bool(host_local_spec))
     config = ProxyLifecycleConfig(
         port=port,
         container_name=container_name,
