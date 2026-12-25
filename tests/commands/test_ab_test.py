@@ -40,6 +40,9 @@ COMMANDS_STARTING_AGY = [
     "echo $(agy -p hi)",
     "echo `agy -p hi`",
     "printf 'true\\nagy -p hi' | sh",
+    "printf 'true\\012agy -p hi' | sh",
+    "bash -c \"$'\\x61gy' -p hi\"",
+    "echo $(true)#x; bash -c \"$'\\x61gy' -p hi\"",
 ]
 
 
@@ -267,6 +270,7 @@ class TestWorkloadLocalRoute:
         [
             ("claude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
             ("true\n# step 2\nclaude -p hi", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
+            ("echo $(true)#x; claude", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
             ("cd /tmp && codex exec hi", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
         ],
     )
@@ -399,7 +403,7 @@ class TestWorkloadLocalRoute:
         assert agy_calls(tmp_path) == []
         assert self.set_mode.calls == []
 
-    @pytest.mark.parametrize("command", ["echo 'x", 'echo "x', "echo x\\", "$'\\x61gy' -p hi"])
+    @pytest.mark.parametrize("command", ["echo 'x", 'echo "x', "echo x\\", "$'\\x65cho' hi"])
     def test_unreadable_command_is_refused_with_endpoint(
         self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -419,7 +423,9 @@ class TestWorkloadLocalRoute:
         assert capsys.readouterr().err.count("bypass the holon-coherence proxy on port 8080") == 1
         assert [call[0][0] for call in self.run.calls] == ["echo 'x", "echo 'x"]
 
-    @pytest.mark.parametrize("command", ["echo hi # don't", "cut -d$'\\t' -f1", "echo agyle", "echo a#b"])
+    @pytest.mark.parametrize(
+        "command", ["echo hi # don't", "echo hi \\\n# don't", "cut -d$'\\t' -f1", "echo agyle", "echo a#b"]
+    )
     def test_command_not_naming_agy_runs_in_both_arms_with_endpoint(
         self, command: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:

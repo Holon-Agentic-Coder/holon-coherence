@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint
 from holon_coherence.commands.workload_command import named_program, text_without_comments
+from tests.commands.test_agents import _cli_exit_code, _RunnerSpies
 
 AGY_PROGRAMS = frozenset(("agy", "antigravity"))
 
@@ -33,13 +36,33 @@ AGY_PROGRAMS = frozenset(("agy", "antigravity"))
         ("`agy`", "agy"),
         ("# agy", "agy"),
         ("printf 'true\\nagy' | sh", "agy"),
+        ("printf 'true\\012agy' | sh", "agy"),
+        ("printf '%b' 'true\\0012agy' | sh", "agy"),
+        ("printf 'agy\\0121' | sh", "agy"),
+        ("bash -c \"$'\\x61gy'\"", "agy"),
+        ("bash -c \"$'\\x{61}gy'\"", "agy"),
+        ("bash -c \"$'a\\147y'\"", "agy"),
+        ("bash -c \"$'\\u0061g\\U00000079'\"", "agy"),
+        ("bash -c \"eval $'true\\cJagy'\"", "agy"),
+        ("echo $(true)#x; $'\\x61gy'", "agy"),
     ],
 )
 def test_named_program_finds_the_name_anywhere(command: str, program: str) -> None:
     assert named_program(command, AGY_PROGRAMS) == program
 
 
-@pytest.mark.parametrize("command", ["agyle", "pagy", "agy2", "AGY_LLM_GATEWAY_URL=x claude", "echo hi"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "agyle",
+        "pagy",
+        "agy2",
+        "AGY_LLM_GATEWAY_URL=x claude",
+        "echo hi",
+        "sed 's/\\(a\\)b/\\1/'",
+        "printf '\\033[1m\\U7fffffffgy'",
+    ],
+)
 def test_named_program_ignores_longer_words(command: str) -> None:
     assert named_program(command, AGY_PROGRAMS) is None
 
@@ -51,6 +74,12 @@ def test_named_program_ignores_longer_words(command: str) -> None:
         ("echo hi # note\nclaude", "echo hi \nclaude"),
         *((f"echo hi {mark}# note\nclaude", f"echo hi {mark}\nclaude") for mark in ";&|()"),
         ("echo hi # don't", "echo hi "),
+        ("echo hi \\\n# don't\nclaude", "echo hi \nclaude"),
+        ("echo hi;\\\n\\\n# don't\nclaude", "echo hi;\nclaude"),
+        ("echo `# don't`; claude", "echo ``; claude"),
+        ("echo hi # `don't`; x\nclaude", "echo hi \nclaude"),
+        ("(true)# don't\nclaude", "(true)\nclaude"),
+        ("echo $( (true)# don't\n)", "echo $( (true)\n)"),
     ],
 )
 def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) -> None:
@@ -67,6 +96,14 @@ def test_comment_is_removed_and_the_next_line_kept(command: str, expected: str) 
         'echo "a"#b',
         "echo \\# b",
         "echo '# b'",
+        "echo $(true)#x; claude",
+        "echo $(true)\\\n#x; claude",
+        "echo $((1 + (2)))#x; claude",
+        "echo `true`#x; claude",
+        "echo $(echo `true`)#x; claude",
+        "echo a\\\n#b; claude",
+        'echo "a"\\\n#b; claude',
+        "echo a\f#b; claude",
         'echo "it\'s"',
         "cut -d$'\\t' -f1",
         "grep 'a$' b 'c\\0d'",
@@ -78,8 +115,24 @@ def test_text_without_a_comment_is_kept(command: str) -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["echo 'x", 'echo "x', "echo x\\", "$'\\x61gy'", "$'\\141gy'", "echo '" + "a\\" * 5000],
-    ids=["single-quote", "double-quote", "trailing-backslash", "hex", "octal", "long-unclosed-quote"],
+    [
+        "echo 'x",
+        'echo "x',
+        "echo x\\",
+        "$'\\x61gy'",
+        "$'\\141gy'",
+        "echo $(true)#x; $'\\x61gy'",
+        "echo '" + "a\\" * 5000,
+    ],
+    ids=[
+        "single-quote",
+        "double-quote",
+        "trailing-backslash",
+        "hex",
+        "octal",
+        "hex-after-inner-hash",
+        "long-unclosed-quote",
+    ],
 )
 def test_unclear_quoting_is_unreadable(command: str) -> None:
     assert text_without_comments(command) is None
@@ -101,3 +154,30 @@ def test_unclear_quoting_is_unreadable(command: str) -> None:
 )
 def test_displayable_endpoint_keeps_the_spelling_without_secrets(value: str, expected: str) -> None:
     assert displayable_endpoint(value) == expected
+
+
+@pytest.mark.parametrize("agent_name", ["agy", "claude"])
+@pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
+def test_agent_command_with_unusable_endpoint_repeats_no_secret(
+    agent_name: str,
+    from_env: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    endpoint = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+    monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+    if from_env:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+    flags = [] if from_env else ["--local-llm-base", endpoint]
+    spies = _RunnerSpies(monkeypatch)
+    assert _cli_exit_code([agent_name, *flags, "--model", "qwen-x"]) == 1
+    captured = capsys.readouterr()
+    assert "'http://localhost:8081' is not a usable endpoint" in captured.err
+    for secret in ("user", "hunter2", "tok3n", "frag"):
+        assert secret not in captured.out + captured.err
+    assert spies.execute.calls == []

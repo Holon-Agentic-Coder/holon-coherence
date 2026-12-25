@@ -741,28 +741,6 @@ class TestAgyGatewayRouteRun:
         assert "Nothing was started and nothing was sent" in err
         assert spies.all_calls() == []
 
-    @pytest.mark.parametrize("agent_name", ["agy", "claude"])
-    @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
-    def test_cli_unusable_endpoint_repeats_no_secret(
-        self,
-        agent_name: str,
-        from_env: bool,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        endpoint = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
-        if from_env:
-            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
-        flags = [] if from_env else ["--local-llm-base", endpoint]
-        spies = _RunnerSpies(monkeypatch)
-        assert _cli_exit_code([agent_name, *flags, "--model", "qwen-x"]) == 1
-        captured = capsys.readouterr()
-        assert "'http://localhost:8081' is not a usable endpoint" in captured.err
-        for secret in ("user", "hunter2", "tok3n", "frag"):
-            assert secret not in captured.out + captured.err
-        assert spies.execute.calls == []
-
     @pytest.mark.parametrize("seeded_env", [{}, HOSTILE_CALLER_ENV], ids=["clean-env", "hostile-env"])
     @pytest.mark.parametrize("argv_head", [["agy"], ["run-agent", "agy"]])
     def test_set_up_route_starts_agy_with_exact_settings_and_arguments(

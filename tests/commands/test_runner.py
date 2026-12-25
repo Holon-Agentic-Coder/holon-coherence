@@ -185,7 +185,8 @@ class TestExecuteInteractiveProcess:
 
 
 class TestRunnerRegistrationAndDispatch:
-    def test_register_and_defaults(self) -> None:
+    def test_register_and_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
         parser = argparse.ArgumentParser()
         subparsers = parser.add_subparsers(dest="command")
         register(subparsers)
