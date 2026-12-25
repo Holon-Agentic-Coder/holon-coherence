@@ -16,11 +16,10 @@ from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.ab_test import handle, handle_ab_test, register, run_workload_ab_test
 from holon_coherence.proxy_capability import capability_document
 from tests.commands.test_agy_gateway_route import agy_calls, install_fake_agy
+from tests.commands.test_workload_command import ENDPOINT_SECRETS, SECRET_ENDPOINT, UNUSABLE_ENDPOINTS
 from tests.recorder import Recorder
 
 RUN_IN_SHELL = subprocess.run
-SECRET_ENDPOINT = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
-ENDPOINT_SECRETS = ("user", "hunter2", "tok3n", "frag")
 WRAPPER_MISSING_ON_MACOS = "timeout 5 agy -p hi"
 COMMANDS_STARTING_AGY = [
     "true\n# step 2\nagy -p hi",
@@ -42,9 +41,13 @@ COMMANDS_STARTING_AGY = [
     "echo `agy -p hi`",
     "printf 'true\\nagy -p hi' | sh",
     "printf 'true\\012agy -p hi' | sh",
-    "bash -c \"$'\\x61gy' -p hi\"",
-    "echo $(true)#x; bash -c \"$'\\x61gy' -p hi\"",
+    "env -S'agy -p hi'",
+    "env -Sagy -p hi",
+    "env -vSagy -p hi",
+    "env -S'env\\_agy' -p hi",
 ]
+LOOPBACK_GATEWAY = "http://localhost:11434"
+BYPASS_WARNING = "bypass the holon-coherence proxy on port 8080"
 
 
 def test_register_ab_test() -> None:
@@ -393,8 +396,8 @@ class TestWorkloadLocalRoute:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
         assert handle_ab_test(_workload_args("echo agy")) == 1
         err = capsys.readouterr().err
-        assert "the workload command names 'agy'" in err
-        assert "take the name out of the command" in err
+        assert "the workload command contains the letters 'agy'" in err
+        assert "write it without these letters" in err
         assert "Nothing was started and nothing was sent." in err
         assert "holon-coherence agy --local-llm-base localhost:8081 --model <id>" in err
         assert self.set_mode.calls == []
@@ -432,6 +435,74 @@ class TestWorkloadLocalRoute:
         assert agy_calls(tmp_path) == []
         assert self.set_mode.calls == []
 
+    @pytest.mark.parametrize("command", COMMANDS_STARTING_AGY)
+    def test_command_starting_agy_warns_once_with_loopback_gateway(
+        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", LOOPBACK_GATEWAY)
+        assert handle_ab_test(_workload_args(command)) == 0
+        assert capsys.readouterr().err.count(BYPASS_WARNING) == 1
+        assert [call[0][0] for call in self.run.calls] == [command, command]
+
+    def test_mixed_case_name_is_refused_with_endpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args("AgY -p hi")) == 1
+        assert "Nothing was started and nothing was sent." in capsys.readouterr().err
+        assert agy_calls(tmp_path) == []
+        assert self.set_mode.calls == []
+
+    # why: the name starts the fake only on a file system that ignores letter case, so the call log is not checked.
+    def test_mixed_case_name_warns_once_with_loopback_gateway(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", LOOPBACK_GATEWAY)
+        assert handle_ab_test(_workload_args("AgY -p hi")) == 0
+        assert capsys.readouterr().err.count(BYPASS_WARNING) == 1
+
+    def test_harmless_word_with_the_letters_is_refused_with_endpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args("echo agyle")) == 1
+        err = capsys.readouterr().err
+        assert "contains the letters 'agy'" in err
+        assert "write it without these letters" in err
+        assert agy_calls(tmp_path) == []
+        assert self.set_mode.calls == []
+
+    def test_harmless_word_with_the_letters_warns_once_with_loopback_gateway(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", LOOPBACK_GATEWAY)
+        assert handle_ab_test(_workload_args("echo agyle")) == 0
+        assert capsys.readouterr().err.count(BYPASS_WARNING) == 1
+        assert agy_calls(tmp_path) == []
+
+    def test_command_without_the_letters_runs_in_both_arms_with_endpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        assert handle_ab_test(_workload_args("echo hi")) == 0
+        assert [call[0][0] for call in self.set_mode.calls] == ["baseline", "optimized"]
+        assert agy_calls(tmp_path) == []
+
+    def test_command_without_the_letters_does_not_warn_with_loopback_gateway(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._fake_agy_in_shell(tmp_path, monkeypatch)
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", LOOPBACK_GATEWAY)
+        assert handle_ab_test(_workload_args("echo hi")) == 0
+        assert "bypass" not in capsys.readouterr().err
+        assert [call[0][0] for call in self.set_mode.calls] == ["baseline", "optimized"]
+        assert agy_calls(tmp_path) == []
+
     @pytest.mark.parametrize("command", ["echo 'x", 'echo "x', "echo x\\", "$'\\x65cho' hi"])
     def test_unreadable_command_is_refused_with_endpoint(
         self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -458,7 +529,6 @@ class TestWorkloadLocalRoute:
             "echo hi # don't",
             "echo hi \\\n# don't",
             "cut -d$'\\t' -f1",
-            "echo agyle",
             "echo a#b",
             "cat <<EOF\nit's\nEOF",
             'echo "$(echo "it\'s")"',
@@ -471,16 +541,33 @@ class TestWorkloadLocalRoute:
         assert handle_ab_test(_workload_args(command)) == 0
         assert [call[0][0] for call in self.run.calls] == [command, command]
 
-    @pytest.mark.parametrize("command", ["agy -p hi", "echo agy", "echo 'x"])
+    @pytest.mark.parametrize("command", ["agy -p hi", "echo agy", "echo agyle", "echo 'x"])
+    @pytest.mark.parametrize(("endpoint", "secrets"), [(SECRET_ENDPOINT, ENDPOINT_SECRETS), *UNUSABLE_ENDPOINTS])
     def test_no_refusal_repeats_an_endpoint_secret(
-        self, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        endpoint: str,
+        secrets: tuple[str, ...],
+        command: str,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", SECRET_ENDPOINT)
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
         assert handle_ab_test(_workload_args(command)) == 1
         captured = capsys.readouterr()
         assert "Nothing was started and nothing was sent." in captured.err
-        for secret in ENDPOINT_SECRETS:
+        for secret in secrets:
             assert secret not in captured.out + captured.err
+        assert self.set_mode.calls == []
+        assert self.run.calls == []
+
+    def test_refusal_still_shows_a_well_formed_host_and_port(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "host:8081")
+        assert handle_ab_test(_workload_args("agy -p hi")) == 1
+        err = capsys.readouterr().err
+        assert "the local model server 'host:8081' through 'holon-coherence ab-test'" in err
+        assert "holon-coherence agy --local-llm-base host:8081 --model <id>" in err
 
     @pytest.mark.parametrize(("gateway_port", "warnings"), [(9191, 0), (8080, 1)])
     def test_configured_proxy_port_decides_the_warning_and_receives_the_mode(
@@ -504,12 +591,23 @@ class TestWorkloadLocalRoute:
         assert len(self.run.calls) == 2
         assert [call[0][0] for call in self.set_mode.calls] == ["baseline", "optimized"]
 
+    def test_ambiguous_gateway_address_is_described_in_the_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("AGY_LLM_GATEWAY_URL", "http://localhost:1234#5678@host:8081")
+        assert handle_ab_test(_workload_args("agy -p hi")) == 0
+        err = capsys.readouterr().err
+        assert err.count(BYPASS_WARNING) == 1
+        assert "a value that cannot be read as an address" in err
+        assert "1234" not in err
+        assert "5678" not in err
+
     @pytest.mark.parametrize(
         ("command", "gateway_url"),
         [
             ("agy -p hi", "https://gateway.example.com"),
             ("claude -p hi", "http://localhost:11434"),
-            ("echo agyle > log", "http://localhost:11434"),
+            ("echo hi > log", "http://localhost:11434"),
         ],
     )
     def test_non_loopback_gateway_or_other_program_does_not_warn(

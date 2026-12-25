@@ -15,6 +15,7 @@ from holon_coherence.commands.agents import run_agent
 from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR, decode_targets
 from holon_coherence.settings import DEFAULT_PROXY_PORT
+from tests.commands.test_workload_command import ENDPOINT_SECRETS, SECRET_ENDPOINT, UNUSABLE_ENDPOINTS
 from tests.recorder import Recorder
 
 _AGENTS = "holon_coherence.commands.agents"
@@ -812,3 +813,112 @@ class TestLeadingSeparatorDispatch:
         assert code == 0
         assert err.count("bypass the holon-coherence proxy") == 1
         assert self._outcome([*prefix, "agy", "-p", "hi"], capsys) == (code, err)
+
+
+class TestArgumentErrorsRepeatNoValue:
+    @pytest.fixture(autouse=True)
+    def _no_command_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.handle = Recorder.returning(0)
+        for module in ("start", "stop", "metrics", "runner", "ab_test"):
+            monkeypatch.setattr(f"holon_coherence.commands.{module}.handle", self.handle)
+
+    def _refused(
+        self, argv: list[str], capsys: pytest.CaptureFixture[str], secrets: tuple[str, ...]
+    ) -> tuple[int, str]:
+        with pytest.raises(SystemExit) as exc_info:
+            main(argv)
+        captured = capsys.readouterr()
+        for secret in secrets:
+            assert secret not in captured.out + captured.err
+        assert self.handle.calls == []
+        assert isinstance(exc_info.value.code, int)
+        return exc_info.value.code, captured.err
+
+    @pytest.mark.parametrize(
+        "flag", ["--local-llm-base", "--local-llm-endpoint", "--local-llm-b", "--local", "--lo", "--l"]
+    )
+    @pytest.mark.parametrize("joined", [False, True], ids=["two-words", "equals"])
+    @pytest.mark.parametrize(
+        "command",
+        [["run", "true"], ["ab-test", "-c", "true"], ["start"], ["stop"], ["metrics"]],
+        ids=["run", "ab-test", "start", "stop", "metrics"],
+    )
+    def test_endpoint_flag_before_the_command_is_refused_without_its_value(
+        self, command: list[str], joined: bool, flag: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        words = [f"{flag}={SECRET_ENDPOINT}"] if joined else [flag, SECRET_ENDPOINT]
+        code, err = self._refused([*words, *command], capsys, ENDPOINT_SECRETS)
+        assert code == 1
+        assert f"'holon-coherence' does not take {flag}." in err
+        assert "Nothing was started and nothing was sent." in err
+
+    @pytest.mark.parametrize(("endpoint", "secrets"), UNUSABLE_ENDPOINTS)
+    def test_unusable_endpoint_before_run_is_refused_without_its_parts(
+        self, endpoint: str, secrets: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, err = self._refused(["--local-llm-base", endpoint, "run", "true"], capsys, secrets)
+        assert code == 1
+        assert "'holon-coherence' does not take --local-llm-base." in err
+
+    @pytest.mark.parametrize(
+        ("argv", "shown"),
+        [
+            ([SECRET_ENDPOINT], "'holon-coherence' cannot read these arguments: <value>\n"),
+            (["metrics", SECRET_ENDPOINT], "'holon-coherence' cannot read these arguments: metrics <value>\n"),
+            (["metrics", "--local-llm-base", SECRET_ENDPOINT], "arguments: metrics --local-llm-base <value>\n"),
+            (["stop", f"--local-llm-base={SECRET_ENDPOINT}"], "arguments: stop <value>\n"),
+            (
+                ["ab-test", "--rounds", SECRET_ENDPOINT],
+                "'holon-coherence ab-test' cannot read these arguments: ab-test --rounds <value>\n",
+            ),
+            (["strat", "--port", SECRET_ENDPOINT], "arguments: strat --port <value>\n"),
+            (["stop", "--bogus", "it's"], "arguments: stop --bogus <value>\n"),
+        ],
+        ids=["alone", "positional", "unknown-flag", "unknown-flag-equals", "typed-value", "typo", "quote"],
+    )
+    def test_argument_error_withholds_a_word_that_may_carry_a_secret(
+        self, argv: list[str], shown: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, err = self._refused(argv, capsys, ENDPOINT_SECRETS)
+        assert code == 2
+        assert shown in err
+        assert "Each <value> stands for a word that is not repeated because it may carry a secret." in err
+        assert "invalid choice" not in err
+        assert "unrecognized arguments" not in err
+
+    @pytest.mark.parametrize(
+        ("argv", "reason"),
+        [
+            (["strat"], "holon-coherence: error: argument command: invalid choice: 'strat'"),
+            (["stop", "--bogus"], "holon-coherence: error: unrecognized arguments: --bogus"),
+            (
+                ["ab-test", "--rounds", "x"],
+                "holon-coherence ab-test: error: argument --rounds/-n: invalid int value: 'x'",
+            ),
+        ],
+        ids=["typo", "unknown-flag", "typed-value"],
+    )
+    def test_argument_error_of_plain_words_keeps_the_reason(
+        self, argv: list[str], reason: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, err = self._refused(argv, capsys, ())
+        assert code == 2
+        assert reason in err
+        assert "<value>" not in err
+
+    def test_unsupported_agent_name_is_withheld(self, capsys: pytest.CaptureFixture[str]) -> None:
+        code, err = self._refused(["run-agent", SECRET_ENDPOINT], capsys, ENDPOINT_SECRETS)
+        assert code == 1
+        assert "Error: Unsupported agent '<value>'. Supported agents: " in err
+
+    def test_unsupported_plain_agent_name_is_still_shown(self, capsys: pytest.CaptureFixture[str]) -> None:
+        code, err = self._refused(["run-agent", "cluade"], capsys, ())
+        assert code == 1
+        assert "Error: Unsupported agent 'cluade'." in err
+
+    def test_start_still_takes_the_endpoint_flag(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            main(["start", "--local-llm-base", "localhost:8081", "--help"])
+        assert exc_info.value.code == 0
+        assert "--local-llm-base" in capsys.readouterr().out
+        assert self.handle.calls == []

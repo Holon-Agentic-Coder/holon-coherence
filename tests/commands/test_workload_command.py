@@ -1,15 +1,40 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
-from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint
-from holon_coherence.commands.unverified_route import named_program, shell_command_programs
+from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint, reads_ambiguously
+from holon_coherence.commands.gateway_bypass_warning import AGY_GATEWAY_PROGRAMS, workload_bypass_warning
+from holon_coherence.commands.unverified_route import (
+    UNVERIFIED_LOCAL_ROUTE_PROGRAMS,
+    named_program,
+    shell_command_programs,
+    workload_refusal,
+)
 from holon_coherence.commands.workload_command import text_without_comments
 from tests.commands.test_agents import _cli_exit_code, _RunnerSpies
+from tests.commands.test_agy_gateway_route import agy_calls, install_fake_agy
 
 AGY_PROGRAMS = frozenset(("agy", "antigravity"))
+SECRET_ENDPOINT = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+ENDPOINT_SECRETS = ("user", "hunter2", "tok3n", "frag")
+UNUSABLE_ENDPOINTS = [
+    ("http://user:1234#5678@host:8081", ("user", "1234", "5678")),
+    ("http://user:12/34@host", ("user:12", "34@")),
+    ("http://user:12?34@host", ("user:12", "34@")),
+    ("http://token/abc@host", ("token", "abc")),
+    ("user:password", ("user", "password")),
+    ("http://hunter2:99/tok3n@host", ("hunter2", "tok3n")),
+    ("user:hunter2/x@host?k=tok3n", ("user", "hunter2", "tok3n")),
+    ("http://hunter2:99/\ntok3n@host", ("hunter2", "tok3n")),
+    ("http://hunter2%tok3n@host:8081", ("hunter2", "tok3n")),
+]
+UNUSABLE_ENDPOINT_DISPLAYS = [
+    (SECRET_ENDPOINT, "http://localhost:8081", ENDPOINT_SECRETS),
+    *((value, UNREADABLE_ADDRESS, secrets) for value, secrets in UNUSABLE_ENDPOINTS),
+]
 
 
 @pytest.mark.parametrize(
@@ -40,49 +65,83 @@ AGY_PROGRAMS = frozenset(("agy", "antigravity"))
         ("printf 'true\\012agy' | sh", "agy"),
         ("printf '%b' 'true\\0012agy' | sh", "agy"),
         ("printf 'agy\\0121' | sh", "agy"),
-        ("bash -c \"$'\\x61gy'\"", "agy"),
-        ("bash -c \"$'\\x{61}gy'\"", "agy"),
-        ("bash -c \"$'a\\147y'\"", "agy"),
-        ("bash -c \"$'\\u0061g\\U00000079'\"", "agy"),
         ("bash -c \"eval $'true\\cJagy'\"", "agy"),
-        ("echo $(true)#x; $'\\x61gy'", "agy"),
-        ("printf 'true\\n\\141gy\\0121' | sh", "agy"),
-        ("bash -c \"$'\\541gy' -p hi\"", "agy"),
-        ("printf '\\541gy -p hi' | sh", "agy"),
-        ("bash -c \"$'\\x{161}gy' -p hi\"", "agy"),
-        ("bash -c \"\\a$'\\x67'y\"", "agy"),
-        ("printf 'true\\n\\\\a\\x67y' | sh", "agy"),
         ("printf 'true\\nagy\\ntrue' | sh", "agy"),
-        ("bash -c \"a\\n$'\\x74'igravity\"", "antigravity"),
         ("echo 'true;' | sed 's/true\\(.*\\)/true\\1agy/' | sh", "agy"),
         ("echo 'x;y' | sed 's/x\\(;\\)y/true\\1agy/' | sh", "agy"),
         ("printf 'true\\001agy\\n' | tr '\\001' '\\n' | sh", "agy"),
         ("printf 'true\\x01agy' | tr '\\001' '\\n' | sh", "agy"),
         ("printf 'true\1agy' | tr '\\001' '\\n' | sh", "agy"),
+        ("env -Sagy", "agy"),
+        ("env -vSagy", "agy"),
+        ("env -S'env\\_agy'", "agy"),
+        ("env -S'agy -p x'", "agy"),
+        ("--exec=agy", "agy"),
+        ("AgY -p hi", "agy"),
+        ("xANTIGRAVITYx", "antigravity"),
+        ("agyle", "agy"),
+        ("pagy", "agy"),
+        ("agy2", "agy"),
+        ("AGY_LLM_GATEWAY_URL=x claude", "agy"),
+        ("printf 'x\\agy'", "agy"),
+        ("sed -E 's/(gem )pagy/\\1pagy/' Gemfile", "agy"),
     ],
 )
-def test_named_program_finds_the_name_anywhere(command: str, program: str) -> None:
+def test_named_program_finds_the_letters_anywhere(command: str, program: str) -> None:
     assert named_program(command, AGY_PROGRAMS) == program
 
 
 @pytest.mark.parametrize(
     "command",
     [
-        "agyle",
-        "pagy",
-        "agy2",
-        "AGY_LLM_GATEWAY_URL=x claude",
         "echo hi",
+        "claude -p hi",
+        "a gy",
+        "ag-y",
         "sed 's/\\(a\\)b/\\1/'",
-        "printf '\\033[1m\\U7fffffffgy'",
-        "printf '\\u0161gy'",
-        "printf 'x\\agy'",
-        "sed -E 's/(gem )pagy/\\1pagy/' Gemfile",
         "sed 's/\\(n\\)/a\\1gy/' f",
     ],
 )
-def test_named_program_ignores_longer_words(command: str) -> None:
+def test_named_program_finds_nothing_without_the_letters(command: str) -> None:
     assert named_program(command, AGY_PROGRAMS) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "decided"),
+    [
+        ("agy -p hi", True),
+        ("env -Sagy -p hi", True),
+        ("env -vSagy -p hi", True),
+        ("env -S'env\\_agy' -p hi", True),
+        ("AgY -p hi", True),
+        ("echo agyle", True),
+        ("bundle exec pagy", True),
+        ("# agy", True),
+        ("antigravity", True),
+        ("echo 'agy", True),
+        ("echo hi", False),
+        ("claude -p hi", False),
+        ("a gy", False),
+        ("echo 'x", True),
+        ("$'\\x65cho' hi", True),
+    ],
+)
+def test_refusal_and_warning_make_one_decision(command: str, decided: bool) -> None:
+    refused = workload_refusal(command, "localhost:8081") is not None
+    warned = workload_bypass_warning(command, {"AGY_LLM_GATEWAY_URL": "http://localhost:11434"}, 8080, None) is not None
+    assert (refused, warned) == (decided, decided)
+
+
+def test_refusal_and_warning_search_for_the_same_programs() -> None:
+    assert UNVERIFIED_LOCAL_ROUTE_PROGRAMS == AGY_GATEWAY_PROGRAMS == AGY_PROGRAMS
+
+
+def test_harmless_word_with_the_letters_is_refused_with_a_way_out() -> None:
+    refusal = workload_refusal("echo agyle", "localhost:8081")
+    assert refusal is not None
+    assert "contains the letters 'agy'" in refusal
+    assert "write it without these letters" in refusal
+    assert "Nothing was started and nothing was sent." in refusal
 
 
 @pytest.mark.parametrize(
@@ -269,7 +328,10 @@ def test_unclear_quoting_is_unreadable(command: str) -> None:
     ("value", "expected"),
     [
         ("localhost:8081", "localhost:8081"),
-        ("localhost:notaport", "localhost:notaport"),
+        ("host:8081", "host:8081"),
+        ("user:1234", "user:1234"),
+        ("localhost:notaport", UNREADABLE_ADDRESS),
+        *((value, UNREADABLE_ADDRESS) for value, _ in UNUSABLE_ENDPOINTS),
         ("http://localhost:8081/v1", "http://localhost:8081"),
         ("[::1]:8081", "[::1]:8081"),
         ("http://[::1]:8081", "http://[::1]:8081"),
@@ -283,28 +345,77 @@ def test_displayable_endpoint_keeps_the_spelling_without_secrets(value: str, exp
     assert displayable_endpoint(value) == expected
 
 
-@pytest.mark.parametrize("agent_name", ["agy", "claude"])
-@pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
-def test_agent_command_with_unusable_endpoint_repeats_no_secret(
-    agent_name: str,
-    from_env: bool,
+@pytest.mark.parametrize(
+    ("value", "ambiguous"),
+    [
+        *((value, True) for value, _ in UNUSABLE_ENDPOINTS if "@" in value),
+        ("http://host/v1?mail=a@b", True),
+        ("host:8081", False),
+        ("localhost:8081 ", False),
+        ("[fe80::1%eth0]:8081", False),
+        ("http://localhost:11434/v1", False),
+        ("user:password", False),
+        (SECRET_ENDPOINT, False),
+    ],
+)
+def test_at_sign_after_the_host_end_reads_ambiguously(value: str, ambiguous: bool) -> None:
+    assert reads_ambiguously(value) is ambiguous
+
+
+class TestAgentCommandWithUnusableEndpoint:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
+        monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
+        monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        self.spies = _RunnerSpies(monkeypatch)
+
+    @pytest.mark.parametrize("agent_name", ["agy", "claude"])
+    @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
+    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_DISPLAYS)
+    def test_agent_command_with_unusable_endpoint_repeats_no_secret(
+        self,
+        unusable: tuple[str, str, tuple[str, ...]],
+        agent_name: str,
+        from_env: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        endpoint, shown, secrets = unusable
+        if from_env:
+            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+        flags = [] if from_env else ["--local-llm-base", endpoint]
+        assert _cli_exit_code([agent_name, *flags, "--model", "qwen-x"]) == 1
+        captured = capsys.readouterr()
+        assert f"'{shown}' is not a usable endpoint" in captured.err
+        for secret in secrets:
+            assert secret not in captured.out + captured.err
+        assert self.spies.execute.calls == []
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        ("host:8081", "host:8081", "host:8081", ()),
+        *((value, UNREADABLE_ADDRESS, "<host:port>", secrets) for value, secrets in UNUSABLE_ENDPOINTS),
+    ],
+)
+def test_run_agy_refusal_repeats_no_part_of_an_unusable_endpoint(
+    refused: tuple[str, str, str, tuple[str, ...]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    endpoint = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+    endpoint, shown, advised, secrets = refused
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
-    monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
-    if from_env:
-        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
-    flags = [] if from_env else ["--local-llm-base", endpoint]
-    spies = _RunnerSpies(monkeypatch)
-    assert _cli_exit_code([agent_name, *flags, "--model", "qwen-x"]) == 1
+    monkeypatch.setenv("PATH", f"{install_fake_agy(tmp_path).parent}{os.pathsep}{os.defpath}")
+    monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+    assert _cli_exit_code(["run", "agy"]) == 1
     captured = capsys.readouterr()
-    assert "'http://localhost:8081' is not a usable endpoint" in captured.err
-    for secret in ("user", "hunter2", "tok3n", "frag"):
+    assert f"the local model server '{shown}' through 'holon-coherence run'" in captured.err
+    assert f"holon-coherence agy --local-llm-base {advised} --model <id>" in captured.err
+    for secret in secrets:
         assert secret not in captured.out + captured.err
-    assert spies.execute.calls == []
+    assert agy_calls(tmp_path) == []

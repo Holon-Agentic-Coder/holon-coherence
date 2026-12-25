@@ -21,6 +21,7 @@ from holon_coherence.container.lifecycle import ProxyLifecycle
 from holon_coherence.host_local import LocalTarget, decode_declared_servers
 from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
+from tests.commands.test_workload_command import UNUSABLE_ENDPOINT_DISPLAYS, UNUSABLE_ENDPOINTS
 from tests.recorder import Recorder
 
 
@@ -37,6 +38,22 @@ class TestPlanAndReportLocalLlmRouteSuite:
     def test_plan_local_llm_route_invalid(self) -> None:
         assert plan_local_llm_route("localhost:") is None
         assert plan_local_llm_route("localhost:notaport") is None
+
+    @pytest.mark.parametrize("endpoint", [value for value, _ in UNUSABLE_ENDPOINTS])
+    def test_plan_local_llm_route_refuses_an_ambiguous_value(
+        self, endpoint: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        assert plan_local_llm_route(endpoint) is None
+
+    @pytest.mark.parametrize("endpoint", ["host:8081", "localhost:8081 ", "http://localhost:8081/v1"])
+    def test_plan_local_llm_route_keeps_an_unambiguous_spelling(
+        self, endpoint: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        route = plan_local_llm_route(endpoint)
+        assert route is not None
+        assert route.target.port == 8081
 
     def test_report_local_llm_route_reachable(
         self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -147,10 +164,15 @@ class TestStartCommandRegistrationAndDispatch:
         assert args.port == DEFAULT_PROXY_PORT
 
     @pytest.mark.parametrize("from_env", [False, True], ids=["flag", "env"])
+    @pytest.mark.parametrize("unusable", UNUSABLE_ENDPOINT_DISPLAYS)
     def test_cli_unusable_endpoint_repeats_no_secret(
-        self, from_env: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        unusable: tuple[str, str, tuple[str, ...]],
+        from_env: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        endpoint = "http://user:hunter2@localhost:8081/v1?token=tok3n#frag"
+        endpoint, shown, secrets = unusable
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
         if from_env:
             monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
@@ -162,8 +184,8 @@ class TestStartCommandRegistrationAndDispatch:
             main(["start", *([] if from_env else ["--local-llm-base", endpoint])])
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "'http://localhost:8081' is not a usable endpoint" in captured.err
-        for secret in ("user", "hunter2", "tok3n", "frag"):
+        assert f"'{shown}' is not a usable endpoint" in captured.err
+        for secret in secrets:
             assert secret not in captured.out + captured.err
         assert run.calls == []
 

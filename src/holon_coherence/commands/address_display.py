@@ -12,7 +12,9 @@ from holon_coherence.command_errors import CommandExit
 
 UNREADABLE_ADDRESS = "a value that cannot be read as an address"
 _HOST_NAME = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?")
-_HOST_AND_PORT_WORD = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]*")
+_AT_SIGN_AFTER_HOST_END = re.compile(r"[/?#%].*@", re.DOTALL)
+WITHHELD_VALUE = "<value>"
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,/=+-]*")
 
 
 @dataclass(frozen=True)
@@ -50,9 +52,14 @@ def split_user_address(value: str) -> UserAddress | None:
     return UserAddress(parts.scheme, parts.hostname, explicit_port, _spelled_host(parts.netloc, parts.hostname))
 
 
+def reads_ambiguously(value: str) -> bool:
+    # why: a host ends at the first '/', '?', '#' or zone '%', so an '@' after it leaves a part of a secret as the host.
+    return _AT_SIGN_AFTER_HOST_END.search(value.split("://", 1)[-1]) is not None
+
+
 def displayable_address(value: str) -> str:
     address = split_user_address(value)
-    if address is None:
+    if address is None or reads_ambiguously(value):
         return UNREADABLE_ADDRESS
     host = f"[{address.spelled_host}]" if ":" in address.spelled_host else address.spelled_host
     port = f":{address.port}" if address.port is not None else ""
@@ -60,10 +67,12 @@ def displayable_address(value: str) -> str:
 
 
 def displayable_endpoint(value: str) -> str:
-    if split_user_address(value) is None and _HOST_AND_PORT_WORD.fullmatch(value):
-        return value
     address = displayable_address(value)
     return address if "://" in value else address.removeprefix("http://")
+
+
+def shown_word(word: str) -> str:
+    return word if _PLAIN_WORD.fullmatch(word) else WITHHELD_VALUE
 
 
 class _EndpointFlagRefusal(argparse.Action):

@@ -6,7 +6,7 @@ import shlex
 from collections.abc import Collection, Mapping
 from types import MappingProxyType
 
-from holon_coherence.commands.address_display import displayable_endpoint, split_user_address
+from holon_coherence.commands.address_display import UNREADABLE_ADDRESS, displayable_endpoint
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, AgentProfile
 from holon_coherence.commands.workload_command import QUOTING, text_without_comments
 
@@ -31,18 +31,6 @@ _PUNCTUATION_CHARS = frozenset(";&|()<>")
 _OPERATOR = re.compile(r"&>>|&>|;;&|;;|;&|&&|\|\||\|&|<<<|<<-|<<|>>|<&|>&|<>|>\||[;&|()<>]")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _FALLBACK_WORD = re.compile(r"[;&|()]+|[^\s;&|()]+")
-_JOINED_LINE = "\0"
-# why: a lone surrogate is never read from a command line or decoded from an escape, so it cannot be mistaken for text.
-_CONTROL_LETTER = "\ud800"
-# why: printf %b reads '\0' and three more octal digits, while a printf format and $'...' stop after three in all.
-_ESCAPES = tuple(
-    re.compile(
-        rf"""\\(?:(?P<control>[abfnrtv])|c.|(?P<octal>{octal})"""
-        r"""|(?P<byte>x\{[0-9A-Fa-f]+|x[0-9A-Fa-f]{1,2})\}?|(?P<unicode>u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}))""",
-        re.DOTALL,
-    )
-    for octal in ("0?[0-7]{1,3}", "[0-7]{1,3}")
-)
 
 
 def _shell_words(command: str) -> list[str]:
@@ -105,37 +93,18 @@ def unverified_workload_program(command: str) -> str | None:
     return None
 
 
-def _escaped_character(escape: re.Match[str]) -> str:
-    if escape["control"]:
-        return _CONTROL_LETTER + escape["control"]
-    code = ord(" ")
-    if escape["octal"]:
-        code = int(escape["octal"], 8) & 0xFF
-    elif escape["byte"]:
-        code = int(escape["byte"][1:].lstrip("{"), 16) & 0xFF
-    elif escape["unicode"]:
-        code = int(escape["unicode"][1:], 16)
-    return chr(code) if code < 128 else " "
-
-
 def named_program(command: str, programs: Collection[str]) -> str | None:
-    letters_between = f"{_JOINED_LINE}*{_CONTROL_LETTER}?"
-    spellings = "|".join(letters_between.join(program) for program in sorted(programs))
-    # why: each '\n' or '\a' may be a control character, which ends a word, or the plain letter in a second shell.
-    word_start = rf"(?:(?<![\w{_CONTROL_LETTER}])|(?<={_CONTROL_LETTER}\w)){_CONTROL_LETTER}?"
-    named = re.compile(rf"{word_start}(?P<program>{spellings})(?!\w)", re.IGNORECASE)
-    joined = command.replace("\\\n", _JOINED_LINE)
-    for reading in (joined, *(escape.sub(_escaped_character, joined) for escape in _ESCAPES)):
-        if match := named.search(QUOTING.sub("", reading)):
-            return match["program"].replace(_JOINED_LINE, "").replace(_CONTROL_LETTER, "").lower()
-    return None
+    # why: the shell joins a line that ends in a backslash with the next one, so the letters may sit on two lines.
+    letters = QUOTING.sub("", command.replace("\\\n", "")).lower()
+    return next((program for program in sorted(programs) if program in letters), None)
 
 
 def _endpoint_advice(profile: AgentProfile, local_llm_base: str) -> str:
-    endpoint = displayable_endpoint(local_llm_base) if split_user_address(local_llm_base) else "<host:port>"
+    endpoint = displayable_endpoint(local_llm_base)
     return (
         "Nothing was started and nothing was sent.\n"
-        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base {endpoint} "
+        f"Use the agent command instead, e.g. holon-coherence {profile.name} --local-llm-base "
+        f"{'<host:port>' if endpoint == UNREADABLE_ADDRESS else endpoint} "
         "--model <id>\n"
         "To use the cloud deliberately, run it again without --local-llm-base, --local-llm-endpoint and "
         f'HOLON_LOCAL_LLM_BASE, e.g. holon-coherence {profile.name} -p "..."'
@@ -158,16 +127,8 @@ def unverified_local_route_refusal(program: str, local_llm_base: str | None, *, 
 def workload_refusal(command: str, local_llm_base: str | None) -> str | None:
     if not local_llm_base:
         return None
-    if started := unverified_workload_program(command):
-        return unverified_local_route_refusal(started, local_llm_base, launcher="ab-test")
-    if named := named_program(command, UNVERIFIED_LOCAL_ROUTE_PROGRAMS):
-        return (
-            f"Error: the workload command names '{named}', so 'holon-coherence ab-test' cannot tell that it does "
-            f"not start '{named}', which it cannot keep on the local model server.\n"
-            f"If the command does not start '{named}', take the name out of the command.\n"
-            f"{_endpoint_advice(_PROFILE_BY_PROGRAM[named], local_llm_base)}"
-        )
-    if text_without_comments(command) is None:
+    named = named_program(command, UNVERIFIED_LOCAL_ROUTE_PROGRAMS)
+    if named is None and text_without_comments(command) is None:
         return (
             "Error: 'holon-coherence ab-test' cannot read the workload command reliably, so it cannot tell which "
             "programs the command starts.\n"
@@ -175,4 +136,14 @@ def workload_refusal(command: str, local_llm_base: str | None) -> str | None:
             "Close every quote and write names without $'...' escapes, or run it again without "
             "HOLON_LOCAL_LLM_BASE to use the cloud."
         )
-    return None
+    if named is None:
+        return None
+    if started := unverified_workload_program(command):
+        return unverified_local_route_refusal(started, local_llm_base, launcher="ab-test")
+    return (
+        f"Error: the workload command contains the letters '{named}', so 'holon-coherence ab-test' cannot tell that "
+        f"it does not start '{named}', which it cannot keep on the local model server.\n"
+        f"If the command does not start '{named}', write it without these letters, for example by renaming the word "
+        "or the file that contains them.\n"
+        f"{_endpoint_advice(_PROFILE_BY_PROGRAM[named], local_llm_base)}"
+    )
