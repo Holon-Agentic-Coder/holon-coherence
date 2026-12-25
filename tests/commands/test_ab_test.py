@@ -252,6 +252,7 @@ class TestWorkloadLocalRoute:
     def test_older_proxy_is_refused_before_either_arm(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
         monkeypatch.setattr("holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: None)
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.is_port_in_use", Recorder.returning(True))
         with pytest.raises(CommandExit) as exc_info:
             handle_ab_test(_workload_args("claude -p hi"))
         assert "holon-coherence start --build" in (exc_info.value.message or "")

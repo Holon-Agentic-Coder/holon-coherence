@@ -1007,6 +1007,7 @@ class TestLocalServerNamesHandshake:
         execute = Recorder.returning(0)
         monkeypatch.setattr(f"{_AGENTS_MODULE}.execute_interactive_process", execute)
         monkeypatch.setattr(self.HANDSHAKE, lambda _port: None)
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.is_port_in_use", Recorder.returning(True))
         with pytest.raises(CommandExit) as exc_info:
             run_agent(agent, ["-p", "x"], port=8080, local_llm_base="localhost:8081")
         assert "holon-coherence start --build" in (exc_info.value.message or "")

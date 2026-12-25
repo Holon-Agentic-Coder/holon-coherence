@@ -848,6 +848,7 @@ class TestRunNamesItsLocalServer:
     def test_older_proxy_is_refused_and_nothing_runs(self, monkeypatch: pytest.MonkeyPatch, old_answer: object) -> None:
         monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
         monkeypatch.setattr(self.HANDSHAKE, lambda _port: old_answer)
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.is_port_in_use", Recorder.returning(True))
         execute = Recorder.returning(0)
         with pytest.raises(CommandExit) as exc_info:
             self._run(["claude", "-p", "x"], execute)

@@ -7,6 +7,7 @@ from types import MappingProxyType
 from holon_coherence.command_errors import CommandExit
 from holon_coherence.commands.agent_profiles import AGENT_PROFILES, AgentProfile
 from holon_coherence.commands.local_llm_route import LocalLlmRoute
+from holon_coherence.container.docker_probe import is_port_in_use
 from holon_coherence.container.proxy_readiness import fetch_capability
 from holon_coherence.host_local import (
     PruningPlan,
@@ -29,7 +30,8 @@ _PROFILE_BY_PROGRAM: Mapping[str, AgentProfile] = MappingProxyType(
 
 
 def require_local_server_names(port: int, fetch_fn: Callable[[int], object | None] | None = None) -> None:
-    if not supports_local_server_names((fetch_fn or fetch_capability)(port)):
+    # why: with nothing listening there is no older proxy to refuse, and the first request reports the absent proxy
+    if not supports_local_server_names((fetch_fn or fetch_capability)(port)) and is_port_in_use(port):
         raise CommandExit(1, OLD_PROXY_REFUSAL)
 
 
