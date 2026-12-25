@@ -13,7 +13,9 @@ from holon_coherence.proxy.steps.record_metrics import (
     log_miss_telemetry,
     record_response_metrics,
 )
+from holon_coherence.proxy.steps.request_server_scope import record_server_scope
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, route_local_target
+from holon_coherence.proxy.steps.serve_capability import serve_capability
 from holon_coherence.proxy.steps.serve_dashboard import serve_dashboard
 
 __all__ = [
@@ -27,7 +29,9 @@ __all__ = [
 ]
 
 REQUEST_PRELUDE: tuple[StepSpec[RequestContext], ...] = (
+    StepSpec("serve_capability", serve_capability),
     StepSpec("serve_dashboard", serve_dashboard),
+    StepSpec("record_server_scope", record_server_scope),
     StepSpec("route_local_target", route_local_target),
     StepSpec("parse_request_body", parse_request_body),
     StepSpec("identify_provider", identify_provider),

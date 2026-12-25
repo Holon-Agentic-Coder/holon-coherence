@@ -316,7 +316,9 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
     holon-coherence does not rely on it. With a local endpoint declared (`--local-llm-base`, `--local-llm-endpoint` or
     `HOLON_LOCAL_LLM_BASE`), `holon-coherence agy` and `holon-coherence run-agent agy` start `agy` only through its
     enterprise model gateway setting pointed at the proxy. For the `agy` process only, and overwriting whatever the
-    calling environment holds, the runner sets `AGY_LLM_GATEWAY_URL=http://127.0.0.1:<proxy port>`,
+    calling environment holds, the runner sets
+    `AGY_LLM_GATEWAY_URL=http://127.0.0.1:<proxy port>/holon-local/<host>:<port>` (the server name path, see "Each
+    session reaches its own server" below),
     `AGY_LLM_GATEWAY_API_KEY` to a fixed placeholder that is never a real credential (not `HOLON_AGENT_KEY`),
     `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`, `AGY_LLM_GATEWAY_MODELS=<model id>` and `AGY_DISABLE_AUTO_UPDATE=1`, and
     launches `agy --model <model id> --no-server <your arguments>`. `agy` then sends OpenAI chat completions to the
@@ -402,8 +404,8 @@ default `NO_PROXY` contains `localhost`, so the agent never asks the proxy at al
 resolves to the container and the host's LAN address is unroutable from the Docker Desktop VM. Declaring the endpoint
 handles both:
 
-- **One endpoint, every spelling**: `localhost:11434`, `127.0.0.1:11434`, `[::1]:11434` and the host's own LAN address
-  are treated as the same machine and are all routed to `host.docker.internal:<port>` inside the container, preserving
+- **One endpoint, every spelling**: `localhost:11434`, `127.0.0.1:11434`, `[::1]:11434`, the host's own LAN address
+  and this machine's host name (as `hostname` prints it, compared without regard to case) are treated as the same machine and are all routed to `host.docker.internal:<port>` inside the container, preserving
   the port. `--local-llm-base` accepts `host:port` or a whole base URL.
 - **Interception, not bypass**: the matching `NO_PROXY` entries are removed from the agent's environment so requests
   reach the proxy and receive payload cleaning, response caching and wire telemetry. Requests keep their original
@@ -413,13 +415,60 @@ handles both:
   rewritten. Other RFC1918 hosts, public endpoints and link-local addresses are left untouched, so a genuinely remote
   inference box on the LAN cannot be silently redirected onto the host. The port the proxy itself is published on is
   also never rewritten -- do not run the model server on the proxy port.
+- **Remote servers are dialled where they are**: only a server on this machine (a loopback spelling or one of the
+  host's own addresses) is reached through `host.docker.internal`. A declared server elsewhere,
+  such as `10.0.0.7:8080`, is dialled at that address. When the container cannot reach it, the request fails with
+  mitmproxy's 502 page carrying the connect error for that address, and the proxy log says
+  `local server <host>:<port> could not be reached ... the request was not sent to any other server`. A host address
+  declared alone is recorded with its `host.docker.internal` spelling, so it still counts as this machine. `start` turns a
+  `HOLON_HOST_LOCAL_HOSTS` list in the older comma form, without `;`, into declared servers using this machine's
+  addresses, so a host address in it still counts as this machine. Inside the container a comma list reaches only its
+  loopback and `host.docker.internal` spellings through the gateway; any other server in it, such as `10.0.0.7:11434`,
+  is dialled where it is.
 - **Verified before it changes anything**: pruning happens only after the proxy container proves it can dial the
   endpoint through the host gateway. If it cannot, `NO_PROXY` is left alone and the CLI prints why -- a working direct
   call is preferred over a broken proxied one. A server bound only to `127.0.0.1` (Ollama's default on Linux) needs
   `OLLAMA_HOST=0.0.0.0` (or `systemctl edit ollama.service`) to become interceptable that way.
 - **Shared proxy**: the allow list is part of the container's environment. When a running container does not cover a
-  newly required endpoint, it is recreated with the union of existing and new targets. Use `--ephemeral` when running
-  concurrent isolated sessions against different endpoints.
+  newly required endpoint, it is recreated with the union of existing and new targets. A recreated proxy keeps every
+  server already declared, and after a change of the host's own address it still counts one server as one (for the
+  `;` form; see "Older comma form" below).
+- **Each session reaches its own server**: a session started by `holon-coherence <agent>` names its local server by
+  putting `/holon-local/<host>:<port>` into every base address it hands the agent (`ANTHROPIC_BASE_URL`,
+  `OPENAI_BASE_URL`, `AGY_GATEWAY_URL` and `AGY_LLM_GATEWAY_URL`), overwriting a value of the same variable from your
+  shell. Two sessions with different local servers can therefore share one proxy, and each reaches its own server
+  whatever the order the servers were declared in. A request without a name reaches a server only when exactly one is
+  declared; with several, it is refused with status 421. A garbled name, such as one whose port is not plain digits,
+  is refused with status 400. `holon-coherence run` and `holon-coherence ab-test` name the server of
+  `HOLON_LOCAL_LLM_BASE` the same way for the agents they know (claude, codex, opencode, pi). Only when they write that
+  named base address for claude do they set `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, to `HOLON_AGENT_KEY` or the
+  placeholder `sk-ant-local`; your own Anthropic key never reaches the local server. Without a nameable endpoint, and
+  for any other program, your `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` stay as they are for cloud traffic. An
+  `ab-test` shell command shares one environment, so another Anthropic client in the same command as claude also gets
+  the local route's key.
+  - **Answers stay with their server**: the response cache, both its exact and its similarity lookup, keys every
+    entry on the server a request is for (the named server, or the single declared server for an unnamed request), so
+    two sessions with different servers never share a stored answer. Requests without a local server keep their
+    entries as before. Streaming replies are never stored.
+  - **Old proxies are refused**: before the first request of a session with a local endpoint, the command line asks
+    the proxy for `/holon/api/capability`. A proxy that does not list local server names is refused with a message
+    naming the fix: stop it with `holon-coherence stop`, then run `holon-coherence start --build` (a `start --build`
+    while the old proxy still holds the port would map the new one to another port). When the old proxy was already
+    running, the message says nothing was started or sent; when this command has just started it from a stale image, it
+    says so and that nothing was sent.
+  - **Older comma form**: in a list without `;`, this machine is one server per port (its loopback spellings,
+    `host.docker.internal` and its current addresses), and every other address is a server of its own, whatever the
+    order. So `localhost:11434,10.0.0.7:11434` declares two servers, and an unnamed request is refused with 421. A
+    former host address in a flat list an older proxy wrote is also its own server, dialled where it is; the `;` form
+    every current proxy writes keeps it with this machine.
+  - **Limits**: an endpoint without a port cannot be named, and a request without a name that would reach it is
+    refused with status 421: `local server <host> was declared without a port, and its requests would reach this proxy
+again; declare it with a port, for example --local-llm-base <host>:11434`. A non-loopback IPv6 endpoint such as
+    `[fd00::5]:8080` cannot be named either; such a session keeps the unprefixed address and works only while its
+    server is the only one declared. A loopback IPv6 endpoint (`[::1]:11434`) is named `127.0.0.1:11434` by both
+    `holon-coherence <agent>` and `holon-coherence run`, because a client may percent-encode brackets in a path.
+  - **Removing a server**: a declared server stays declared until the proxy is stopped. To remove one, run
+    `holon-coherence stop` and start the sessions you still need again; each run declares only its own server.
 - **Standalone proxy**: `holon-coherence start` accepts `--local-llm-base` directly on the CLI, reads the fallback
   endpoint from `HOLON_LOCAL_LLM_BASE`, or reads the allow list from `HOLON_HOST_LOCAL_HOSTS`:
   ```bash
@@ -429,6 +478,11 @@ handles both:
   # or via raw container allow list:
   HOLON_HOST_LOCAL_HOSTS="localhost:11434,127.0.0.1:11434" holon-coherence start
   ```
+  When a proxy is already running on the requested port, `start` with a local endpoint (`--local-llm-base` or
+  `HOLON_HOST_LOCAL_HOSTS`) keeps the servers it declares beside the new one and prints
+  `Keeping the local server(s) declared by the running proxy: ...`. A `start` without a local endpoint replaces the
+  running proxy and prints
+  `Dropping the local server(s) declared by the running proxy: ...` naming every server it drops.
   Nothing prunes `NO_PROXY` for you in this mode, because no runner is launching the agent: your shell's `NO_PROXY` must
   not match the local endpoint (drop `localhost` / `127.0.0.1` from it) or the host client bypasses the proxy entirely.
   Note also that `start --web` publishes the mitmweb inspector on port 8081. When `--local-llm-base` names a port, the

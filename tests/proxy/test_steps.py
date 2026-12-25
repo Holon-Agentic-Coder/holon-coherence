@@ -32,6 +32,7 @@ from holon_coherence.proxy.steps.base import (
 from holon_coherence.proxy.steps.clean_payload import clean_payload, snapshot_request
 from holon_coherence.proxy.steps.identify_provider import identify_provider, parse_request_body
 from holon_coherence.proxy.steps.route_local_target import adapt_local_protocol, route_local_target
+from holon_coherence.proxy.steps.serve_capability import serve_capability
 from holon_coherence.proxy.steps.serve_dashboard import (
     _resolve_confined_wire_log_dir,
     serve_dashboard,
@@ -46,6 +47,7 @@ from holon_coherence.proxy.steps.wire_record import (
     _timing,
     build_wire_record,
 )
+from holon_coherence.proxy_capability import CAPABILITY_PATH, supports_local_server_names
 
 
 class _Req:
@@ -97,7 +99,9 @@ def _req_ctx(addon: MitmproxyAddon, flow: Any, **fields: Any) -> RequestContext:
 
 def test_request_pipeline_order_is_frozen() -> None:
     assert [(s.name, s.mode) for s in REQUEST_PRELUDE + REQUEST_GUARDED] == [
+        ("serve_capability", "always"),
         ("serve_dashboard", "always"),
+        ("record_server_scope", "always"),
         ("route_local_target", "always"),
         ("parse_request_body", "always"),
         ("identify_provider", "always"),
@@ -844,3 +848,41 @@ def test_parse_request_body_propagates_unexpected_errors(addon: MitmproxyAddon) 
     flow = SimpleNamespace(id="f-1", request=_UndecodableReq(RuntimeError("bug")), response=None)
     with pytest.raises(RuntimeError, match="bug"):
         parse_request_body(_req_ctx(addon, flow))
+
+
+def test_capability_is_answered_for_the_proxy_itself_before_any_routing(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434;127.0.0.1:8081;")
+    flow = _flow(
+        url=f"http://127.0.0.1:8080{CAPABILITY_PATH}", method="GET", path=CAPABILITY_PATH, host="127.0.0.1", port=8080
+    )
+    flow.request.headers = {"Host": "127.0.0.1:8080"}
+    assert run_steps(REQUEST_PRELUDE, _req_ctx(addon, flow)) is Outcome.HALT
+    assert flow.response.status_code == 200
+    assert supports_local_server_names(json.loads(flow.response.content))
+    assert (flow.request.host, flow.request.port) == ("127.0.0.1", 8080)
+
+
+@pytest.mark.parametrize(
+    ("url", "method", "host_header"),
+    [
+        (f"https://api.openai.com{CAPABILITY_PATH}", "GET", "api.openai.com"),
+        (f"http://127.0.0.1:8080{CAPABILITY_PATH}", "POST", "127.0.0.1:8080"),
+        ("http://127.0.0.1:8080/holon/api/capabilities", "GET", "127.0.0.1:8080"),
+    ],
+    ids=["upstream-host", "post", "other-path"],
+)
+def test_capability_step_ignores_other_requests(addon: MitmproxyAddon, url: str, method: str, host_header: str) -> None:
+    path = "/" + url.split("://", 1)[1].split("/", 1)[1]
+    flow = _flow(url=url, method=method, path=path, headers={"Host": host_header})
+    assert serve_capability(_req_ctx(addon, flow)) is Outcome.CONTINUE
+    assert flow.response is None
+
+
+def test_dashboard_paths_are_still_served_after_the_capability_step(addon: MitmproxyAddon) -> None:
+    flow = _flow(url="http://127.0.0.1:8080/holon/api/metrics", method="GET", path="/holon/api/metrics")
+    flow.request.headers = {"Host": "127.0.0.1:8080"}
+    assert run_steps(REQUEST_PRELUDE, _req_ctx(addon, flow)) is Outcome.HALT
+    assert flow.response.status_code == 200
+    assert not supports_local_server_names(json.loads(flow.response.content))

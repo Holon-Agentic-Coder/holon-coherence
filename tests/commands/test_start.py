@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,8 @@ from holon_coherence.commands.start import (
     register,
 )
 from holon_coherence.container.lifecycle import ProxyLifecycle
+from holon_coherence.host_local import LocalTarget, decode_declared_servers
+from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 from tests.recorder import Recorder
 
@@ -183,3 +186,131 @@ class TestStartLocalModelSuite:
         docker_run = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
         assert any(token.startswith("HOLON_HOST_LOCAL_HOSTS=") for token in docker_run)
         assert not any("HOLON_LOCAL_MODEL" in token for token in docker_run)
+
+
+class TestStandaloneStartKeepsRunningServers:
+    SERVER_A = "localhost:11434,127.0.0.1:11434;"
+
+    @staticmethod
+    def _args(local_llm_base: str | None, build: bool = False) -> argparse.Namespace:
+        return argparse.Namespace(
+            command="start",
+            port=8080,
+            detach=True,
+            image="holon-coherence:latest",
+            passive=False,
+            build=build,
+            local_llm_base=local_llm_base,
+            web=False,
+            name=None,
+        )
+
+    def _start(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        running_spec: str,
+        args: argparse.Namespace,
+        env_hosts: str | None = None,
+    ) -> tuple[str, Recorder]:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        if env_hosts is None:
+            monkeypatch.delenv("HOLON_HOST_LOCAL_HOSTS", raising=False)
+        else:
+            monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", env_hosts)
+        run = Recorder.returning(SimpleNamespace(returncode=0))
+        inspect = Recorder.returning(running_spec)
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", Recorder.returning(()))
+        monkeypatch.setattr("holon_coherence.container.lifecycle.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr("holon_coherence.commands.start.is_port_in_use", lambda port, **_k: port == 8080)
+        monkeypatch.setattr("holon_coherence.commands.start.container_host_local_spec", inspect)
+        monkeypatch.setattr("holon_coherence.container.lifecycle.ensure_docker_image", Recorder.returning(None))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
+        monkeypatch.setattr(subprocess, "run", run)
+        assert handle(args) == 0
+        docker_run = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+        prefix = "HOLON_HOST_LOCAL_HOSTS="
+        return next((token[len(prefix) :] for token in docker_run if token.startswith(prefix)), ""), inspect
+
+    @pytest.mark.parametrize("build", [False, True], ids=["start", "start-build"])
+    def test_running_server_is_kept_beside_the_new_one_and_announced(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], build: bool
+    ) -> None:
+        spec, _ = self._start(tmp_path, monkeypatch, self.SERVER_A, self._args("localhost:8081", build))
+        servers = decode_declared_servers(spec)
+        assert [group[0].canonical for group in servers] == ["localhost:11434", "localhost:8081"]
+        assert "Keeping the local server(s) declared by the running proxy: localhost:11434" in capsys.readouterr().out
+
+    def test_running_server_already_declared_is_not_duplicated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spec, _ = self._start(tmp_path, monkeypatch, self.SERVER_A, self._args("localhost:11434"))
+        assert len(decode_declared_servers(spec)) == 1
+        assert "Keeping" not in capsys.readouterr().out
+
+    def test_this_machines_host_name_is_declared_with_the_gateway_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(socket, "gethostname", lambda: "devbox")
+        spec, _ = self._start(tmp_path, monkeypatch, "", self._args("devbox:11434"))
+        assert decode_declared_servers(spec) == (
+            (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434)),
+        )
+
+    def test_env_declared_server_keeps_the_running_ones(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        spec, _ = self._start(tmp_path, monkeypatch, self.SERVER_A, self._args(None), env_hosts="localhost:8081")
+        servers = decode_declared_servers(spec)
+        assert [group[0].canonical for group in servers] == ["localhost:11434", "localhost:8081"]
+        out = capsys.readouterr().out
+        assert "Keeping the local server(s) declared by the running proxy: localhost:11434" in out
+        assert "Dropping" not in out
+
+    def test_start_without_endpoint_names_every_dropped_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        running = f"{self.SERVER_A}localhost:8081,127.0.0.1:8081;"
+        spec, inspect = self._start(tmp_path, monkeypatch, running, self._args(None))
+        assert decode_declared_servers(spec) == ()
+        assert len(inspect.calls) == 1
+        out = capsys.readouterr().out
+        assert "Dropping the local server(s) declared by the running proxy: localhost:11434, localhost:8081" in out
+        assert "Keeping" not in out
+
+    def test_start_without_endpoint_and_no_running_servers_prints_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._start(tmp_path, monkeypatch, "", self._args(None))
+        assert "Dropping" not in capsys.readouterr().out
+
+    def test_no_running_proxy_declares_only_the_new_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        spec, inspect = self._start(tmp_path, monkeypatch, "", self._args("localhost:8081"))
+        assert [group[0].canonical for group in decode_declared_servers(spec)] == ["localhost:8081"]
+        assert len(inspect.calls) == 1
+
+
+class TestPortlessEndpoint:
+    def test_portless_session_keeps_the_unprefixed_address(self) -> None:
+        route = plan_local_llm_route("localhost", detect_addrs_fn=tuple)
+        assert route is not None
+        assert route.server_path == ""
+
+    def test_single_portless_server_refuses_unnamed_requests(self) -> None:
+        servers = decode_declared_servers("localhost;")
+        choice = choose_local_server(read_server_name("/v1/chat/completions"), servers)
+        assert choice is not None
+        assert choice.target is None
+        assert choice.status == 421
+        assert choice.refusal is not None and "localhost was declared without a port" in choice.refusal
+
+    def test_portless_server_beside_a_named_one_refuses_unnamed_requests(self) -> None:
+        servers = decode_declared_servers("localhost;127.0.0.1:8081;")
+        choice = choose_local_server(read_server_name("/v1/chat/completions"), servers)
+        assert choice is not None
+        assert choice.target is None
+        assert choice.status == 421

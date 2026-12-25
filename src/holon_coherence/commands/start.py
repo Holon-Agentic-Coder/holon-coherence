@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -11,9 +12,15 @@ from holon_coherence.commands.endpoints import ExposedEndpoints, print_endpoints
 from holon_coherence.commands.local_llm_route import (
     LocalLlmRoute,
 )
+from holon_coherence.commands.local_server_handshake import require_local_server_names
 from holon_coherence.commands.runner import merge_no_proxy_values
 from holon_coherence.commands.web_token import resolve_web_password, save_web_token
-from holon_coherence.container.docker_probe import get_container_name, is_port_in_use
+from holon_coherence.container.docker_probe import (
+    container_host_local_spec,
+    get_container_name,
+    host_local_covered,
+    is_port_in_use,
+)
 from holon_coherence.container.docker_run_args import DEFAULT_IMAGE, DEFAULT_WEB_PORT, ProxyLifecycleConfig
 from holon_coherence.container.lifecycle import (
     PROXY_READY_TIMEOUT_SECONDS,
@@ -24,13 +31,16 @@ from holon_coherence.container.lifecycle import (
 )
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
+    LocalTarget,
     decode_declared_servers,
     detect_host_addresses,
     encode_declared_servers,
     expand_equivalence_class,
+    normalize_host,
     parse_local_target,
     plan_no_proxy_pruning,
 )
+from holon_coherence.local_server_groups import declare_servers_of_this_machine, join_declared_specs
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 
 TRUTHY_WEB_ENV_VALUES = ("1", "true", "yes", "on")
@@ -72,6 +82,7 @@ def plan_local_llm_route(
     *,
     merge_no_proxy_fn: Callable[[dict[str, str] | None], str] | None = None,
     detect_addrs_fn: Callable[[], tuple[str, ...]] | None = None,
+    host_name_fn: Callable[[], str] | None = None,
 ) -> LocalLlmRoute | None:
     merge_no_proxy = merge_no_proxy_fn or merge_no_proxy_values
     detect_addrs = detect_addrs_fn or detect_host_addresses
@@ -80,10 +91,14 @@ def plan_local_llm_route(
         return None
     host_addresses = detect_addrs()
     targets = (target, *(t for t in expand_equivalence_class(target, host_addresses) if t != target))
+    # why: the gateway spelling tells the proxy a host address is this machine, which a lone address cannot show
+    host_name = normalize_host((host_name_fn or socket.gethostname)())
+    names_this_machine = target.host in host_addresses or target.host == host_name
+    on_this_machine = (LocalTarget(GATEWAY_HOSTNAME, target.port),) if names_this_machine else ()
     return LocalLlmRoute(
         target=target,
         targets=targets,
-        container_env_value=encode_declared_servers((targets,)),
+        container_env_value=encode_declared_servers(((*targets, *on_this_machine),)),
         host_addresses=host_addresses,
         no_proxy_plan=plan_no_proxy_pruning(merge_no_proxy(None), target, host_addresses),
     )
@@ -111,7 +126,10 @@ def ensure_proxy_running(
         container_name=container_name,
         world_accessible_mounts=False,
     )
-    return ProxyLifecycle(config).start()
+    container_started = ProxyLifecycle(config).start()
+    if host_local_spec:
+        require_local_server_names(port, started=container_started)
+    return container_started
 
 
 def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLlmRoute | None]:
@@ -132,7 +150,7 @@ def _resolve_start_local_llm(args: Any, initial_spec: str) -> tuple[str, LocalLl
             f"Error: --local-llm-base port ({route.target.port}) cannot be the same as proxy port ({args.port}).",
         )
     inherited = decode_declared_servers(initial_spec, route.host_addresses)
-    return encode_declared_servers((*inherited, route.targets)), route
+    return encode_declared_servers((*inherited, *decode_declared_servers(route.container_env_value))), route
 
 
 def _in_container_inspector_banner(web_port: int) -> str:
@@ -198,11 +216,45 @@ def _dispatch_proxy_lifecycle(lifecycle: ProxyLifecycle) -> None:
     lifecycle.launch()
 
 
+def _announce_dropped_servers(running_spec: str, declared_spec: str) -> None:
+    dropped = [
+        group[0].canonical
+        for group in decode_declared_servers(running_spec)
+        if not host_local_covered(encode_declared_servers((group,)), declared_spec)
+    ]
+    if dropped:
+        print(
+            f"⚠️  Dropping the local server(s) declared by the running proxy: {', '.join(dropped)}; "
+            "declare a local endpoint (--local-llm-base or HOLON_HOST_LOCAL_HOSTS) to keep them, "
+            "or stop it first with `holon-coherence stop`."
+        )
+
+
+def _keep_running_servers(container_name: str, declared_spec: str, keep: bool) -> str:
+    running_spec = container_host_local_spec(container_name)
+    if host_local_covered(running_spec, declared_spec):
+        return declared_spec
+    if not keep:
+        _announce_dropped_servers(running_spec, declared_spec)
+        return declared_spec
+    kept = ", ".join(group[0].canonical for group in decode_declared_servers(running_spec))
+    print(
+        f"♻️  Keeping the local server(s) declared by the running proxy: {kept}. "
+        "Stop it first with `holon-coherence stop` to drop them."
+    )
+    return join_declared_specs(running_spec, declared_spec, detect_host_addresses)
+
+
 def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str) -> None:
     require_docker_daemon()
+    container_name = getattr(args, "name", None) or get_container_name()
+    port = _resolve_start_proxy_port(args.port)
+    # why: a running proxy holds the requested port, and prepare() removes it with every server it declares
+    if port != args.port:
+        host_local_spec = _keep_running_servers(container_name, host_local_spec, keep=bool(host_local_spec))
     config = ProxyLifecycleConfig(
-        port=_resolve_start_proxy_port(args.port),
-        container_name=getattr(args, "name", None) or get_container_name(),
+        port=port,
+        container_name=container_name,
         image=args.image,
         host_local_spec=host_local_spec,
         passive=getattr(args, "passive", False),
@@ -215,8 +267,12 @@ def _start_on_host(args: Any, route: LocalLlmRoute | None, host_local_spec: str)
 
 
 def handle_start(args: Any) -> None:
-    host_local_spec, route = _resolve_start_local_llm(args, CoherenceSettings.from_env().host_local_hosts or "")
-    if is_in_container():
+    initial_spec = CoherenceSettings.from_env().host_local_hosts or ""
+    in_container = is_in_container()
+    if not in_container:
+        initial_spec = declare_servers_of_this_machine(initial_spec, detect_host_addresses)
+    host_local_spec, route = _resolve_start_local_llm(args, initial_spec)
+    if in_container:
         _serve_in_container(args, host_local_spec)
         return
     _start_on_host(args, route, host_local_spec)

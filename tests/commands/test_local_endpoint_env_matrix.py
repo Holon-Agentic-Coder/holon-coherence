@@ -11,6 +11,7 @@ from holon_coherence.commands.agents import build_agent_env, run_agent
 from tests.commands.test_agy_gateway_route import (
     EXPECTED_GATEWAY_ENV,
     GATEWAY_MODULE,
+    LOCALHOST_8081_SERVER_PATH,
     agy_calls,
     expected_route_env,
     install_fake_agy,
@@ -43,6 +44,8 @@ CLEARED_ENV_VARS: tuple[str, ...] = (
 AGY_GATEWAY_URL_WITH_PROXY_PORT = "http://127.0.0.1.nip.io:8080"
 ANTHROPIC_BASE_URL_WITH_PROXY_PORT = "http://127.0.0.1:8080"
 OPENAI_BASE_URL_WITH_PROXY_PORT = "http://127.0.0.1:8080/v1"
+NAMED_ANTHROPIC_BASE_URL = f"http://127.0.0.1:8080{LOCALHOST_8081_SERVER_PATH}"
+NAMED_OPENAI_BASE_URL = f"http://127.0.0.1:8080{LOCALHOST_8081_SERVER_PATH}/v1"
 
 LOCAL_LLM_ENV_MATRIX: tuple[tuple[str, str | None, dict[str, str], tuple[str, ...]], ...] = (
     ("agy", None, {"AGY_GATEWAY_URL": AGY_GATEWAY_URL_WITH_PROXY_PORT}, ("AGY_MODEL", "GOOGLE_GEMINI_BASE_URL")),
@@ -134,11 +137,11 @@ def test_agy_gateway_url_uses_non_loopback_nip_io_alias() -> None:
 
 LAUNCH_MATRIX: tuple[tuple[str, str | None, dict[str, str] | None], ...] = (
     ("agy", None, None),
-    ("agy", "local-model", expected_route_env(model="local-model")),
-    ("claude", "local-model", {"ANTHROPIC_BASE_URL": ANTHROPIC_BASE_URL_WITH_PROXY_PORT}),
-    ("codex", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
-    ("opencode", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
-    ("pi", "local-model", {"OPENAI_BASE_URL": OPENAI_BASE_URL_WITH_PROXY_PORT}),
+    ("agy", "local-model", expected_route_env(model="local-model", server_path=LOCALHOST_8081_SERVER_PATH)),
+    ("claude", "local-model", {"ANTHROPIC_BASE_URL": NAMED_ANTHROPIC_BASE_URL}),
+    ("codex", "local-model", {"OPENAI_BASE_URL": NAMED_OPENAI_BASE_URL}),
+    ("opencode", "local-model", {"OPENAI_BASE_URL": NAMED_OPENAI_BASE_URL}),
+    ("pi", "local-model", {"OPENAI_BASE_URL": NAMED_OPENAI_BASE_URL}),
 )
 
 
@@ -177,7 +180,9 @@ def test_run_agent_with_local_llm_base_launches_through_the_harness_route(
     if agent == "agy":
         closed_port = urlsplit(env["HTTP_PROXY"]).port
         assert closed_port not in (None, 8080, 8081)
-        assert route_guarded_names(env) == expected_route_env(model="local-model", closed_port=closed_port)
+        assert route_guarded_names(env) == expected_route_env(
+            model="local-model", closed_port=closed_port, server_path=LOCALHOST_8081_SERVER_PATH
+        )
         assert agy_calls(tmp_path) == ["--version"]
         return
     assert {var: env.get(var) for var in expected_vars} == expected_vars

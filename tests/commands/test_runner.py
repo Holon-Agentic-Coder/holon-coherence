@@ -26,6 +26,7 @@ from holon_coherence.commands.runner import (
     handle_run,
     register,
 )
+from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
 
 _MERGE = "holon_coherence.commands.runner.get_or_create_merged_ca_bundle"
@@ -645,6 +646,9 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         monkeypatch.setenv("WIRE_LOG_DIR", str(tmp_path / "logs"))
         monkeypatch.setenv("HOLON_CA_CERT", str(tmp_path / "ca" / "ca.pem"))
         monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
 
     @staticmethod
     def _args(cmd: list[str]) -> argparse.Namespace:
@@ -788,3 +792,150 @@ class TestUnverifiedLocalRouteRefusalOnRun:
         assert self._run(["curl", "-s", "x"], builder, execute) == 0
         assert len(builder.calls) == 1
         assert [call[0][0] for call in execute.calls] == [["curl", "-s", "x"]]
+
+
+class TestRunNamesItsLocalServer:
+    HANDSHAKE = "holon_coherence.commands.local_server_handshake.fetch_capability"
+
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("HOLON_LOCAL_LLM_BASE", raising=False)
+        monkeypatch.delenv("HOLON_AGENT_KEY", raising=False)
+        for var in ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+            monkeypatch.delenv(var, raising=False)
+
+    @staticmethod
+    def _run(cmd: list[str], execute: Recorder) -> int:
+        args = argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+        exec_proc: Any = execute
+        return handle_run(args, env_builder_fn=lambda *_a: {}, exec_proc_fn=exec_proc)
+
+    @pytest.mark.parametrize(
+        ("program", "variable", "expected"),
+        [
+            ("claude", "ANTHROPIC_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081"),
+            ("/usr/bin/codex", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
+            ("opencode", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
+            ("pi", "OPENAI_BASE_URL", "http://127.0.0.1:8080/holon-local/localhost:8081/v1"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "preset", ["", "http://127.0.0.1:8080/holon-local/127.0.0.1:9999"], ids=["clean", "hostile"]
+    )
+    def test_known_agent_receives_its_named_base_address(
+        self, monkeypatch: pytest.MonkeyPatch, program: str, variable: str, expected: str, preset: str
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        if preset:
+            monkeypatch.setenv(variable, preset)
+        monkeypatch.setattr(self.HANDSHAKE, lambda _port: capability_document())
+        execute = Recorder.returning(0)
+        assert self._run([program, "-p", "x"], execute) == 0
+        (cmd, env), _ = execute.calls[0]
+        assert cmd == [program, "-p", "x"]
+        assert env[variable] == expected
+
+    def test_other_program_keeps_the_calling_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        monkeypatch.setattr(self.HANDSHAKE, lambda _port: capability_document())
+        execute = Recorder.returning(0)
+        assert self._run(["curl", "-s", "x"], execute) == 0
+        (_, env), _ = execute.calls[0]
+        assert env == os.environ.copy()
+
+    @pytest.mark.parametrize("old_answer", [None, {"features": []}, "<html>404</html>"])
+    def test_older_proxy_is_refused_and_nothing_runs(self, monkeypatch: pytest.MonkeyPatch, old_answer: object) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        monkeypatch.setattr(self.HANDSHAKE, lambda _port: old_answer)
+        monkeypatch.setattr("holon_coherence.commands.local_server_handshake.is_port_in_use", Recorder.returning(True))
+        execute = Recorder.returning(0)
+        with pytest.raises(CommandExit) as exc_info:
+            self._run(["claude", "-p", "x"], execute)
+        assert exc_info.value.exit_code == 1
+        assert "stop it with `holon-coherence stop`, then run `holon-coherence start --build`" in (
+            exc_info.value.message or ""
+        )
+        assert execute.calls == []
+
+    def test_without_a_local_endpoint_the_proxy_is_not_asked_and_env_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        probe = Recorder.returning(None)
+        monkeypatch.setattr(self.HANDSHAKE, probe)
+        execute = Recorder.returning(0)
+        assert self._run(["claude", "-p", "x"], execute) == 0
+        (_, env), _ = execute.calls[0]
+        assert probe.calls == []
+        assert env == os.environ.copy()
+
+    def test_handshake_asks_the_port_of_the_proxy_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:8081")
+        probe = Recorder.returning(capability_document())
+        monkeypatch.setattr(self.HANDSHAKE, probe)
+        args = argparse.Namespace(cmd=["claude"], proxy_url="http://127.0.0.1:9191", ca_cert="ca.pem")
+        execute = Recorder.returning(0)
+        exec_proc: Any = execute
+        assert handle_run(args, env_builder_fn=lambda *_a: {}, exec_proc_fn=exec_proc) == 0
+        assert probe.calls == [((9191,), {})]
+        (_, env), _ = execute.calls[0]
+        assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:9191/holon-local/localhost:8081"
+
+
+CALLER_ANTHROPIC_KEYS = {"ANTHROPIC_API_KEY": "sk-ant-real", "ANTHROPIC_AUTH_TOKEN": "tok-real"}
+
+
+class TestCallerAnthropicKeyOnRun:
+    @pytest.fixture(autouse=True)
+    def _isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        for var in ("HOLON_LOCAL_LLM_BASE", "HOLON_LOCAL_LLM_ENDPOINT", "HOLON_AGENT_KEY", "HOLON_PROXY_PORT"):
+            monkeypatch.delenv(var, raising=False)
+        for var, value in CALLER_ANTHROPIC_KEYS.items():
+            monkeypatch.setenv(var, value)
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
+
+    @staticmethod
+    def _child_env(cmd: list[str]) -> dict[str, str]:
+        execute = Recorder.returning(0)
+        args = argparse.Namespace(cmd=cmd, proxy_url="http://127.0.0.1:8080", ca_cert="ca.pem")
+        env_builder: Any = Recorder.returning({})
+        exec_proc: Any = execute
+        assert handle_run(args, env_builder_fn=env_builder, exec_proc_fn=exec_proc) == 0
+        ((_, env), _) = execute.calls[0]
+        return env
+
+    @pytest.mark.parametrize(
+        ("endpoint", "cmd"),
+        [
+            (None, ["claude", "-p", "hi"]),
+            ("localhost", ["claude", "-p", "hi"]),
+            ("localhost:11434", ["python", "x.py"]),
+            ("localhost:11434", ["codex", "exec", "hi"]),
+            ("localhost:11434", ["opencode"]),
+            ("localhost:11434", ["pi"]),
+        ],
+        ids=["no-endpoint", "portless", "python", "codex", "opencode", "pi"],
+    )
+    def test_cloud_traffic_keeps_the_callers_key(
+        self, monkeypatch: pytest.MonkeyPatch, endpoint: str | None, cmd: list[str]
+    ) -> None:
+        if endpoint:
+            monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", endpoint)
+        env = self._child_env(cmd)
+        assert {var: env[var] for var in CALLER_ANTHROPIC_KEYS} == CALLER_ANTHROPIC_KEYS
+        assert "holon-local" not in env.get("ANTHROPIC_BASE_URL", "")
+
+    @pytest.mark.parametrize("agent_key", [None, "holon-key"])
+    def test_named_local_route_never_carries_the_callers_key(
+        self, monkeypatch: pytest.MonkeyPatch, agent_key: str | None
+    ) -> None:
+        monkeypatch.setenv("HOLON_LOCAL_LLM_BASE", "localhost:11434")
+        if agent_key:
+            monkeypatch.setenv("HOLON_AGENT_KEY", agent_key)
+        env = self._child_env(["claude", "-p", "hi"])
+        assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8080/holon-local/localhost:11434"
+        assert env["ANTHROPIC_API_KEY"] == env["ANTHROPIC_AUTH_TOKEN"] == (agent_key or "sk-ant-local")
+        assert not {"sk-ant-real", "tok-real"} & set(env.values())

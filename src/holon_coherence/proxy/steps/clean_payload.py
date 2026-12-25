@@ -3,8 +3,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
-from typing import Any
+from typing import Any, cast
 
+from holon_coherence.local_server_cache_scope import ScopedRequestInterceptor
 from holon_coherence.payload_cleaner import in_place_cleaning
 from holon_coherence.proxy.normalise.anthropic import normalize_anthropic_request
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, RequestInterceptor
@@ -26,9 +27,13 @@ def passthrough_payload(ctx: RequestContext) -> Outcome:
     return Outcome.HALT
 
 
-def _intercept(interceptor: RequestInterceptor, url: str, data: Any) -> tuple[Any, Any, Any]:
+def _intercept(interceptor: RequestInterceptor, url: str, data: Any, server_scope: str) -> tuple[Any, Any, Any]:
     # why: Protocol is not runtime-enforced; legacy interceptors with only intercept_request must still work
     if hasattr(interceptor, "intercept_request_with_stats"):
+        # why: an interceptor without the keyword still serves cloud traffic; a scoped request must reach the scope
+        if server_scope:
+            scoped = cast(ScopedRequestInterceptor, interceptor)
+            return scoped.intercept_request_with_stats(url, data, server_scope=server_scope)
         return interceptor.intercept_request_with_stats(url, data)
     cleaned_data, cached_resp = interceptor.intercept_request(url, data)
     return cleaned_data, cached_resp, None
@@ -59,7 +64,7 @@ def clean_payload(ctx: RequestContext) -> Outcome:
     flow = ctx.flow
     cleaning_scope = in_place_cleaning() if _has_isolated_snapshot(flow, ctx.data) else contextlib.nullcontext()
     with cleaning_scope:
-        cleaned_data, cached_resp, clean_res = _intercept(ctx.addon.interceptor, ctx.url, ctx.data)
+        cleaned_data, cached_resp, clean_res = _intercept(ctx.addon.interceptor, ctx.url, ctx.data, ctx.server_scope)
 
     if ctx.is_local and clean_res:
         clean_res.cache_control_injected = 0

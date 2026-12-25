@@ -21,6 +21,7 @@ from tests.recorder import Recorder
 GATEWAY_MODULE = "holon_coherence.commands.agy_gateway_route"
 AGY_CALLS_FILE = "agy-calls.log"
 CLOSED_PORT = 9
+LOCALHOST_8081_SERVER_PATH = "/holon-local/localhost:8081"
 EXPECTED_GATEWAY_ENV = {
     "AGY_LLM_GATEWAY_URL": "http://127.0.0.1:8080",
     "AGY_LLM_GATEWAY_API_KEY": AGY_GATEWAY_PLACEHOLDER_KEY,
@@ -45,10 +46,12 @@ HOSTILE_CALLER_ENV = {
 }
 
 
-def expected_route_env(port: int = 8080, model: str = "qwen-x", closed_port: int = CLOSED_PORT) -> dict[str, str]:
+def expected_route_env(
+    port: int = 8080, model: str = "qwen-x", closed_port: int = CLOSED_PORT, server_path: str = ""
+) -> dict[str, str]:
     return {
         **EXPECTED_GATEWAY_ENV,
-        "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{port}",
+        "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{port}{server_path}",
         "AGY_LLM_GATEWAY_MODELS": model,
         **dict.fromkeys(PROXY_VARIABLES, f"http://127.0.0.1:{closed_port}"),
         "NO_PROXY": LOOPBACK_NO_PROXY,
@@ -109,6 +112,13 @@ def test_child_env_replaces_hostile_gateway_proxy_and_key_values() -> None:
     assert route_guarded_names(child_env) == expected_route_env()
     assert {child_env["PATH"], child_env["SSL_CERT_FILE"]} == {"/usr/bin:/bin", "/ca.pem"}
     assert not any(value.startswith("real-") for value in child_env.values())
+
+
+def test_child_env_names_the_local_server_over_a_hostile_gateway_address() -> None:
+    caller_env = {**HOSTILE_CALLER_ENV, "AGY_LLM_GATEWAY_URL": "http://127.0.0.1:8080/holon-local/10.9.9.9:1"}
+    route = AgyGatewayRoute(port=8080, model="qwen-x", server_path=LOCALHOST_8081_SERVER_PATH)
+    child_env = route.child_env(caller_env, CLOSED_PORT)
+    assert route_guarded_names(child_env) == expected_route_env(server_path=LOCALHOST_8081_SERVER_PATH)
 
 
 ACCEPTED_LAUNCH_FORMS: list[tuple[str, list[str], list[str]]] = [
@@ -208,7 +218,7 @@ def test_planner_returns_route_when_everything_is_set_up(tmp_path: Path, host_re
     planned = plan_agy_gateway_route(
         agent_args=["-p", "x"], model="qwen-x", port=8080, route=local_route(), probe=probe_context(binary)
     )
-    assert planned == AgyGatewayRoute(port=8080, model="qwen-x")
+    assert planned == AgyGatewayRoute(port=8080, model="qwen-x", server_path=LOCALHOST_8081_SERVER_PATH)
     assert host_reaches_endpoint.calls == [((LocalTarget("localhost", 8081),), {})]
     assert agy_calls(tmp_path) == ["--version"]
 

@@ -106,6 +106,7 @@ class RequestContext(_FlowContext):
     is_local: bool = False
     cached_resp: Any = None
     clean_res: Any = None
+    server_scope: str = ""
 
     @classmethod
     def from_flow(cls, addon: ProxyAddon, flow: Any) -> RequestContext:
@@ -125,6 +126,7 @@ class ResponseContext(_FlowContext):
     is_sse: bool = False
     elapsed_ms: float = 0.0
     telemetry: Any = None
+    server_scope: str = ""
 
     @classmethod
     def from_flow(cls, addon: ProxyAddon, flow: Any) -> ResponseContext | None:
@@ -135,7 +137,10 @@ class ResponseContext(_FlowContext):
         provider = getattr(flow, "provider", "unknown")
         if provider == "unknown" or getattr(flow, "is_cached", False):
             return None
-        return cls(addon=addon, flow=flow, url=url, status_code=status_code, provider=provider)
+        server_scope = getattr(flow, "holon_server_scope", "")
+        return cls(
+            addon=addon, flow=flow, url=url, status_code=status_code, provider=provider, server_scope=server_scope
+        )
 
 
 StepMode = Literal["always", "active", "passive"]

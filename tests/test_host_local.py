@@ -118,6 +118,21 @@ class TestParseLocalTarget:
         assert not is_loopback_host("notlocalhost")
         assert not is_loopback_host("localhost.example.com")
 
+    @pytest.mark.parametrize(
+        "raw",
+        ["localhost:²", "localhost:" + "9" * 5000, "localhost:١١٤٣٤", "[::1]:١١٤٣٤", "[::1]:²", "localhost:123456"],
+        ids=[
+            "superscript",
+            "5000-digits",
+            "arabic-indic",
+            "bracketed-arabic-indic",
+            "bracketed-superscript",
+            "6-digits",
+        ],
+    )
+    def test_garbled_port_is_rejected_without_raising(self, raw: str) -> None:
+        assert parse_local_target(raw) is None
+
     def test_parse_url_alias(self) -> None:
         assert _parse_url("http://localhost/v1") == LocalTarget("localhost", 80)
         assert _parse_url("https://localhost/v1") == LocalTarget("localhost", 443)
@@ -591,6 +606,10 @@ class TestLegacyDeclaredServers:
         assert decode_declared_servers(spec, HOST_IPS) == (
             (LocalTarget("localhost", 11434), LocalTarget("192.168.2.13", 11434)),
         )
+
+    def test_grouped_spec_ignores_changed_host_addresses(self) -> None:
+        server = (*OLLAMA, LocalTarget("192.168.2.13", 11434))
+        assert decode_declared_servers(encode_declared_servers((server,)), ("10.0.0.5",)) == (server,)
 
     def test_same_port_legacy_declarations_stay_separate(self) -> None:
         assert len(decode_declared_servers("localhost:8080,10.0.0.7:8080")) == 2

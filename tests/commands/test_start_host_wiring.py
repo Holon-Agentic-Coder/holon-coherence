@@ -20,6 +20,7 @@ from holon_coherence.container.docker_probe import container_host_local_spec, ho
 from holon_coherence.container.docker_run_args import docker_host_alias_args, host_local_container_args
 from holon_coherence.container.lifecycle import PORT_RELEASE_TIMEOUT_SECONDS, ProxyLifecycle
 from holon_coherence.host_local import HOST_LOCAL_ENV_VAR
+from holon_coherence.proxy_capability import capability_document
 from tests.recorder import Recorder
 
 _LIFECYCLE = "holon_coherence.container.lifecycle"
@@ -56,6 +57,9 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(subprocess, "run", run)
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is True
 
         docker_cmd = run.calls[2][0][0]
@@ -96,6 +100,24 @@ class TestHostLocalContainerWiring:
         assert f"{HOST_LOCAL_ENV_VAR}=localhost:11434" in docker_cmd
         assert "HOLON_PROXY_PORT=8080" in docker_cmd
 
+    def test_start_command_declares_a_typed_host_address(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(HOST_LOCAL_ENV_VAR, "192.168.1.5:11434,10.0.0.7:11434")
+        monkeypatch.delenv("HOLON_PROXY_PORT", raising=False)
+        run = Recorder.returning(_proc(0))
+        monkeypatch.setattr("holon_coherence.commands.start.is_in_container", Recorder.returning(False))
+        monkeypatch.setattr("holon_coherence.commands.start.detect_host_addresses", lambda: ("192.168.1.5",))
+        monkeypatch.setattr(f"{_LIFECYCLE}.check_docker_daemon", Recorder.returning((True, "")))
+        monkeypatch.setattr("holon_coherence.commands.start.is_port_in_use", Recorder.returning(False))
+        monkeypatch.setattr(os, "makedirs", Recorder.returning(None))
+        monkeypatch.setattr(f"{_LIFECYCLE}.generate_root_ca", Recorder.returning(("/tmp/ca.pem", "/tmp/ca.key")))
+        monkeypatch.setattr(f"{_LIFECYCLE}.ensure_docker_image", Recorder.returning(None))
+        monkeypatch.setattr(subprocess, "run", run)
+        main(["start", "-d"])
+
+        docker_cmd = run.calls[-1][0][0]
+        declared = f"{HOST_LOCAL_ENV_VAR}=192.168.1.5:11434,host.docker.internal:11434;10.0.0.7:11434;"
+        assert declared in docker_cmd
+
     def test_running_container_env_is_read_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stdout = f"HOLON_IN_CONTAINER=1\n{HOST_LOCAL_ENV_VAR}=localhost:8081,127.0.0.1:8081\nPATH=/usr/bin\n"
         monkeypatch.setattr(subprocess, "run", Recorder.returning(_proc(0, stdout=stdout, stderr="")))
@@ -127,6 +149,9 @@ class TestHostLocalContainerWiring:
         monkeypatch.setattr(os.path, "exists", Recorder.returning(True))
         monkeypatch.setattr(subprocess, "run", run)
         monkeypatch.setattr(ProxyLifecycle, "wait_until_ready", Recorder.returning(True))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         assert ensure_proxy_running(port=8080, host_local_spec="localhost:8081") is False
         assert len(stop.calls) == 1
         docker_run_cmd = run.calls[2][0][0]

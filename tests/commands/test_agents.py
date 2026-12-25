@@ -29,12 +29,14 @@ from holon_coherence.commands.ca import CA_ENV_VARS
 from holon_coherence.commands.docker_ops import CONTAINER_NAME, stop_proxy_container
 from holon_coherence.commands.start import ensure_proxy_running
 from holon_coherence.host_local import LocalTarget
+from holon_coherence.proxy_capability import capability_document
 from holon_coherence.settings import DEFAULT_PROXY_PORT, CoherenceSettings
 from tests.commands.test_agy_gateway_route import (
     EXPECTED_GATEWAY_ENV,
     GATEWAY_MODULE,
     HOSTILE_CALLER_ENV,
     KEY_VARIABLES,
+    LOCALHOST_8081_SERVER_PATH,
     agy_calls,
     expected_route_env,
     install_fake_agy,
@@ -771,7 +773,9 @@ class TestAgyGatewayRouteRun:
         ((command, env),) = [call[0] for call in spies.execute.calls]
         assert command == [binary, "--model", "qwen-x", "--no-server", "-p", "x"]
         (closed_port,) = reservations
-        assert route_guarded_names(env) == expected_route_env(closed_port=closed_port)
+        assert route_guarded_names(env) == expected_route_env(
+            closed_port=closed_port, server_path=LOCALHOST_8081_SERVER_PATH
+        )
         assert not any(key in env for key in KEY_VARIABLES)
         assert "real-secret-key" not in env.values()
         assert all(env[var].startswith(str(tmp_path)) for var in CA_ENV_VARS)
@@ -872,6 +876,9 @@ class TestAgyGatewayRouteRun:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setattr(f"{LIFECYCLE}.generate_root_ca", Recorder.returning(None))
+        monkeypatch.setattr(
+            "holon_coherence.commands.local_server_handshake.fetch_capability", lambda _port: capability_document()
+        )
         host = _fake_host(monkeypatch)
         ensure_proxy_running(port=8080, host_local_spec=_local_route_spec())
         assert len(_docker_run_cmds(host)) == 1

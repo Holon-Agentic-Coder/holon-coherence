@@ -4754,7 +4754,7 @@
         },
         "req_data_is_raw": false,
         "request": {
-          "host": "host.docker.internal",
+          "host": "192.168.1.50",
           "path": "/v1/chat/completions",
           "port": 8081,
           "scheme": "http",
@@ -4786,7 +4786,7 @@
       [
         "holon_coherence.hybrid_cache",
         "INFO",
-        "Stored response in cache for key 302a47dfa2"
+        "Stored response in cache for key 3092519ae4"
       ]
     ],
     "metrics": {
@@ -4903,7 +4903,7 @@
           "tool_outputs_omitted": 0,
           "turns_summarized": 0
         },
-        "endpoint": "http://host.docker.internal:8081/v1/chat/completions",
+        "endpoint": "http://192.168.1.50:8081/v1/chat/completions",
         "flow_id": "parity-flow",
         "headers": {
           "content-type": "application/json"
@@ -5147,7 +5147,7 @@
       [
         "holon_coherence.hybrid_cache",
         "INFO",
-        "Stored response in cache for key 302a47dfa2"
+        "Stored response in cache for key b744291d18"
       ]
     ],
     "metrics": {

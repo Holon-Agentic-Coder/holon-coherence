@@ -74,7 +74,7 @@ def is_loopback_host(host: str) -> bool:
 
 
 def _split_bracketed(value: str) -> tuple[str | None, str | None]:
-    match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", value)
+    match = re.match(r"^\[([^\]]+)\](?::([0-9]{1,5}))?$", value)
     return (match.group(1), match.group(2)) if match else (None, None)
 
 
@@ -87,7 +87,7 @@ def _split_unbracketed(value: str) -> tuple[str | None, str | None]:
             return None, None  # why: reject malformed strings like ':::11434' instead of guessing a port
         return value, None
     head, sep, tail = value.rpartition(":")
-    if tail.isdigit():
+    if tail.isascii() and tail.isdecimal() and len(tail) <= 5:
         return head, tail
     if sep:  # why: 'host:notaport' or 'host:' is a mistake, not a portless host or unbracketed IPv6
         return None, None
