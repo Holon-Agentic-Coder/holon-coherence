@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from collections.abc import Callable
 
@@ -99,7 +100,7 @@ def is_local_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, host_addresse
     return ip.is_loopback or ip.is_unspecified or str(ip) in host_addresses
 
 
-_LOCAL_MACHINE_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback", "host.docker.internal"})
+_LOCAL_MACHINE_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
 
 
 def own_host_names(host_name: Callable[[], str] | None = None) -> frozenset[str]:
@@ -126,6 +127,34 @@ def syntactically_reaches_this_machine(
     return parsed is not None and is_local_ip(parsed, host_addresses)
 
 
+_BRACKETED_AUTHORITY_RE = re.compile(r"^\[([^\]]+)\](?::([0-9]{1,5}))?$")
+_AUTHORITY_SEP_RE = re.compile(r"[/?#]")
+
+
+def _valid_port(port_text: str | None) -> int | None:
+    if not port_text or not (port_text.isascii() and port_text.isdecimal() and len(port_text) <= 5):
+        return None
+    port = int(port_text)
+    return port if 1 <= port <= 65535 else None
+
+
+def parse_authority(raw: str) -> tuple[str, int | None]:
+    value = raw.strip()
+    if not value:
+        return "", None
+    scheme, sep, rest = value.partition("://")
+    authority = _AUTHORITY_SEP_RE.split(rest if sep else value, maxsplit=1)[0].strip()
+    default_port = {"http": 80, "https": 443}.get(scheme.lower()) if sep else None
+    if match := _BRACKETED_AUTHORITY_RE.match(authority):
+        host = match.group(1).strip().strip("[]").split("%", 1)[0].rstrip(".").lower()
+        return host, _valid_port(match.group(2)) or default_port
+    if authority.count(":") == 1:
+        head, _, tail = authority.rpartition(":")
+        if (port := _valid_port(tail)) is not None:
+            return head.strip().strip("[]").split("%", 1)[0].rstrip(".").lower(), port
+    return authority.strip().strip("[]").split("%", 1)[0].rstrip(".").lower(), default_port
+
+
 def resolve_host_addresses(host: str, port: int) -> tuple[str, ...]:
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return tuple(dict.fromkeys(str(info[4][0]).strip("[]").split("%", 1)[0] for info in infos if info[4]))
+    return tuple(dict.fromkeys(str(info[4][0]).strip("[]").split("%", 1)[0] for info in infos))

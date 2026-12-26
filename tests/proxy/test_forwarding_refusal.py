@@ -15,7 +15,7 @@ from holon_coherence.proxy.steps import REQUEST_PRELUDE
 from holon_coherence.proxy.steps.base import Outcome, RequestContext, run_steps
 from holon_coherence.proxy_capability import CAPABILITY_PATH
 
-PROXY_PORT = 8080
+PROXY_PORT = 18081
 DECLARED_LOOPBACK_PORT = 11434
 UNDECLARED_LOOPBACK_PORT = 19999
 CLOUD_HOSTS = ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com")
@@ -483,3 +483,84 @@ def test_unresolvable_hostname_fails_closed(addon: MitmproxyAddon) -> None:
     addon.server_connect(data)
     assert data.server.error is not None
     assert "unresolvable host" in data.server.error
+
+
+@pytest.mark.parametrize(
+    "host_header",
+    [
+        f"0.0.0.0:{UNDECLARED_LOOPBACK_PORT}",
+        f"[::]:{UNDECLARED_LOOPBACK_PORT}",
+    ],
+)
+def test_unspecified_host_header_with_port_is_refused(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch, host_header: str
+) -> None:
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    req = _Request(
+        host="api.openai.com",
+        port=443,
+        path="/v1/chat/completions",
+        headers={"Host": host_header},
+    )
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.HALT
+    assert flow.response is not None
+    assert flow.response.status_code == 403
+    assert json.loads(flow.response.content)["error"]["type"] == "holon_forwarding_refused"
+
+
+def test_container_mode_pins_resolved_local_ip_and_rewrites_to_gateway(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "192.168.65.254")
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    calls: list[tuple[str, int]] = []
+
+    def _resolve(host: str, port: int) -> tuple[str, ...]:
+        calls.append((host, port))
+        return ("127.0.0.1",)
+
+    addon._resolve_host = _resolve
+    data: Any = _ConnectData("local-alias.example", DECLARED_LOOPBACK_PORT)
+    addon.server_connect(data)
+    assert calls == [("local-alias.example", DECLARED_LOOPBACK_PORT)]
+    assert data.server.error is None
+    assert data.server.address == ("192.168.65.254", DECLARED_LOOPBACK_PORT)
+
+
+def test_container_mode_allows_declared_host_hostname_without_dns_lookup(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "192.168.65.254")
+    monkeypatch.setenv(
+        "HOLON_HOST_LOCAL_HOSTS",
+        f"devbox:{DECLARED_LOOPBACK_PORT},host.docker.internal:{DECLARED_LOOPBACK_PORT};",
+    )
+
+    def _fail(_host: str, _port: int) -> tuple[str, ...]:
+        raise OSError("nxdomain")
+
+    addon._resolve_host = _fail
+    data: Any = _ConnectData("devbox", DECLARED_LOOPBACK_PORT)
+    addon.server_connect(data)
+    assert data.server.error is None
+    assert data.server.address == ("192.168.65.254", DECLARED_LOOPBACK_PORT)
+
+
+def test_portless_host_header_inherits_https_default_port(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_loopback(monkeypatch, 443)
+    req = _Request(host="localhost", port=443, path="/v1/chat/completions", headers={"Host": "localhost"})
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.CONTINUE
+    assert flow.response is None
+
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    refused_req = _Request(host="localhost", port=443, path="/v1/chat/completions", headers={"Host": "localhost"})
+    outcome_bad, flow_bad = _run_prelude(addon, refused_req)
+    assert outcome_bad is Outcome.HALT
+    assert flow_bad.response is not None
+    assert flow_bad.response.status_code == 403

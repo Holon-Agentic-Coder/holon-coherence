@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 from holon_coherence.host_addresses import (
     is_local_ip,
+    parse_authority,
     parse_ip_lenient,
     syntactically_reaches_this_machine,
 )
-from holon_coherence.host_local import LocalTarget, normalize_host, parse_local_target
+from holon_coherence.host_local import LocalTarget, normalize_host
 from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, targets_on_this_machine
 from holon_coherence.proxy.routing import _make_http_response
 from holon_coherence.proxy_capability import CAPABILITY_PATH
@@ -35,10 +36,7 @@ def normalize_internal_path(raw_path: str) -> str:
 def _host_header_authority(request: Any) -> tuple[str, int | None]:
     headers = getattr(request, "headers", None) or {}
     raw = next((str(v).strip() for k, v in headers.items() if str(k).lower() == "host"), "")
-    if not raw:
-        return "", None
-    parsed = parse_local_target(raw)
-    return (parsed.host, parsed.port) if parsed is not None else (normalize_host(raw), None)
+    return parse_authority(raw) if raw else ("", None)
 
 
 def request_target_authority(ctx: RequestContext) -> tuple[str, int | None]:
@@ -49,9 +47,8 @@ def request_target_authority(ctx: RequestContext) -> tuple[str, int | None]:
     port: int | None = raw_port if isinstance(raw_port, int) else None
     raw_url = getattr(request, "url", "") or ctx.url
     if raw_url and (not host or port is None):
-        parsed = parse_local_target(str(raw_url))
-        if parsed is not None:
-            host, port = host or parsed.host, (parsed.port if port is None else port)
+        url_host, url_port = parse_authority(str(raw_url))
+        host, port = host or url_host, (url_port if port is None else port)
     return host, port
 
 
@@ -99,10 +96,10 @@ def _resolve_and_guard(
     addon: Any,
     server: Any,
     host_port: tuple[str, int],
-    policy: tuple[tuple[LocalTarget, ...], tuple[int, ...], tuple[str, ...], bool],
+    policy: tuple[tuple[LocalTarget, ...], tuple[int, ...], tuple[str, ...]],
 ) -> str | None:
     host, port = host_port
-    targets, proxy_ports, host_addresses, is_in_container = policy
+    targets, proxy_ports, host_addresses = policy
     try:
         raw_ips = addon._resolve_host(host, port)
     except OSError:
@@ -111,11 +108,11 @@ def _resolve_and_guard(
     if not parsed_ips:
         msg = f"Connection to unresolvable host {host} blocked"
         return _block_connect(server, msg, f"holon: BLOCKED connection to unresolvable host {host}:{port}")
-    if any(is_local_ip(ip, host_addresses) for ip in parsed_ips):
+    local_ip = next((ip for ip in parsed_ips if is_local_ip(ip, host_addresses)), None)
+    if local_ip is not None:
         if blocked := _check_local_port(server, host, port, targets, proxy_ports):
             return blocked
-        if not is_in_container:
-            _pin_server(server, str(parsed_ips[0]), port)
+        _pin_server(server, str(local_ip), port)
         return None
     _pin_server(server, str(parsed_ips[0]), port, sni_host=host)
     return None
@@ -136,9 +133,12 @@ def guard_server_connect(
     host_addresses = addon._host_addresses()
     if syntactically_reaches_this_machine(host, host_addresses, addon._host_name_fn):
         return _check_local_port(server, host, port, targets, proxy_ports)
+    normalized = normalize_host(host)
+    if is_in_container and any(t.host == normalized and (t.port or 80) == port for t in targets):
+        return _check_local_port(server, host, port, targets, proxy_ports)
     if parse_ip_lenient(host) is not None:
         return None
-    return _resolve_and_guard(addon, server, (host, port), (targets, proxy_ports, host_addresses, is_in_container))
+    return _resolve_and_guard(addon, server, (host, port), (targets, proxy_ports, host_addresses))
 
 
 def _refuse_flow(flow: Any, message: str) -> bool:
@@ -164,11 +164,17 @@ def refuse_cloud_internal_path(ctx: RequestContext) -> bool:
 
 
 def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
-    host_addrs = ctx.addon._host_addresses() if hasattr(ctx.addon, "_host_addresses") else ()
+    host_addrs_fn = getattr(ctx.addon, "_host_addresses", None)
+    host_addrs = host_addrs_fn() if callable(host_addrs_fn) else ()
     host_name = getattr(ctx.addon, "_host_name_fn", None)
     proxy_ports = ctx.addon._proxy_own_ports()
     targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
-    for host, port in (request_target_authority(ctx), _host_header_authority(ctx.flow.request)):
+    target_host, target_port = request_target_authority(ctx)
+    hdr_host, hdr_port = _host_header_authority(ctx.flow.request)
+    if hdr_host and hdr_port is None:
+        default_port = 443 if str(getattr(ctx.flow.request, "scheme", "") or "").lower() == "https" else 80
+        hdr_port = target_port if hdr_host == target_host and target_port is not None else default_port
+    for host, port in ((target_host, target_port), (hdr_host, hdr_port)):
         if not host or not syntactically_reaches_this_machine(host, host_addrs, host_name):
             continue
         if port in proxy_ports or is_loopback_port_declared(port, targets):
