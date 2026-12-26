@@ -169,16 +169,17 @@ def test_ordinary_cloud_request_continues_unchanged(
 @pytest.mark.parametrize("loopback_host", LOOPBACK_HOSTS)
 @pytest.mark.parametrize(
     "declared_spec",
-    [f"localhost:{DECLARED_LOOPBACK_PORT};", "10.0.0.7:11434;"],
-    ids=["other-loopback-port-declared", "remote-server-declared"],
+    [None, f"localhost:{DECLARED_LOOPBACK_PORT};", "10.0.0.7:11434;"],
+    ids=["none-declared", "other-loopback-port-declared", "remote-server-declared"],
 )
 def test_undeclared_loopback_port_is_refused(
     addon: MitmproxyAddon,
     monkeypatch: pytest.MonkeyPatch,
     loopback_host: str,
-    declared_spec: str,
+    declared_spec: str | None,
 ) -> None:
-    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", declared_spec)
+    if declared_spec is not None:
+        monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", declared_spec)
     req = _Request(host=loopback_host, port=UNDECLARED_LOOPBACK_PORT, path="/v1/chat/completions")
     outcome, flow = _run_prelude(addon, req)
     assert outcome is Outcome.HALT

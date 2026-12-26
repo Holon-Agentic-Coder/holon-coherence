@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 
 from holon_coherence.host_local import (
     LocalTarget,
-    decode_declared_servers,
     is_loopback_host,
     normalize_host,
     parse_local_target,
@@ -125,9 +124,6 @@ def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
     if port in ctx.addon._proxy_own_ports():
         return False
     spec = CoherenceSettings.from_env().host_local_hosts
-    if not decode_declared_servers(spec):
-        # why: a session without any declared local server keeps its prior behaviour unchanged
-        return False
     if is_loopback_port_declared(port, targets_on_this_machine(spec)):
         return False
     shown = f"{host}:{port}" if port is not None else host
