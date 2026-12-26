@@ -119,18 +119,22 @@ def refuse_cloud_internal_path(ctx: RequestContext) -> bool:
     )
 
 
-def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
+def _local_request_candidates(ctx: RequestContext) -> list[tuple[str, int | None]]:
     host_name = getattr(ctx.addon, "_host_name_fn", None)
     target_host, target_port = request_target_authority(ctx)
     hdr_host, hdr_port = _host_header_authority(ctx.flow.request)
     if hdr_host and hdr_port is None:
         default_port = 443 if str(getattr(ctx.flow.request, "scheme", "") or "").lower() == "https" else 80
         hdr_port = target_port if hdr_host == target_host and target_port is not None else default_port
-    local_candidates = [
+    return [
         (host, port)
         for host, port in ((target_host, target_port), (hdr_host, hdr_port))
         if host and syntactically_reaches_this_machine(host, host_name)
     ]
+
+
+def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
+    local_candidates = _local_request_candidates(ctx)
     if not local_candidates:
         return False
     proxy_ports = ctx.addon._proxy_own_ports()
