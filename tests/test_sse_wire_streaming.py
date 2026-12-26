@@ -201,6 +201,7 @@ def test_wire_http_server_fragmented_sse_through_mitmproxy_tflow(
 ) -> None:
     monkeypatch.delenv("HOLON_PASSIVE_MONITORING", raising=False)
     monkeypatch.setenv("ENABLE_WIRE_LOGGING", "0")
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     monkeypatch.setenv("HOLON_LOCAL_MODEL", "qwen-local")
 
     raw_sse = (

@@ -122,6 +122,8 @@ def test_docker_proxy_container_lifecycle_and_traffic() -> None:
             f"127.0.0.1:{port}:8080",
             "-e",
             "HOLON_IN_CONTAINER=1",
+            "-e",
+            f"HOLON_HOST_LOCAL_HOSTS=host.docker.internal:{target_port}",
             "holon-coherence:latest",
             "start",
             "--port",

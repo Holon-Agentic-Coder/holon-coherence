@@ -198,18 +198,19 @@ class TestEquivalenceClass:
 class TestRewriteDecision:
     TARGETS = decode_targets("localhost:8081,127.0.0.1:8081,[::1]:8081,192.168.2.13:8081")
 
-    # why: inside the container loopback is never where the agent's model server lives, so any loopback authority
-    # why: goes to the host
-    def test_loopback_is_rewritten_even_on_undeclared_ports(self) -> None:
+    def test_loopback_is_rewritten_only_on_declared_ports(self) -> None:
         for host in ("localhost", "127.0.0.1", "::1"):
             decision = decide_rewrite(host, 8081, self.TARGETS, GATEWAY)
             assert decision.should_rewrite
             assert decision.address == (GATEWAY, 8081)
             assert decision.reason == "loopback"
-        assert decide_rewrite("127.0.0.1", 3000, self.TARGETS, GATEWAY).should_rewrite
+        undeclared = decide_rewrite("127.0.0.1", 3000, self.TARGETS, GATEWAY)
+        assert not undeclared.should_rewrite
+        assert undeclared.reason == "not-allow-listed"
 
     def test_port_is_preserved(self) -> None:
-        assert decide_rewrite("localhost", 11434, self.TARGETS, GATEWAY).address == (GATEWAY, 11434)
+        targets = decode_targets("localhost:11434")
+        assert decide_rewrite("localhost", 11434, targets, GATEWAY).address == (GATEWAY, 11434)
 
     def test_allow_listed_host_ip_is_rewritten(self) -> None:
         decision = decide_rewrite("192.168.2.13", 8081, self.TARGETS, GATEWAY)
@@ -255,15 +256,30 @@ class TestRewriteDecision:
         assert decide_rewrite(None, 8081, self.TARGETS, GATEWAY).reason == "no-authority"
         assert decide_rewrite("localhost", None, self.TARGETS, GATEWAY).reason == "no-authority"
 
-    def test_portless_target_matches_any_port(self) -> None:
+    def test_portless_target_matches_only_default_port_80(self) -> None:
         targets = decode_targets("192.168.2.13")
-        assert decide_rewrite("192.168.2.13", 1234, targets, GATEWAY).should_rewrite
+        assert decide_rewrite("192.168.2.13", 80, targets, GATEWAY).should_rewrite
+        assert not decide_rewrite("192.168.2.13", 1234, targets, GATEWAY).should_rewrite
+        loopback_targets = decode_targets("localhost")
+        assert decide_rewrite("localhost", 80, loopback_targets, GATEWAY).should_rewrite
+        assert not decide_rewrite("localhost", 9999, loopback_targets, GATEWAY).should_rewrite
 
     def test_loopback_not_rewritten_when_only_lan_targets_configured(self) -> None:
         targets = decode_targets("192.168.2.13:8081")
         decision = decide_rewrite("localhost", 8081, targets, GATEWAY)
         assert decision.address is None
         assert decision.reason == "not-allow-listed"
+
+    def test_loopback_rewritten_when_port_declared_via_gateway_spelling(self) -> None:
+        targets = decode_targets(f"devbox:8081,{GATEWAY_HOSTNAME}:8081")
+        for host in ("localhost", "127.0.0.1", "::1"):
+            decision = decide_rewrite(host, 8081, targets, GATEWAY)
+            assert decision.should_rewrite
+            assert decision.address == (GATEWAY, 8081)
+            assert decision.reason == "loopback"
+        other_port = decide_rewrite("localhost", 9999, targets, GATEWAY)
+        assert other_port.address is None
+        assert other_port.reason == "not-allow-listed"
 
 
 class _FakeServer:
@@ -406,10 +422,15 @@ class TestMitmproxyServerConnectHook:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
         monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
-        for host, port in (("api.anthropic.com", 443), ("192.168.2.99", 8081), ("169.254.169.254", 80)):
+        for host, port in (
+            ("api.anthropic.com", 443),
+            ("192.168.2.99", 8081),
+            ("169.254.169.254", 80),
+        ):
             data: Any = _FakeConnectData((host, port))
             self._addon().server_connect(data)
             assert data.server.address == (host, port)
+            assert data.server.error is None
 
     def test_gateway_failure_warns_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
@@ -591,6 +612,31 @@ class TestDeclaredServers:
         assert decode_declared_servers(None) == ()
         assert decode_declared_servers("") == ()
         assert decode_declared_servers(";;") == ()
+
+    @pytest.mark.parametrize("order", ["loopback-first", "hostname-first"])
+    def test_localhost_and_own_hostname_carrying_gateway_merge_into_one_server(self, order: str) -> None:
+        own_name = (LocalTarget("devbox", 11434), LocalTarget(GATEWAY_HOSTNAME, 11434))
+        servers = (OLLAMA, own_name) if order == "loopback-first" else (own_name, OLLAMA)
+        encoded = encode_declared_servers(servers)
+        decoded = decode_declared_servers(encoded)
+        assert len(decoded) == 1
+        assert set(decoded[0]) == {*OLLAMA, *own_name}
+        raw_pair = f"{encode_targets(servers[0])};{encode_targets(servers[1])};"
+        assert len(decode_declared_servers(raw_pair)) == 1
+
+    def test_remote_hostname_on_same_port_stays_a_second_server(self) -> None:
+        own_name = (LocalTarget("devbox", 11434), LocalTarget(GATEWAY_HOSTNAME, 11434))
+        remote = (LocalTarget("lanbox", 11434),)
+        decoded = decode_declared_servers(encode_declared_servers((OLLAMA, own_name, remote)))
+        assert len(decoded) == 2
+        assert set(decoded[0]) == {*OLLAMA, *own_name}
+        assert decoded[1] == remote
+
+    def test_own_hostname_on_different_port_or_portless_stays_separate(self) -> None:
+        other_port = (LocalTarget("devbox", 8081), LocalTarget(GATEWAY_HOSTNAME, 8081))
+        portless = (LocalTarget("localhost", None),)
+        assert len(decode_declared_servers(encode_declared_servers((OLLAMA, other_port)))) == 2
+        assert len(decode_declared_servers(encode_declared_servers((portless, other_port)))) == 2
 
 
 class TestLegacyDeclaredServers:

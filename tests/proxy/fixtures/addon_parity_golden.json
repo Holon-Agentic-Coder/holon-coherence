@@ -511,7 +511,7 @@
       [
         "holon_coherence.hybrid_cache",
         "INFO",
-        "Stored response in cache for key e90c4060c8"
+        "Stored response in cache for key 6f85d37661"
       ]
     ],
     "metrics": {
@@ -1475,7 +1475,7 @@
       [
         "holon_coherence.hybrid_cache",
         "INFO",
-        "Stored response in cache for key e1fb3e438f"
+        "Stored response in cache for key a0785cd047"
       ]
     ],
     "metrics": {
@@ -1704,7 +1704,7 @@
       [
         "holon_coherence.hybrid_cache",
         "INFO",
-        "Stored response in cache for key e1fb3e438f"
+        "Stored response in cache for key a0785cd047"
       ]
     ],
     "metrics": {

@@ -410,7 +410,13 @@ handles both:
 - **Interception, not bypass**: the matching `NO_PROXY` entries are removed from the agent's environment so requests
   reach the proxy and receive payload cleaning, response caching and wire telemetry. Requests keep their original
   authority in the wire logs (only the dial target changes), so `endpoint` still reads
-  `http://localhost:11434/v1/chat/completions`.
+  `http://localhost:11434/v1/chat/completions`. Once `NO_PROXY` is pruned, loopback ports (and literal local spellings:
+  numeric/shortened loopback or unspecified addresses, IPv4-mapped IPv6, `0.0.0.0`, `::`, `localhost`, this machine's
+  own reported host name, `host.docker.internal`, and `gateway.docker.internal`) that no session declared are refused by
+  the proxy. Declare a local server port with `--local-llm-base <host>:<port>`,
+  `holon-coherence start --local-llm-base <host>:<port>`, or `HOLON_LOCAL_LLM_BASE=<host>:<port>` (or keep it in
+  `NO_PROXY` to bypass the proxy). Not recognised as this machine (and forwarded untouched): a custom name that resolves
+  to it, other addresses of its own interfaces, and from inside a container its name and network address.
 - **Never hijacks a real peer**: only loopback plus the declared address (and the host's own detected addresses) are
   rewritten. Other RFC1918 hosts, public endpoints and link-local addresses are left untouched, so a genuinely remote
   inference box on the LAN cannot be silently redirected onto the host. The port the proxy itself is published on is
