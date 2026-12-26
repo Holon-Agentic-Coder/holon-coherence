@@ -8,6 +8,11 @@ from typing import Any
 from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, decode_declared_servers
 from holon_coherence.local_server_groups import targets_on_this_machine
 from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
+from holon_coherence.proxy.forwarding_refusal import (
+    is_proxy_self_request,
+    refuse_cloud_internal_path,
+    refuse_undeclared_loopback,
+)
 from holon_coherence.proxy.local_server_selection import (
     LocalServerChoice,
     ServerName,
@@ -22,12 +27,9 @@ from holon_coherence.settings import CoherenceSettings, in_container
 __all__ = [
     "LocalProtocolAdapter",
     "adapt_local_protocol",
-    "is_request_for_this_proxy",
     "register_local_protocol_adapter",
     "route_local_target",
 ]
-
-_SELF_HOSTS = ("127.0.0.1", "localhost", "127.0.0.1.nip.io", "localhost.nip.io")
 
 
 def _refuse_local_request(ctx: RequestContext, choice: LocalServerChoice) -> Outcome:
@@ -49,14 +51,10 @@ def _forward_to_local_server(ctx: RequestContext, name: ServerName, target: Loca
     ctx.path_clean = request.path.split("?")[0].rstrip("/")
 
 
-def is_request_for_this_proxy(ctx: RequestContext) -> bool:
-    request = ctx.flow.request
-    req_host = (getattr(request, "pretty_host", "") or getattr(request, "host", "")).lower()
-    return req_host in _SELF_HOSTS and getattr(request, "port", None) in ctx.addon._proxy_own_ports()
-
-
 def route_local_target(ctx: RequestContext) -> Outcome:
-    if not is_request_for_this_proxy(ctx):
+    if not is_proxy_self_request(ctx):
+        if refuse_cloud_internal_path(ctx) or refuse_undeclared_loopback(ctx):
+            return Outcome.HALT
         return Outcome.CONTINUE
     spec = CoherenceSettings.from_env().host_local_hosts
     name = read_server_name(getattr(ctx.flow.request, "path", "") or "")

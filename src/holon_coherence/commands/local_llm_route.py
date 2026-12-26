@@ -5,7 +5,7 @@ import sys
 from typing import NamedTuple
 
 from holon_coherence.container.docker_probe import get_container_name
-from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan
+from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan, is_loopback_host
 from holon_coherence.local_server_groups import server_name_prefix
 
 _CONTAINER_GATEWAY_PROBE = (
@@ -58,9 +58,19 @@ class LocalLlmRoute(NamedTuple):
 
     @property
     def server_path(self) -> str:
+        direct = server_name_prefix(self.target)
+        # why: a harness client may percent-encode the brackets of an IPv6 name, which the proxy refuses
+        if direct is not None and "[" not in direct:
+            return direct
+        if is_loopback_host(self.target.host) and self.target.port is not None:
+            # why: prefer 127.0.0.1 over host addresses that sort earlier so IPv6 loopback keeps one name on every host
+            ipv4_loopback = LocalTarget("127.0.0.1", self.target.port)
+            if ipv4_loopback in self.targets:
+                prefix = server_name_prefix(ipv4_loopback)
+                if prefix is not None:
+                    return prefix
         for target in self.targets:
             prefix = server_name_prefix(target)
-            # why: a harness client may percent-encode the brackets of an IPv6 name, which the proxy refuses
             if prefix is not None and "[" not in prefix:
                 return prefix
         return ""
@@ -138,7 +148,7 @@ def report_local_llm_route(route: LocalLlmRoute, reachable: bool, detail: str) -
         "is intercepted (payload cleaning, caching, wire telemetry)."
     )
     print(
-        "   Other loopback traffic now transits the proxy and is forwarded to the host unmodified; "
-        "it stops working if the proxy is killed."
+        "   Loopback ports no session declared are refused by the proxy; declare one with "
+        "--local-llm-base <host>:<port> (or HOLON_LOCAL_LLM_BASE=<host>:<port>), or keep it in NO_PROXY."
     )
     return plan.remove

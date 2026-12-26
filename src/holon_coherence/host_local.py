@@ -121,9 +121,7 @@ def _is_unspecified_address(host: str) -> bool:
 
 
 def parse_local_target(raw: str | None) -> LocalTarget | None:
-    if raw is None:
-        return None
-    value = raw.strip()
+    value = (raw or "").strip()
     if not value:
         return None
     scheme = None
@@ -131,10 +129,8 @@ def parse_local_target(raw: str | None) -> LocalTarget | None:
         scheme_part, _, remainder = value.partition("://")
         if not _SCHEME_RE.match(scheme_part):
             return None
-        scheme = scheme_part.lower()
-        value = remainder
-    value = _SPLIT_AUTHORITY_RE.split(value, 1)[0]
-    host, port = _split_authority(value)
+        scheme, value = scheme_part.lower(), remainder
+    host, port = _split_authority(_SPLIT_AUTHORITY_RE.split(value, 1)[0])
     if host is None:
         return None
     if port is None:
@@ -222,9 +218,16 @@ def _join_groups(
     return tuple(merged)
 
 
+def _same_declared_server(kept: tuple[LocalTarget, ...], group: tuple[LocalTarget, ...]) -> bool:
+    if not set(kept).isdisjoint(group):
+        return True
+    kept_ports = {t.port for t in kept if is_loopback_host(t.host) or t.host == GATEWAY_HOSTNAME}
+    return any(t.port in kept_ports for t in group if is_loopback_host(t.host) or t.host == GATEWAY_HOSTNAME)
+
+
 def encode_declared_servers(servers: tuple[tuple[LocalTarget, ...], ...]) -> str:
-    # why: groups sharing a spelling are one server, so a later spelling (e.g. a new host address) joins the first
-    joined = _join_groups(servers, lambda kept, group: not set(kept).isdisjoint(group))
+    # why: spellings of one server (shared target or same-port loopback/gateway) join the first group
+    joined = _join_groups(servers, _same_declared_server)
     return "".join(encode_targets(group) + DECLARATION_END for group in joined)
 
 
@@ -237,9 +240,15 @@ def decode_declared_servers(
     spec: str | None, host_addresses: tuple[str, ...] = ()
 ) -> tuple[tuple[LocalTarget, ...], ...]:
     if spec and DECLARATION_END in spec:
-        return tuple(group for group in map(decode_targets, spec.split(DECLARATION_END)) if group)
+        groups = tuple(group for group in map(decode_targets, spec.split(DECLARATION_END)) if group)
+        return tuple(tuple(dict.fromkeys(group)) for group in _join_groups(groups, _same_declared_server))
     singles = tuple((target,) for target in decode_targets(spec))
-    return _join_groups(singles, lambda kept, group: group[0] in expand_equivalence_class(kept[0], host_addresses))
+    return _join_groups(
+        singles,
+        lambda kept, group: (
+            group[0] in expand_equivalence_class(kept[0], host_addresses) or _same_declared_server(kept, group)
+        ),
+    )
 
 
 def targets_from_env(environ: dict[str, str] | None = None) -> tuple[LocalTarget, ...]:
@@ -260,13 +269,8 @@ def _rewrite_skip_reason(
 
 def _is_allow_listed(normalized: str, port: int, targets: tuple[LocalTarget, ...], loopback: bool) -> bool:
     if loopback:
-        return any(is_loopback_host(t.host) for t in targets)
-    for target in targets:
-        if target.host != normalized:
-            continue
-        if target.port is None or target.port == port:
-            return True
-    return False
+        return any((is_loopback_host(t.host) or t.host == GATEWAY_HOSTNAME) and (t.port or 80) == port for t in targets)
+    return any(t.host == normalized and (t.port or 80) == port for t in targets)
 
 
 def decide_rewrite(
@@ -294,14 +298,8 @@ def decide_rewrite(
 
 
 def parse_no_proxy(value: str | None) -> tuple[str, ...]:
-    if not value:
-        return ()
-    entries: list[str] = []
-    for token in value.split(","):
-        stripped = token.strip()
-        if stripped and stripped not in entries:
-            entries.append(stripped)
-    return tuple(entries)
+    tokens = (stripped for token in (value or "").split(",") if (stripped := token.strip()))
+    return tuple(dict.fromkeys(tokens))
 
 
 def _entry_matches(entry: str, equivalence_hosts: frozenset[str], port: int | None) -> bool:

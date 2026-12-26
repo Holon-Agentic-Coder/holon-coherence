@@ -328,7 +328,8 @@ def sc_get_metrics(h: Harness) -> dict[str, Any]:
     return h.observe(a, b)
 
 
-def sc_post_metrics_falls_through(h: Harness) -> dict[str, Any]:
+def sc_post_metrics_falls_through(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "127.0.0.1:9999")
     flow = ParityFlow(ParityRequest("http://127.0.0.1:9999/holon/api/metrics", "POST", "{}"))
     h.addon.request(flow)
     return h.observe(flow)
@@ -373,7 +374,8 @@ def sc_mode_get_env_passive(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict
     return h.observe(flow)
 
 
-def sc_mode_put_falls_through(h: Harness) -> dict[str, Any]:
+def sc_mode_put_falls_through(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "127.0.0.1:9999")
     flow = ParityFlow(ParityRequest("http://127.0.0.1:9999/holon/api/mode", "PUT", json.dumps({"mode": "baseline"})))
     h.addon.request(flow)
     return h.observe(flow)
@@ -510,6 +512,7 @@ def sc_cached_dict_without_response_make(h: Harness, monkeypatch: pytest.MonkeyP
 
 
 def sc_gemini_bridge_stream_env_model(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     monkeypatch.setenv("HOLON_LOCAL_MODEL", "qwen-local")
     flow = _post("http://localhost:11434/v1beta/models/gemma:streamGenerateContent?alt=sse", GEMINI_REQ)
     h.addon.request(flow)
@@ -526,7 +529,8 @@ def sc_gemini_bridge_stream_env_model(h: Harness, monkeypatch: pytest.MonkeyPatc
     return h.observe(flow)
 
 
-def sc_gemini_bridge_path_model(h: Harness) -> dict[str, Any]:
+def sc_gemini_bridge_path_model(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     flow = _post("http://localhost:11434/v1beta/models/gemma-3:generateContent", GEMINI_REQ)
     _roundtrip(
         h,
@@ -539,13 +543,15 @@ def sc_gemini_bridge_path_model(h: Harness) -> dict[str, Any]:
     return h.observe(flow)
 
 
-def sc_gemini_bridge_bad_response_translation(h: Harness) -> dict[str, Any]:
+def sc_gemini_bridge_bad_response_translation(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     flow = _post("http://localhost:11434/v1beta/models/gemma-3:generateContent", GEMINI_REQ)
     _roundtrip(h, flow, {"choices": "not-a-list", "usage": {"prompt_tokens": 1}})
     return h.observe(flow)
 
 
-def sc_anthropic_local_normalise(h: Harness) -> dict[str, Any]:
+def sc_anthropic_local_normalise(h: Harness, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     body = {
         "model": "local",
         "max_tokens": 32,
@@ -754,7 +760,8 @@ def test_golden_has_no_orphans() -> None:
     assert set(_load_golden()) == set(SCENARIOS)
 
 
-def test_bridge_exception_propagates_out_of_request(harness: Harness) -> None:
+def test_bridge_exception_propagates_out_of_request(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     flow = _post("http://localhost:11434/v1beta/models/gemma:generateContent", [1, 2, 3])
     with pytest.raises(AttributeError):
         harness.addon.request(flow)
@@ -762,7 +769,8 @@ def test_bridge_exception_propagates_out_of_request(harness: Harness) -> None:
     assert getattr(flow, "is_gemini_bridged", False) is True
 
 
-def test_anthropic_local_normaliser_exception_propagates(harness: Harness) -> None:
+def test_anthropic_local_normaliser_exception_propagates(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost:11434")
     flow = _post("http://localhost:11434/v1/messages", ["not", "a", "dict"])
     with pytest.raises(TypeError):
         harness.addon.request(flow)

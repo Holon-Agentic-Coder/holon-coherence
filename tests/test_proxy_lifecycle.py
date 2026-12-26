@@ -403,6 +403,8 @@ class TestProxyLifecycleLaunchAndServe:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
+        # why: serve_in_container sets HOST_LOCAL_ENV_VAR directly, so prime monkeypatch undo before clearing it
+        monkeypatch.setenv(HOST_LOCAL_ENV_VAR, "")
         monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
         config = ProxyLifecycleConfig(port=8080, web_port=web_port, web_password="tok", host_local_spec="localhost:1")
         config_path = tmp_path / ".mitmproxy" / "config.yaml"

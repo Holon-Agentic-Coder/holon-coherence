@@ -342,3 +342,59 @@ def test_loopback_ipv6_endpoint_is_named_by_127_0_0_1_on_the_agent_and_run_paths
     expected = f"http://127.0.0.1:{PROXY_PORT}/holon-local/127.0.0.1:11434"
     assert agent_env["ANTHROPIC_BASE_URL"] == expected
     assert run_env["ANTHROPIC_BASE_URL"] == expected
+
+
+@pytest.mark.parametrize(
+    "host_addresses",
+    [("10.0.0.5",), ("100.64.0.1",), ("10.0.0.5", "100.64.0.1"), ("192.168.2.13",)],
+)
+def test_loopback_ipv6_endpoint_keeps_127_0_0_1_name_regardless_of_host_addresses(
+    monkeypatch: pytest.MonkeyPatch, host_addresses: tuple[str, ...]
+) -> None:
+    route = plan_local_llm_route("[::1]:11434", detect_addrs_fn=lambda: host_addresses, merge_no_proxy_fn=lambda _: "")
+    assert route is not None
+    assert route.server_path == "/holon-local/127.0.0.1:11434"
+    _declare(monkeypatch, _plan("10.0.0.7:9000"), route)
+    agent_env = build_agent_env(
+        "claude", PROXY_PORT, model=MODEL, local_llm_base="[::1]:11434", server_path=route.server_path
+    )
+    run_env: dict[str, str] = {}
+    name_local_server(run_env, "claude", PROXY_PORT, "[::1]:11434")
+    expected = f"http://127.0.0.1:{PROXY_PORT}/holon-local/127.0.0.1:11434"
+    assert agent_env["ANTHROPIC_BASE_URL"] == expected
+    assert run_env["ANTHROPIC_BASE_URL"] == expected
+    _assert_reaches("ANTHROPIC_BASE_URL", agent_env["ANTHROPIC_BASE_URL"], route)
+    _assert_reaches("ANTHROPIC_BASE_URL", run_env["ANTHROPIC_BASE_URL"], route)
+
+
+@pytest.mark.parametrize("order", ["localhost-first", "hostname-first"])
+def test_localhost_and_own_hostname_on_same_port_count_as_one_server(
+    monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    localhost_route = plan_local_llm_route(
+        "localhost:11434", detect_addrs_fn=lambda: (HOST_ADDRESS,), merge_no_proxy_fn=lambda _: ""
+    )
+    hostname_route = plan_local_llm_route(
+        "devbox:11434",
+        detect_addrs_fn=lambda: (HOST_ADDRESS,),
+        merge_no_proxy_fn=lambda _: "",
+        host_name_fn=lambda: "DevBox",
+    )
+    assert localhost_route is not None and hostname_route is not None
+    pair = (localhost_route, hostname_route) if order == "localhost-first" else (hostname_route, localhost_route)
+    _declare(monkeypatch, *pair)
+    outcome, ctx = _route_address("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}/v1")
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert ctx.flow.request.port == 11434
+
+    remote_route = plan_local_llm_route(
+        "lanbox:11434", detect_addrs_fn=tuple, merge_no_proxy_fn=lambda _: "", host_name_fn=lambda: "devbox"
+    )
+    assert remote_route is not None
+    _declare(monkeypatch, *pair, remote_route)
+    refused, refused_ctx = _route_address("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}/v1")
+    assert refused is Outcome.HALT
+    assert refused_ctx.flow.response.status_code == 421
+    _assert_reaches("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}/holon-local/devbox:11434/v1", hostname_route)
+    _assert_reaches("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}/holon-local/lanbox:11434/v1", remote_route)

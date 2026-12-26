@@ -351,6 +351,9 @@ class TestPlanAndReportLocalLlmRoute:
         captured = capsys.readouterr()
         assert "Removing" in captured.out
         assert "is intercepted" in captured.out
+        assert "refused by the proxy" in captured.out
+        assert "--local-llm-base" in captured.out
+        assert "forwarded to the host unmodified" not in captured.out
 
     def test_report_local_llm_route_unreachable_with_pruning(self, capsys: pytest.CaptureFixture[str]) -> None:
         route = plan_local_llm_route("localhost:8081")

@@ -67,6 +67,9 @@ class TestPlanAndReportLocalLlmRouteSuite:
         assert len(dropped) > 0
         captured = capsys.readouterr()
         assert "Removing" in captured.out
+        assert "refused by the proxy" in captured.out
+        assert "--local-llm-base" in captured.out
+        assert "forwarded to the host unmodified" not in captured.out
 
 
 class TestEnsureProxyRunningSuite:

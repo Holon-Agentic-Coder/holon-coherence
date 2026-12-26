@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import contextlib
+import os
+import signal
 import socket
 import subprocess
-import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -164,17 +166,61 @@ def test_long_output_is_quoted_shortened(tmp_path: Path) -> None:
     assert f"printed '{'x' * 77}...'" in refusal
 
 
-@pytest.mark.parametrize("version_answer", ["exec sleep 30", "sleep 30 & wait"], ids=["hanging", "hanging-child"])
+@pytest.mark.parametrize("mode", ["hanging", "hanging-child"])
 def test_hanging_probe_is_killed_with_its_process_group_and_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version_answer: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    monkeypatch.setattr(f"{PROBE_MODULE}.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
-    started = time.monotonic()
-    refusal = probe_with_answer(tmp_path, version_answer)
-    assert time.monotonic() - started < 10
-    assert refusal is not None
-    assert "gave no answer within 0.3 seconds" in refusal
-    assert FIX_TEXT in refusal
+    gate_path = tmp_path / "gate"
+    os.mkfifo(gate_path)
+    outlived_file = tmp_path / "outlived"
+    outlive = f'read -r _ <&3; : > "{outlived_file}"'
+    version_answer = f'exec 3< "{gate_path}"; ' + (
+        f"printf 'ready\\n'; {outlive}" if mode == "hanging" else f"({outlive}) & printf 'ready\\n'; wait"
+    )
+    # why: opening a named pipe for reading and writing does not wait for the other end
+    gate = gate_path.open("r+b", buffering=0)
+
+    real_popen = subprocess.Popen
+    started: list[subprocess.Popen[bytes]] = []
+
+    class _TimeoutAfterReadyPopen:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._proc: Any = real_popen(*args, **kwargs)
+            self._timed_out = False
+            started.append(self._proc)
+
+        @property
+        def pid(self) -> int:
+            return self._proc.pid
+
+        @property
+        def returncode(self) -> int | None:
+            return self._proc.returncode
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            if timeout is not None and not self._timed_out:
+                self._timed_out = True
+                assert self._proc.stdout.readline() == b"ready\n"
+                raise subprocess.TimeoutExpired(self._proc.args, timeout)
+            # why: a process that outlives the kill leaves its mark and ends, so the output closes without a deadline
+            gate.close()
+            return self._proc.communicate()
+
+    monkeypatch.setattr(f"{PROBE_MODULE}.subprocess.Popen", _TimeoutAfterReadyPopen)
+    try:
+        refusal = probe_with_answer(tmp_path, version_answer)
+        assert refusal is not None
+        assert "gave no answer within" in refusal
+        assert FIX_TEXT in refusal
+        (probe,) = started
+        assert probe.returncode == -signal.SIGKILL
+        assert not outlived_file.exists()
+    finally:
+        gate.close()
+        for probe in started:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(probe.pid, signal.SIGKILL)
+            probe.communicate()
 
 
 def test_missing_binary_is_refused(tmp_path: Path) -> None:
