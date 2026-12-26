@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from collections.abc import Callable
 
 from holon_coherence.host_local import (
@@ -11,6 +12,7 @@ from holon_coherence.host_local import (
     encode_declared_servers,
     encode_targets,
     is_loopback_host,
+    normalize_host,
     parse_local_target,
 )
 
@@ -83,18 +85,35 @@ def _names_only_loopback(specs: tuple[str, ...]) -> bool:
     )
 
 
+def _local_host_spellings(host_addresses: tuple[str, ...], host_name: Callable[[], str] | None) -> tuple[str, ...]:
+    own_name = normalize_host((host_name or socket.gethostname)())
+    return (*host_addresses, own_name) if own_name else host_addresses
+
+
 # why: a typed flat list may name a host address alone, which the container could not tell from a remote server
-def declare_servers_of_this_machine(spec: str, host_addresses: Callable[[], tuple[str, ...]]) -> str:
+def declare_servers_of_this_machine(
+    spec: str, host_addresses: Callable[[], tuple[str, ...]], *, host_name: Callable[[], str] | None = None
+) -> str:
     if _names_only_loopback((spec,)):
         return spec
-    return encode_declared_servers(_declared_servers(spec, host_addresses()))
+    return encode_declared_servers(_declared_servers(spec, _local_host_spellings(host_addresses(), host_name)))
 
 
-def join_declared_specs(running_spec: str, declared_spec: str, host_addresses: Callable[[], tuple[str, ...]]) -> str:
+def join_declared_specs(
+    running_spec: str,
+    declared_spec: str,
+    host_addresses: Callable[[], tuple[str, ...]],
+    *,
+    host_name: Callable[[], str] | None = None,
+) -> str:
     specs = (running_spec, declared_spec)
     # why: an all-loopback legacy join decodes to the same servers flat; a host-address spelling needs its group
     if _names_only_loopback(specs):
         return encode_targets(decode_targets(",".join(specs)))
-    current = host_addresses() if any(spec and DECLARATION_END not in spec for spec in specs) else ()
+    current = (
+        _local_host_spellings(host_addresses(), host_name)
+        if any(spec and DECLARATION_END not in spec for spec in specs)
+        else ()
+    )
     running, declared = _declared_servers(running_spec, current), _declared_servers(declared_spec, current)
     return encode_declared_servers((*running, *declared))

@@ -403,6 +403,8 @@ class TestProxyLifecycleLaunchAndServe:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
+        # why: serve_in_container sets HOST_LOCAL_ENV_VAR directly, so prime monkeypatch undo before clearing it
+        monkeypatch.setenv(HOST_LOCAL_ENV_VAR, "")
         monkeypatch.delenv(HOST_LOCAL_ENV_VAR, raising=False)
         config = ProxyLifecycleConfig(port=8080, web_port=web_port, web_password="tok", host_local_spec="localhost:1")
         config_path = tmp_path / ".mitmproxy" / "config.yaml"
@@ -923,3 +925,14 @@ class TestRecreationKeepsDeclaredServersApart:
         lan = next(target for target in decode_targets(running) if target.host != "localhost")
         assert (lan,) in servers
         assert len(servers) == 3
+
+    @pytest.mark.parametrize("order", ["localhost-first", "hostname-first"])
+    def test_recreating_with_localhost_and_own_hostname_keeps_one_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: str
+    ) -> None:
+        own_host = (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434))
+        first, second = (OLLAMA_SERVER, own_host) if order == "localhost-first" else (own_host, OLLAMA_SERVER)
+        running, declared = encode_declared_servers((first,)), encode_declared_servers((second,))
+        servers = _recreated_servers(monkeypatch, tmp_path, running, declared)
+        assert len(servers) == 1
+        assert set(servers[0]) == {*OLLAMA_SERVER, *own_host}

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from holon_coherence.host_local import LocalTarget, decode_declared_servers, normalize_host
+from holon_coherence.host_local import LocalTarget, decode_declared_servers
 from holon_coherence.local_server_cache_scope import server_scope_of
+from holon_coherence.proxy.forwarding_refusal import request_authority
 from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.steps.route_local_target import is_request_for_this_proxy
@@ -24,9 +25,8 @@ def _named_scope(request: Any, servers: Servers) -> str:
     return _scope_of_target(choice.target if choice else None, servers)
 
 
-def _intercepted_scope(request: Any, servers: Servers) -> str:
-    host = normalize_host(str(getattr(request, "host", "") or ""))
-    port = getattr(request, "port", None)
+def _intercepted_scope(ctx: RequestContext, servers: Servers) -> str:
+    host, port = request_authority(ctx)
     for target in (LocalTarget(host, port), LocalTarget(host)):
         if scope := _scope_of_target(target, servers):
             return scope
@@ -41,7 +41,7 @@ def record_server_scope(ctx: RequestContext) -> Outcome:
     elif is_request_for_this_proxy(ctx):
         scope = _named_scope(ctx.flow.request, servers)
     else:
-        scope = _intercepted_scope(ctx.flow.request, servers)
+        scope = _intercepted_scope(ctx, servers)
     ctx.server_scope = scope
     ctx.flow.holon_server_scope = scope
     return Outcome.CONTINUE

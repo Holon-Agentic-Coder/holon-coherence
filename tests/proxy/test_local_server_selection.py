@@ -243,12 +243,23 @@ def test_unreadable_server_name_is_refused(
 
 
 @pytest.mark.parametrize("host", ["api.anthropic.com", "10.0.0.7", "localhost.example"])
-def test_request_to_another_host_is_unchanged(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+def test_ordinary_request_to_another_host_is_unchanged(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    _declare(monkeypatch, OLLAMA, LLAMA)
+    outcome, ctx = _route(CHAT_PATH, host=host)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == (host, PROXY_PORT, "http")
+    assert ctx.flow.request.path == CHAT_PATH
+
+
+@pytest.mark.parametrize("host", ["api.anthropic.com", "10.0.0.7", "localhost.example"])
+def test_internal_path_to_another_host_is_refused(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
     _declare(monkeypatch, OLLAMA, LLAMA)
     path = _named(OLLAMA)
     outcome, ctx = _route(path, host=host)
-    assert outcome is Outcome.CONTINUE
-    assert ctx.flow.response is None
+    assert outcome is Outcome.HALT
+    assert ctx.flow.response is not None
+    assert ctx.flow.response.status_code == 403
     assert _dialled(ctx) == (host, PROXY_PORT, "http")
     assert ctx.flow.request.path == path
 
@@ -728,3 +739,39 @@ def test_cloud_request_with_the_callers_key_continues_unchanged_beside_a_declare
     assert outcome is Outcome.CONTINUE
     assert _dialled(local) == ("localhost", 11434, "http")
     assert "sk-ant-real" not in local.flow.request.headers.values()
+
+
+@pytest.mark.parametrize("order", ["localhost-first", "hostname-first"])
+def test_localhost_and_own_hostname_join_as_one_server_while_remote_stays_separate(
+    monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    localhost_spec = encode_declared_servers((_declaration(OLLAMA),))
+    own_host_route = plan_local_llm_route(
+        "devbox:11434",
+        detect_addrs_fn=lambda: (HOST_ADDRESS,),
+        merge_no_proxy_fn=lambda _: "",
+        host_name_fn=lambda: "devbox",
+    )
+    assert own_host_route is not None
+    first, second = (
+        (localhost_spec, own_host_route.container_env_value)
+        if order == "localhost-first"
+        else (own_host_route.container_env_value, localhost_spec)
+    )
+    joined = join_declared_specs(first, second, lambda: (HOST_ADDRESS,))
+    assert len(decode_declared_servers(joined)) == 1
+    assert LocalTarget("devbox", 11434) in targets_on_this_machine(joined)
+    assert OLLAMA in targets_on_this_machine(joined)
+
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", joined)
+    outcome, ctx = _route(CHAT_PATH)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert ctx.flow.request.port == 11434
+
+    flat_with_own = declare_servers_of_this_machine(
+        "localhost:11434,devbox:11434,lanbox:11434", lambda: (), host_name=lambda: "DevBox"
+    )
+    assert len(decode_declared_servers(flat_with_own)) == 2
+    assert LocalTarget("devbox", 11434) in targets_on_this_machine(flat_with_own)
+    assert LocalTarget("lanbox", 11434) not in targets_on_this_machine(flat_with_own)

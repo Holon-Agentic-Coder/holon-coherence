@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
+import os
+import select
+import signal
 import socket
 import subprocess
-import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -164,17 +167,84 @@ def test_long_output_is_quoted_shortened(tmp_path: Path) -> None:
     assert f"printed '{'x' * 77}...'" in refusal
 
 
-@pytest.mark.parametrize("version_answer", ["exec sleep 30", "sleep 30 & wait"], ids=["hanging", "hanging-child"])
+def _assert_process_group_dead(pgid: int, pids: tuple[int, ...]) -> None:
+    for _ in range(500):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            break
+        select.select([], [], [], 0.01)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pgid, 0)
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+@pytest.mark.parametrize("mode", ["hanging", "hanging-child"])
 def test_hanging_probe_is_killed_with_its_process_group_and_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version_answer: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    monkeypatch.setattr(f"{PROBE_MODULE}.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
-    started = time.monotonic()
-    refusal = probe_with_answer(tmp_path, version_answer)
-    assert time.monotonic() - started < 10
-    assert refusal is not None
-    assert "gave no answer within 0.3 seconds" in refusal
-    assert FIX_TEXT in refusal
+    parent_pid_file = tmp_path / "parent.pid"
+    child_pid_file = tmp_path / "child.pid"
+    if mode == "hanging":
+        version_answer = (
+            f'printf "%s\\n" "$$" > "{parent_pid_file}.tmp" && mv "{parent_pid_file}.tmp" "{parent_pid_file}"; '
+            "printf 'ready\\n'; exec sleep 300"
+        )
+    else:
+        version_answer = (
+            f'printf "%s\\n" "$$" > "{parent_pid_file}.tmp" && mv "{parent_pid_file}.tmp" "{parent_pid_file}"; '
+            f'sleep 300 & printf "%s\\n" "$!" > "{child_pid_file}.tmp"; '
+            f'mv "{child_pid_file}.tmp" "{child_pid_file}"; printf "ready\\n"; wait'
+        )
+
+    real_popen = subprocess.Popen
+    observed_pids: dict[str, int] = {}
+
+    class _TimeoutAfterReadyPopen:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._proc = real_popen(*args, **kwargs)
+            self._timed_out = False
+
+        @property
+        def pid(self) -> int:
+            return self._proc.pid
+
+        @property
+        def returncode(self) -> int | None:
+            return self._proc.returncode
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            if timeout is not None and not self._timed_out:
+                self._timed_out = True
+                assert self._proc.stdout is not None
+                assert self._proc.stdout.readline() == b"ready\n"
+                parent_pid = int(parent_pid_file.read_text(encoding="utf-8").strip())
+                assert parent_pid == self._proc.pid
+                assert os.getpgid(parent_pid) == self._proc.pid
+                observed_pids["parent"] = parent_pid
+                if mode == "hanging-child":
+                    child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+                    assert os.getpgid(child_pid) == self._proc.pid
+                    os.kill(child_pid, 0)
+                    observed_pids["child"] = child_pid
+                raise subprocess.TimeoutExpired(self._proc.args, timeout)
+            return self._proc.communicate()
+
+    monkeypatch.setattr(f"{PROBE_MODULE}.subprocess.Popen", _TimeoutAfterReadyPopen)
+    try:
+        refusal = probe_with_answer(tmp_path, version_answer)
+        assert refusal is not None
+        assert "gave no answer within" in refusal
+        assert FIX_TEXT in refusal
+        parent_pid = observed_pids["parent"]
+        expected_pids = (parent_pid, observed_pids["child"]) if mode == "hanging-child" else (parent_pid,)
+        _assert_process_group_dead(parent_pid, expected_pids)
+    finally:
+        if "parent" in observed_pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(observed_pids["parent"], signal.SIGKILL)
 
 
 def test_missing_binary_is_refused(tmp_path: Path) -> None:

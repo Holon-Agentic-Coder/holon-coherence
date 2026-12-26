@@ -21,6 +21,7 @@ from holon_coherence.local_server_cache_scope import cache_namespace
 from holon_coherence.local_server_groups import targets_on_this_machine
 from holon_coherence.payload_cleaner import CleaningResult, JSONContextCleaner
 from holon_coherence.providers.registry import UNKNOWN_PROVIDER_NAME, detect_provider_name
+from holon_coherence.proxy.forwarding_refusal import block_undeclared_loopback_connect
 from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.steps import (
     FAILURE_POLICY,
@@ -195,18 +196,7 @@ class MitmproxyAddon:
             self._gateway_ip = ip
         return ip
 
-    def server_connect(self, data: Any) -> None:
-        if not in_container():
-            return
-        targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
-        if not targets:
-            return
-
-        server = getattr(data, "server", None)
-        address = getattr(server, "address", None) if server is not None else None
-        original = tuple(address) if address else None
-
-        decision = rewrite_connection(data, targets, self._resolve_gateway(), self._proxy_own_ports())
+    def _record_connect_decision(self, data: Any, original: tuple[Any, ...] | None, decision: Any) -> None:
         if decision.should_rewrite and decision.address is not None and original:
             log_telemetry(
                 f"holon: host-local endpoint {original[0]}:{original[1]} -> "
@@ -233,6 +223,25 @@ class MitmproxyAddon:
                 "created with --add-host=host.docker.internal:host-gateway (Linux), or bind the model "
                 "server to a non-loopback interface."
             )
+
+    def server_connect(self, data: Any) -> None:
+        if not in_container():
+            return
+        targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
+        proxy_ports = self._proxy_own_ports()
+        blocked = block_undeclared_loopback_connect(data, targets, proxy_ports)
+        if blocked is not None:
+            log_telemetry(blocked)
+            return
+        if not targets:
+            return
+
+        server = getattr(data, "server", None)
+        address = getattr(server, "address", None) if server is not None else None
+        original = tuple(address) if address else None
+
+        decision = rewrite_connection(data, targets, self._resolve_gateway(), proxy_ports)
+        self._record_connect_decision(data, original, decision)
 
     def error(self, flow: Any) -> None:
         scope = getattr(flow, "holon_server_scope", "")

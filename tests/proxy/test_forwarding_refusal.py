@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import importlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from holon_coherence.host_local import LocalTarget, encode_declared_servers, expand_equivalence_class
+from holon_coherence.proxy.addon import MitmproxyAddon
+from holon_coherence.proxy.steps import REQUEST_PRELUDE
+from holon_coherence.proxy.steps.base import Outcome, RequestContext, run_steps
+from holon_coherence.proxy_capability import CAPABILITY_PATH
+
+PROXY_PORT = 8080
+DECLARED_LOOPBACK_PORT = 11434
+UNDECLARED_LOOPBACK_PORT = 19999
+CLOUD_HOSTS = ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com")
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+class _Request:
+    def __init__(
+        self,
+        *,
+        host: str,
+        port: int,
+        path: str,
+        method: str = "POST",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.scheme = "https" if port == 443 else "http"
+        self.path = path
+        self.method = method
+        self.headers = dict(headers or {"Host": f"[{host}]:{port}" if ":" in host else f"{host}:{port}"})
+        self.text = '{"model":"m","messages":[{"role":"user","content":"secret prompt"}]}'
+
+    @property
+    def pretty_host(self) -> str:
+        return self.host
+
+    @property
+    def pretty_url(self) -> str:
+        host_part = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{self.scheme}://{host_part}:{self.port}{self.path}"
+
+    def get_text(self) -> str:
+        return self.text
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+
+
+class _ConnectData:
+    def __init__(self, host: str, port: int) -> None:
+        self.server = SimpleNamespace(address=(host, port), error=None)
+
+
+@pytest.fixture
+def addon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MitmproxyAddon:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for var in (
+        "HOLON_HOST_LOCAL_HOSTS",
+        "HOLON_PROXY_PORT",
+        "HOLON_PASSIVE_MONITORING",
+        "HOLON_WIRE_LOG_BASE_DIR",
+        "ENABLE_WIRE_LOGGING",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(
+        importlib.import_module("holon_coherence.proxy.steps.route_local_target"), "in_container", lambda: False
+    )
+    for mod in (
+        "holon_coherence.proxy.addon",
+        "holon_coherence.proxy.steps.clean_payload",
+        "holon_coherence.proxy.steps.apply_cache",
+        "holon_coherence.proxy.steps.record_metrics",
+    ):
+        monkeypatch.setattr(importlib.import_module(mod), "log_telemetry", lambda _msg: None)
+    proxy = MitmproxyAddon(cache_dir=str(tmp_path / "cache"), wire_log_dir=str(tmp_path / "wire"))
+    monkeypatch.setattr(proxy, "_proxy_own_ports", lambda: (PROXY_PORT,))
+    return proxy
+
+
+def _declare_loopback(monkeypatch: pytest.MonkeyPatch, port: int) -> None:
+    target = LocalTarget("localhost", port)
+    group = (target, *(s for s in expand_equivalence_class(target) if s != target))
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", encode_declared_servers((group,)))
+
+
+def _run_prelude(addon: MitmproxyAddon, request: _Request) -> tuple[Outcome, SimpleNamespace]:
+    flow = SimpleNamespace(id="flow-1", request=request, response=None)
+    ctx = RequestContext.from_flow(addon, flow)
+    return run_steps(REQUEST_PRELUDE, ctx), flow
+
+
+@pytest.mark.parametrize("cloud_host", CLOUD_HOSTS)
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        ("POST", f"/holon-local/localhost:{DECLARED_LOOPBACK_PORT}/v1/messages"),
+        ("GET", CAPABILITY_PATH),
+        ("POST", CAPABILITY_PATH),
+    ],
+    ids=["holon-local", "capability-get", "capability-post"],
+)
+@pytest.mark.parametrize("with_declared", [False, True], ids=["no-local", "with-local"])
+def test_cloud_host_with_internal_path_is_refused(
+    addon: MitmproxyAddon,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_host: str,
+    endpoint: tuple[str, str],
+    with_declared: bool,
+) -> None:
+    method, path = endpoint
+    if with_declared:
+        _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    req = _Request(
+        host=cloud_host,
+        port=443,
+        path=path,
+        method=method,
+        headers={"Host": cloud_host, "x-api-key": "sk-real-secret"},
+    )
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.HALT
+    assert flow.response is not None
+    assert flow.response.status_code == 403
+    payload = json.loads(flow.response.content)
+    assert payload["error"]["type"] == "holon_forwarding_refused"
+
+
+@pytest.mark.parametrize(
+    ("cloud_host", "path"),
+    [
+        ("api.anthropic.com", "/v1/messages"),
+        ("api.openai.com", "/v1/chat/completions"),
+        ("generativelanguage.googleapis.com", "/v1beta/models/gemini-2.5-pro:generateContent"),
+    ],
+)
+@pytest.mark.parametrize("with_declared", [False, True], ids=["no-local", "with-local"])
+def test_ordinary_cloud_request_continues_unchanged(
+    addon: MitmproxyAddon,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_host: str,
+    path: str,
+    with_declared: bool,
+) -> None:
+    if with_declared:
+        _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    req = _Request(
+        host=cloud_host,
+        port=443,
+        path=path,
+        method="POST",
+        headers={"Host": cloud_host, "x-api-key": "sk-real-secret"},
+    )
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.CONTINUE
+    assert flow.response is None
+    assert (req.host, req.port, req.scheme, req.path) == (cloud_host, 443, "https", path)
+    assert req.headers["x-api-key"] == "sk-real-secret"
+
+
+@pytest.mark.parametrize("loopback_host", LOOPBACK_HOSTS)
+@pytest.mark.parametrize(
+    "declared_spec",
+    [f"localhost:{DECLARED_LOOPBACK_PORT};", "10.0.0.7:11434;"],
+    ids=["other-loopback-port-declared", "remote-server-declared"],
+)
+def test_undeclared_loopback_port_is_refused(
+    addon: MitmproxyAddon,
+    monkeypatch: pytest.MonkeyPatch,
+    loopback_host: str,
+    declared_spec: str,
+) -> None:
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", declared_spec)
+    req = _Request(host=loopback_host, port=UNDECLARED_LOOPBACK_PORT, path="/v1/chat/completions")
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.HALT
+    assert flow.response is not None
+    assert flow.response.status_code == 403
+    payload = json.loads(flow.response.content)
+    assert payload["error"]["type"] == "holon_forwarding_refused"
+
+
+@pytest.mark.parametrize("loopback_host", LOOPBACK_HOSTS)
+def test_declared_loopback_port_is_forwarded(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch, loopback_host: str
+) -> None:
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    req = _Request(host=loopback_host, port=DECLARED_LOOPBACK_PORT, path="/v1/chat/completions")
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.CONTINUE
+    assert flow.response is None
+    assert (req.host, req.port, req.path) == (loopback_host, DECLARED_LOOPBACK_PORT, "/v1/chat/completions")
+
+
+@pytest.mark.parametrize("path", ["/holon", "/holon/api/metrics", CAPABILITY_PATH])
+def test_proxy_own_port_endpoints_still_served_without_local_declaration(addon: MitmproxyAddon, path: str) -> None:
+    req = _Request(host="127.0.0.1", port=PROXY_PORT, path=path, method="GET")
+    outcome, flow = _run_prelude(addon, req)
+    assert outcome is Outcome.HALT
+    assert flow.response is not None
+    assert flow.response.status_code == 200
+
+
+@pytest.mark.parametrize("loopback_host", LOOPBACK_HOSTS)
+@pytest.mark.parametrize("with_other_declared", [False, True], ids=["none-declared", "other-port-declared"])
+def test_server_connect_blocks_undeclared_loopback_port_in_container(
+    addon: MitmproxyAddon,
+    monkeypatch: pytest.MonkeyPatch,
+    loopback_host: str,
+    with_other_declared: bool,
+) -> None:
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "192.168.65.254")
+    if with_other_declared:
+        _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    data: Any = _ConnectData(loopback_host, UNDECLARED_LOOPBACK_PORT)
+    addon.server_connect(data)
+    assert data.server.address == (loopback_host, UNDECLARED_LOOPBACK_PORT)
+    assert data.server.error is not None
+    assert "undeclared loopback port" in data.server.error
+
+
+def test_server_connect_rewrites_declared_loopback_port_in_container(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
+    monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: "192.168.65.254")
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    data: Any = _ConnectData("localhost", DECLARED_LOOPBACK_PORT)
+    addon.server_connect(data)
+    assert data.server.address == ("192.168.65.254", DECLARED_LOOPBACK_PORT)
+    assert data.server.error is None
