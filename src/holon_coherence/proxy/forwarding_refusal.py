@@ -48,9 +48,11 @@ def request_target_authority(ctx: RequestContext) -> tuple[str, int | None]:
 
 
 def is_proxy_self_request(ctx: RequestContext) -> bool:
-    proxy_ports = ctx.addon._proxy_own_ports()
     target_host, target_port = request_target_authority(ctx)
-    if target_host not in PROXY_SELF_HOSTS or target_port not in proxy_ports:
+    if target_host not in PROXY_SELF_HOSTS:
+        return False
+    proxy_ports = ctx.addon._proxy_own_ports()
+    if target_port not in proxy_ports:
         return False
     hdr_host, hdr_port = _host_header_authority(ctx.flow.request)
     return not hdr_host or (hdr_host in PROXY_SELF_HOSTS and (hdr_port is None or hdr_port in proxy_ports))
@@ -119,16 +121,21 @@ def refuse_cloud_internal_path(ctx: RequestContext) -> bool:
 
 def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
     host_name = getattr(ctx.addon, "_host_name_fn", None)
-    proxy_ports = ctx.addon._proxy_own_ports()
-    targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
     target_host, target_port = request_target_authority(ctx)
     hdr_host, hdr_port = _host_header_authority(ctx.flow.request)
     if hdr_host and hdr_port is None:
         default_port = 443 if str(getattr(ctx.flow.request, "scheme", "") or "").lower() == "https" else 80
         hdr_port = target_port if hdr_host == target_host and target_port is not None else default_port
-    for host, port in ((target_host, target_port), (hdr_host, hdr_port)):
-        if not host or not syntactically_reaches_this_machine(host, host_name):
-            continue
+    local_candidates = [
+        (host, port)
+        for host, port in ((target_host, target_port), (hdr_host, hdr_port))
+        if host and syntactically_reaches_this_machine(host, host_name)
+    ]
+    if not local_candidates:
+        return False
+    proxy_ports = ctx.addon._proxy_own_ports()
+    targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
+    for host, port in local_candidates:
         if port in proxy_ports or is_loopback_port_declared(port, targets):
             continue
         shown = f"{host}:{port}" if port is not None else host

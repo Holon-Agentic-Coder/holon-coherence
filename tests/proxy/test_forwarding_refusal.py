@@ -7,7 +7,7 @@ import importlib
 import json
 import socket
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +17,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+from mitmproxy import ctx as mitm_ctx
 from mitmproxy.options import Options
 from mitmproxy.tools.dump import DumpMaster
 
@@ -688,7 +689,7 @@ async def _running_real_proxy(
     *,
     with_addon: bool,
     tag: str,
-) -> AsyncIterator[tuple[int, MitmproxyAddon | None]]:
+) -> AsyncGenerator[tuple[int, MitmproxyAddon | None]]:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("ENABLE_WIRE_LOGGING", raising=False)
     monkeypatch.delenv("HOLON_PASSIVE_MONITORING", raising=False)
@@ -698,6 +699,9 @@ async def _running_real_proxy(
     )
     confdir = tmp_path / f"mitm-{tag}"
     confdir.mkdir(parents=True, exist_ok=True)
+    saved_ctx = [
+        (attr, hasattr(mitm_ctx, attr), getattr(mitm_ctx, attr, None)) for attr in ("master", "options", "log")
+    ]
     master = DumpMaster(
         Options(listen_host="127.0.0.1", listen_port=0, ssl_insecure=True, confdir=str(confdir)),
         with_termlog=False,
@@ -725,6 +729,12 @@ async def _running_real_proxy(
         master.shutdown()
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait_for(run_task, timeout=5.0)
+        # why: DumpMaster sets global mitmproxy.ctx attributes and does not restore them on shutdown
+        for attr, existed, value in saved_ctx:
+            if existed:
+                setattr(mitm_ctx, attr, value)
+            elif hasattr(mitm_ctx, attr):
+                delattr(mitm_ctx, attr)
 
 
 async def _read_http_response(reader: asyncio.StreamReader) -> tuple[int, bytes]:
