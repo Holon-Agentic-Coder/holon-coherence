@@ -9,10 +9,11 @@ from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, decode_dec
 from holon_coherence.local_server_groups import targets_on_this_machine
 from holon_coherence.providers.translation_request import translate_gemini_to_openai_request
 from holon_coherence.proxy.forwarding_refusal import (
-    PROXY_SELF_HOSTS,
+    is_proxy_self_request as is_request_for_this_proxy,
+)
+from holon_coherence.proxy.forwarding_refusal import (
     refuse_cloud_internal_path,
     refuse_undeclared_loopback,
-    request_authority,
 )
 from holon_coherence.proxy.local_server_selection import (
     LocalServerChoice,
@@ -51,11 +52,6 @@ def _forward_to_local_server(ctx: RequestContext, name: ServerName, target: Loca
     request.scheme = "http"
     ctx.url = getattr(request, "pretty_url", "")
     ctx.path_clean = request.path.split("?")[0].rstrip("/")
-
-
-def is_request_for_this_proxy(ctx: RequestContext) -> bool:
-    host, port = request_authority(ctx)
-    return host in PROXY_SELF_HOSTS and port in ctx.addon._proxy_own_ports()
 
 
 def route_local_target(ctx: RequestContext) -> Outcome:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from holon_coherence.proxy.forwarding_refusal import refuse_cloud_internal_path
+from holon_coherence.proxy.forwarding_refusal import normalize_internal_path, refuse_cloud_internal_path
 from holon_coherence.proxy.routing import _make_http_response
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.steps.serve_dashboard import is_loopback_request
@@ -12,7 +12,8 @@ __all__ = ["serve_capability"]
 
 
 def serve_capability(ctx: RequestContext) -> Outcome:
-    if ctx.path_clean != CAPABILITY_PATH:
+    raw_path = getattr(ctx.flow.request, "path", "") or ctx.path_clean
+    if normalize_internal_path(raw_path).rstrip("/") != CAPABILITY_PATH:
         return Outcome.CONTINUE
     if refuse_cloud_internal_path(ctx):
         return Outcome.HALT

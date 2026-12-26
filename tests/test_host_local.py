@@ -256,9 +256,13 @@ class TestRewriteDecision:
         assert decide_rewrite(None, 8081, self.TARGETS, GATEWAY).reason == "no-authority"
         assert decide_rewrite("localhost", None, self.TARGETS, GATEWAY).reason == "no-authority"
 
-    def test_portless_target_matches_any_port(self) -> None:
+    def test_portless_target_matches_only_default_port_80(self) -> None:
         targets = decode_targets("192.168.2.13")
-        assert decide_rewrite("192.168.2.13", 1234, targets, GATEWAY).should_rewrite
+        assert decide_rewrite("192.168.2.13", 80, targets, GATEWAY).should_rewrite
+        assert not decide_rewrite("192.168.2.13", 1234, targets, GATEWAY).should_rewrite
+        loopback_targets = decode_targets("localhost")
+        assert decide_rewrite("localhost", 80, loopback_targets, GATEWAY).should_rewrite
+        assert not decide_rewrite("localhost", 9999, loopback_targets, GATEWAY).should_rewrite
 
     def test_loopback_not_rewritten_when_only_lan_targets_configured(self) -> None:
         targets = decode_targets("192.168.2.13:8081")
@@ -418,10 +422,18 @@ class TestMitmproxyServerConnectHook:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
         monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
-        for host, port in (("api.anthropic.com", 443), ("192.168.2.99", 8081), ("169.254.169.254", 80)):
+        for host, port, expected_host in (
+            ("api.anthropic.com", 443, "160.79.104.10"),
+            ("192.168.2.99", 8081, "192.168.2.99"),
+            ("169.254.169.254", 80, "169.254.169.254"),
+        ):
+            addon = self._addon()
+            addon._host_addresses_fn = lambda: ()
+            addon._resolve_host = lambda _h, _p: ("160.79.104.10",)
             data: Any = _FakeConnectData((host, port))
-            self._addon().server_connect(data)
-            assert data.server.address == (host, port)
+            addon.server_connect(data)
+            assert data.server.address == (expected_host, port)
+            assert data.server.error is None
 
     def test_gateway_failure_warns_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)

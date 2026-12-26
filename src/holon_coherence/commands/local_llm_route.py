@@ -148,7 +148,7 @@ def report_local_llm_route(route: LocalLlmRoute, reachable: bool, detail: str) -
         "is intercepted (payload cleaning, caching, wire telemetry)."
     )
     print(
-        "   Other loopback traffic now transits the proxy and is forwarded to the host unmodified; "
-        "it stops working if the proxy is killed."
+        "   Loopback ports no session declared are refused by the proxy; declare one with "
+        "--local-llm-base <host>:<port> (or HOLON_LOCAL_LLM_BASE=<host>:<port>), or keep it in NO_PROXY."
     )
     return plan.remove

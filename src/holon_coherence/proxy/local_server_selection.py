@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 from holon_coherence.host_local import LocalTarget
@@ -39,10 +40,14 @@ class LocalServerChoice(NamedTuple):
     status: int = 200
 
 
+_LOCAL_PREFIX_RE = re.compile(r"^(?:/|%(?:25)*2[fF])+holon-local(?:/|%(?:25)*2[fF])")
+
+
 def read_server_name(path: str) -> ServerName:
-    if not path.startswith(LOCAL_SERVER_PATH_PREFIX):
+    match = _LOCAL_PREFIX_RE.match(path)
+    if match is None:
         return ServerName(None, path)
-    rest = path[len(LOCAL_SERVER_PATH_PREFIX) :]
+    rest = path[match.end() :]
     cut = min((i for i in (rest.find("/"), rest.find("?")) if i >= 0), default=len(rest))
     segment, tail = rest[:cut], rest[cut:]
     remaining = tail if tail.startswith("/") else f"/{tail}"

@@ -51,8 +51,8 @@ def _make_http_response(flow: Any, status_code: int, content: bytes, headers: di
 
 
 def _request_host(req: Any) -> str:
-    host = getattr(req, "pretty_host", "") or getattr(req, "host", "")
-    url = getattr(req, "pretty_url", "")
+    host = getattr(req, "host", "") or getattr(req, "pretty_host", "")
+    url = getattr(req, "url", "") or getattr(req, "pretty_url", "")
     if not host and url:
         parsed = urlparse(url if "://" in url else f"https://{url}")
         host = parsed.hostname or ""

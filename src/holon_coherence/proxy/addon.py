@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import socket
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Any
 
 try:
@@ -11,8 +13,10 @@ try:
 except ImportError:
     ctx = None  # type: ignore[assignment]
 
+from holon_coherence.host_addresses import resolve_host_addresses
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
+    detect_host_addresses,
     resolve_gateway_address,
     rewrite_connection,
 )
@@ -21,7 +25,7 @@ from holon_coherence.local_server_cache_scope import cache_namespace
 from holon_coherence.local_server_groups import targets_on_this_machine
 from holon_coherence.payload_cleaner import CleaningResult, JSONContextCleaner
 from holon_coherence.providers.registry import UNKNOWN_PROVIDER_NAME, detect_provider_name
-from holon_coherence.proxy.forwarding_refusal import block_undeclared_loopback_connect
+from holon_coherence.proxy.forwarding_refusal import guard_server_connect, refuse_undeclared_local_connect
 from holon_coherence.proxy.metrics import CumulativeMetrics
 from holon_coherence.proxy.steps import (
     FAILURE_POLICY,
@@ -166,6 +170,10 @@ class MitmproxyAddon:
         self._gateway_ip: str | None = None
         self._warned_gateway = False
         self._base_wire_log_dir: str | None = None
+        self._resolve_host: Callable[[str, int], tuple[str, ...]] = resolve_host_addresses
+        self._host_addresses_fn: Callable[[], tuple[str, ...]] = detect_host_addresses
+        self._host_name_fn: Callable[[], str] = socket.gethostname
+        self._cached_host_addresses: tuple[str, ...] | None = None
 
     def done(self) -> None:
         shutdown_wire_logs(wait=True, timeout=WIRE_LOG_SHUTDOWN_TIMEOUT_SEC)
@@ -224,22 +232,31 @@ class MitmproxyAddon:
                 "server to a non-loopback interface."
             )
 
-    def server_connect(self, data: Any) -> None:
-        if not in_container():
+    def _host_addresses(self) -> tuple[str, ...]:
+        if self._host_addresses_fn is not detect_host_addresses:
+            return self._host_addresses_fn()
+        if self._cached_host_addresses is None:
+            self._cached_host_addresses = self._host_addresses_fn()
+        return self._cached_host_addresses
+
+    def http_connect(self, flow: Any) -> None:
+        if getattr(flow, "request", None) is None:
             return
+        refuse_undeclared_local_connect(self, flow)
+
+    def server_connect(self, data: Any) -> None:
         targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
         proxy_ports = self._proxy_own_ports()
-        blocked = block_undeclared_loopback_connect(data, targets, proxy_ports)
+        container_mode = in_container()
+        blocked = guard_server_connect(self, data, targets, proxy_ports, container_mode)
         if blocked is not None:
             log_telemetry(blocked)
             return
-        if not targets:
+        if not container_mode or not targets:
             return
-
         server = getattr(data, "server", None)
         address = getattr(server, "address", None) if server is not None else None
         original = tuple(address) if address else None
-
         decision = rewrite_connection(data, targets, self._resolve_gateway(), proxy_ports)
         self._record_connect_decision(data, original, decision)
 

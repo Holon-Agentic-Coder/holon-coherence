@@ -435,11 +435,16 @@ class TestSelectionRule:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", "localhost")
-        request = _StubRequest(CHAT_PATH, host="localhost", port=11434)
-        ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(request))
+        default_port_request = _StubRequest(CHAT_PATH, host="localhost", port=80)
+        ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(default_port_request))
         assert route_local_target(ctx) is Outcome.CONTINUE
         assert ctx.flow.response is None
-        assert _dialled(ctx) == ("localhost", 11434, "http")
+        assert _dialled(ctx) == ("localhost", 80, "http")
+
+        other_port_request = _StubRequest(CHAT_PATH, host="localhost", port=11434)
+        other_ctx = RequestContext.from_flow(cast(ProxyAddon, _StubAddon()), _flow(other_port_request))
+        assert route_local_target(other_ctx) is Outcome.HALT
+        assert other_ctx.flow.response.status_code == 403
 
     def test_refusal_names_every_declared_server_by_its_declared_spelling(self) -> None:
         servers = (_declaration(OLLAMA), _declaration(LAN))

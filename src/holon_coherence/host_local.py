@@ -269,11 +269,8 @@ def _rewrite_skip_reason(
 
 def _is_allow_listed(normalized: str, port: int, targets: tuple[LocalTarget, ...], loopback: bool) -> bool:
     if loopback:
-        return any(
-            (is_loopback_host(t.host) or t.host == GATEWAY_HOSTNAME) and (t.port is None or t.port == port)
-            for t in targets
-        )
-    return any(t.host == normalized and (t.port is None or t.port == port) for t in targets)
+        return any((is_loopback_host(t.host) or t.host == GATEWAY_HOSTNAME) and (t.port or 80) == port for t in targets)
+    return any(t.host == normalized and (t.port or 80) == port for t in targets)
 
 
 def decide_rewrite(
