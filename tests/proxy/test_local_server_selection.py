@@ -245,12 +245,15 @@ def test_unreadable_server_name_is_refused(
 @pytest.mark.parametrize("host", ["api.anthropic.com", "10.0.0.7", "localhost.example"])
 def test_request_to_another_host_is_unchanged(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
     _declare(monkeypatch, OLLAMA, LLAMA)
-    path = _named(OLLAMA)
-    outcome, ctx = _route(path, host=host)
+    outcome, ctx = _route(CHAT_PATH, host=host)
     assert outcome is Outcome.CONTINUE
     assert ctx.flow.response is None
     assert _dialled(ctx) == (host, PROXY_PORT, "http")
-    assert ctx.flow.request.path == path
+    assert ctx.flow.request.path == CHAT_PATH
+
+    refused_outcome, refused_ctx = _route(_named(OLLAMA), host=host)
+    assert refused_outcome is Outcome.HALT
+    assert refused_ctx.flow.response.status_code == 421
 
 
 @pytest.mark.parametrize("path", [CHAT_PATH, "/holon-local-other/v1"])
@@ -728,3 +731,22 @@ def test_cloud_request_with_the_callers_key_continues_unchanged_beside_a_declare
     assert outcome is Outcome.CONTINUE
     assert _dialled(local) == ("localhost", 11434, "http")
     assert "sk-ant-real" not in local.flow.request.headers.values()
+
+
+def test_localhost_and_own_host_name_count_as_one_server_while_remote_stays_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unified = join_declared_specs("localhost:11434", "devbox:11434", lambda: (), host_name=lambda: "DevBox")
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", unified)
+    outcome, ctx = _route(CHAT_PATH)
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert _dialled(ctx) == ("localhost", 11434, "http")
+
+    with_remote = join_declared_specs(unified, "lanbox:11434", lambda: (), host_name=lambda: "DevBox")
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", with_remote)
+    _assert_refused(*_route(CHAT_PATH), 421)
+    _, own_ctx = _route(_named(LocalTarget("devbox", 11434)))
+    assert _dialled(own_ctx) == ("devbox", 11434, "http")
+    _, remote_ctx = _route(_named(LocalTarget("lanbox", 11434)))
+    assert _dialled(remote_ctx) == ("lanbox", 11434, "http")

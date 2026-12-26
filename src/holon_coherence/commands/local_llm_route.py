@@ -5,7 +5,7 @@ import sys
 from typing import NamedTuple
 
 from holon_coherence.container.docker_probe import get_container_name
-from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan
+from holon_coherence.host_local import GATEWAY_HOSTNAME, LocalTarget, PruningPlan, is_loopback_host
 from holon_coherence.local_server_groups import server_name_prefix
 
 _CONTAINER_GATEWAY_PROBE = (
@@ -58,6 +58,12 @@ class LocalLlmRoute(NamedTuple):
 
     @property
     def server_path(self) -> str:
+        if ":" in self.target.host and is_loopback_host(self.target.host):
+            ipv4_loopback = LocalTarget("127.0.0.1", self.target.port)
+            if ipv4_loopback in self.targets:
+                prefix = server_name_prefix(ipv4_loopback)
+                if prefix is not None:
+                    return prefix
         for target in self.targets:
             prefix = server_name_prefix(target)
             # why: a harness client may percent-encode the brackets of an IPv6 name, which the proxy refuses

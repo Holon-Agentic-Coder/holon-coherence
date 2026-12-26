@@ -342,3 +342,47 @@ def test_loopback_ipv6_endpoint_is_named_by_127_0_0_1_on_the_agent_and_run_paths
     expected = f"http://127.0.0.1:{PROXY_PORT}/holon-local/127.0.0.1:11434"
     assert agent_env["ANTHROPIC_BASE_URL"] == expected
     assert run_env["ANTHROPIC_BASE_URL"] == expected
+
+
+@pytest.mark.parametrize(
+    "host_addresses",
+    [("10.0.0.5",), ("100.64.0.1",), ("10.0.0.5", "100.64.0.1")],
+    ids=["rfc1918-before-127", "cgnat-before-127", "multiple-before-127"],
+)
+def test_loopback_ipv6_is_named_by_127_0_0_1_even_when_host_addresses_sort_earlier(
+    host_addresses: tuple[str, ...],
+) -> None:
+    route = plan_local_llm_route("[::1]:11434", detect_addrs_fn=lambda: host_addresses, merge_no_proxy_fn=lambda _: "")
+    assert route is not None
+    assert route.server_path == "/holon-local/127.0.0.1:11434"
+    run_env: dict[str, str] = {}
+    name_local_server(run_env, "claude", PROXY_PORT, "[::1]:11434")
+    assert run_env["ANTHROPIC_BASE_URL"] == f"http://127.0.0.1:{PROXY_PORT}{route.server_path}"
+
+
+def test_localhost_and_own_host_name_on_same_port_unify_while_remote_stays_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_route = plan_local_llm_route(
+        "localhost:11434", detect_addrs_fn=tuple, merge_no_proxy_fn=lambda _: "", host_name_fn=lambda: "DevBox"
+    )
+    own_host_route = plan_local_llm_route(
+        "devbox:11434", detect_addrs_fn=tuple, merge_no_proxy_fn=lambda _: "", host_name_fn=lambda: "DevBox"
+    )
+    remote_route = plan_local_llm_route(
+        "lanbox:11434", detect_addrs_fn=tuple, merge_no_proxy_fn=lambda _: "", host_name_fn=lambda: "DevBox"
+    )
+    assert local_route is not None and own_host_route is not None and remote_route is not None
+
+    _declare(monkeypatch, local_route, own_host_route)
+    outcome, ctx = _route_address("OPENAI_BASE_URL", UNPREFIXED_ADDRESSES["OPENAI_BASE_URL"])
+    assert outcome is Outcome.CONTINUE
+    assert ctx.flow.response is None
+    assert ctx.flow.request.port == 11434
+
+    _declare(monkeypatch, local_route, own_host_route, remote_route)
+    unnamed_outcome, unnamed_ctx = _route_address("OPENAI_BASE_URL", UNPREFIXED_ADDRESSES["OPENAI_BASE_URL"])
+    assert unnamed_outcome is Outcome.HALT
+    assert unnamed_ctx.flow.response.status_code == 421
+    _assert_reaches("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}{own_host_route.server_path}/v1", own_host_route)
+    _assert_reaches("OPENAI_BASE_URL", f"http://127.0.0.1:{PROXY_PORT}{remote_route.server_path}/v1", remote_route)

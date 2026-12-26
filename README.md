@@ -405,16 +405,21 @@ resolves to the container and the host's LAN address is unroutable from the Dock
 handles both:
 
 - **One endpoint, every spelling**: `localhost:11434`, `127.0.0.1:11434`, `[::1]:11434`, the host's own LAN address
-  and this machine's host name (as `hostname` prints it, compared without regard to case) are treated as the same machine and are all routed to `host.docker.internal:<port>` inside the container, preserving
-  the port. `--local-llm-base` accepts `host:port` or a whole base URL.
+  and this machine's host name (as `hostname` prints it, compared without regard to case) count as one server on this
+  machine (so an unnamed request is answered when both `localhost:<port>` and this machine's host name on `<port>` are
+  declared), and are all routed to `host.docker.internal:<port>` inside the container, preserving the port. A remote
+  host name on the same port stays a separate server. `--local-llm-base` accepts `host:port` or a whole base URL.
 - **Interception, not bypass**: the matching `NO_PROXY` entries are removed from the agent's environment so requests
   reach the proxy and receive payload cleaning, response caching and wire telemetry. Requests keep their original
   authority in the wire logs (only the dial target changes), so `endpoint` still reads
   `http://localhost:11434/v1/chat/completions`.
-- **Never hijacks a real peer**: only loopback plus the declared address (and the host's own detected addresses) are
-  rewritten. Other RFC1918 hosts, public endpoints and link-local addresses are left untouched, so a genuinely remote
-  inference box on the LAN cannot be silently redirected onto the host. The port the proxy itself is published on is
-  also never rewritten -- do not run the model server on the proxy port.
+- **Never hijacks a real peer or leaks proxy paths**: only declared loopback ports plus the declared address (and the
+  host's own detected addresses) are rewritten. Requests whose `Host` names a cloud host are refused rather than
+  forwarded when carrying `/holon-local/...` or `/holon/api/capability`, and requests whose `Host` names an undeclared
+  loopback port are refused rather than forwarded. Other RFC1918 hosts, public endpoints and link-local addresses are
+  left untouched for ordinary requests, so a genuinely remote inference box on the LAN cannot be silently redirected
+  onto the host. The port the proxy itself is published on is also never rewritten -- do not run the model server on
+  the proxy port.
 - **Remote servers are dialled where they are**: only a server on this machine (a loopback spelling or one of the
   host's own addresses) is reached through `host.docker.internal`. A declared server elsewhere,
   such as `10.0.0.7:8080`, is dialled at that address. When the container cannot reach it, the request fails with
@@ -471,8 +476,8 @@ handles both:
     refused with status 421 (`local server <host> was declared without a port, and its requests would reach this proxy
 again; declare it with a port, for example --local-llm-base <host>:11434`), and a non-loopback IPv6 session keeps
     the unprefixed address and works only while its server is the only one declared. A loopback IPv6 endpoint
-    (`[::1]:11434`) is named `127.0.0.1:11434` by both `holon-coherence <agent>` and `holon-coherence run`, because a
-    client may percent-encode brackets in a path.
+    (`[::1]:11434`) is named `127.0.0.1:11434` on every host (regardless of the host's own addresses) by both
+    `holon-coherence <agent>` and `holon-coherence run`, because a client may percent-encode brackets in a path.
   - **Removing a server**: a declared server stays declared until the proxy is stopped. To remove one, run
     `holon-coherence stop` and start the sessions you still need again; each run declares only its own server.
 - **Standalone proxy**: `holon-coherence start` accepts `--local-llm-base` directly on the CLI, reads the fallback

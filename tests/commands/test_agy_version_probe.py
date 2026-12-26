@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
+import os
+import signal
 import socket
 import subprocess
-import time
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import pytest
 
@@ -164,16 +166,94 @@ def test_long_output_is_quoted_shortened(tmp_path: Path) -> None:
     assert f"printed '{'x' * 77}...'" in refusal
 
 
-@pytest.mark.parametrize("version_answer", ["exec sleep 30", "sleep 30 & wait"], ids=["hanging", "hanging-child"])
+class _TimeoutAfterHandshakeProbe:
+    def __init__(
+        self,
+        proc: subprocess.Popen[bytes],
+        expected_pids: int,
+        observed_pids: list[int],
+        drained_stdout: list[bytes],
+    ) -> None:
+        self._proc = proc
+        self._expected_pids = expected_pids
+        self._observed_pids = observed_pids
+        self._drained_stdout = drained_stdout
+        self._timed_out = False
+
+    @property
+    def pid(self) -> int:
+        return self._proc.pid
+
+    @property
+    def returncode(self) -> int | None:
+        return self._proc.returncode
+
+    def poll(self) -> int | None:
+        return self._proc.poll()
+
+    def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+        if not self._timed_out:
+            self._timed_out = True
+            assert self._proc.stdout is not None
+            line = self._proc.stdout.readline().decode("utf-8").strip()
+            pids = [int(token) for token in line.split()]
+            assert len(pids) == self._expected_pids
+            for pid in pids:
+                os.kill(pid, 0)
+                assert os.getpgid(pid) == self._proc.pid
+            self._observed_pids.extend(pids)
+            raise subprocess.TimeoutExpired(self._proc.args, timeout or 0.0)
+        stdout, stderr = self._proc.communicate(timeout=timeout)
+        self._drained_stdout.append(stdout)
+        return stdout, stderr
+
+
+@pytest.mark.parametrize(
+    ("version_answer", "expected_pids"),
+    [
+        ("printf '%s\\n' \"$$\"; exec sleep 30", 1),
+        ('sleep 30 & child=$!; printf \'%s %s\\n\' "$$" "$child"; wait', 2),
+    ],
+    ids=["hanging", "hanging-child"],
+)
 def test_hanging_probe_is_killed_with_its_process_group_and_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version_answer: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version_answer: str, expected_pids: int
 ) -> None:
-    monkeypatch.setattr(f"{PROBE_MODULE}.AGY_VERSION_PROBE_TIMEOUT_SECONDS", 0.3)
-    started = time.monotonic()
-    refusal = probe_with_answer(tmp_path, version_answer)
-    assert time.monotonic() - started < 10
+    real_popen = subprocess.Popen
+    real_killpg = os.killpg
+    killpg_calls: list[tuple[int, int]] = []
+    launched: list[subprocess.Popen[bytes]] = []
+    observed_pids: list[int] = []
+    drained_stdout: list[bytes] = []
+
+    def spy_killpg(pgid: int, sig: int) -> None:
+        killpg_calls.append((pgid, sig))
+        real_killpg(pgid, sig)
+
+    def spawn_probe(*args: Any, **kwargs: Any) -> _TimeoutAfterHandshakeProbe:
+        proc = cast("subprocess.Popen[bytes]", real_popen(*args, **kwargs))
+        launched.append(proc)
+        return _TimeoutAfterHandshakeProbe(proc, expected_pids, observed_pids, drained_stdout)
+
+    monkeypatch.setattr(f"{PROBE_MODULE}.subprocess.Popen", spawn_probe)
+    monkeypatch.setattr(f"{PROBE_MODULE}.os.killpg", spy_killpg)
+    try:
+        refusal = probe_with_answer(tmp_path, version_answer)
+    finally:
+        for proc in launched:
+            if proc.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    real_killpg(proc.pid, signal.SIGKILL)
+                proc.communicate()
+
+    assert len(launched) == 1
+    probe = launched[0]
+    assert len(observed_pids) == expected_pids
+    assert killpg_calls == [(probe.pid, signal.SIGKILL)]
+    assert probe.returncode == -signal.SIGKILL
+    assert drained_stdout == [b""]
     assert refusal is not None
-    assert "gave no answer within 0.3 seconds" in refusal
+    assert "gave no answer within 5 seconds" in refusal
     assert FIX_TEXT in refusal
 
 

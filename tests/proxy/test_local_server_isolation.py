@@ -194,3 +194,23 @@ def test_scoped_namespace_cannot_be_spelled_by_a_server_name() -> None:
     assert cache_namespace("openai", "") == "openai"
     assert cache_namespace("openai", "localhost:11434") == f"openai{LOCAL_SERVER_NAMESPACE_MARK}localhost:11434"
     assert parse_server_name(f"anthropic{LOCAL_SERVER_NAMESPACE_MARK}x:1") is None
+
+
+def test_localhost_and_own_host_name_share_scope_while_remote_on_same_port_stays_isolated(
+    addon: MitmproxyAddon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = encode_declared_servers(
+        (
+            (SERVER_A, LocalTarget("127.0.0.1", 11434)),
+            (LocalTarget("devbox", 11434), LocalTarget("host.docker.internal", 11434)),
+            (LocalTarget("lanbox", 11434),),
+        )
+    )
+    monkeypatch.setenv("HOLON_HOST_LOCAL_HOSTS", spec)
+    first = _send(addon, _session_path(SERVER_A), BODY)
+    own_host = _send(addon, _session_path(LocalTarget("devbox", 11434)), BODY)
+    remote = _send(addon, _session_path(LocalTarget("lanbox", 11434)), BODY)
+    assert _recorded_scope(first) == _recorded_scope(own_host)
+    assert _served_from_cache(own_host)
+    assert _recorded_scope(remote) != _recorded_scope(first)
+    assert not _served_from_cache(remote)

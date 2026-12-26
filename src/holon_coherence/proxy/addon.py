@@ -13,6 +13,7 @@ except ImportError:
 
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
+    is_loopback_host,
     resolve_gateway_address,
     rewrite_connection,
 )
@@ -57,6 +58,21 @@ logger = logging.getLogger(__name__)
 DEFAULT_PROXY_LISTEN_PORT = 8080
 WIRE_LOG_SHUTDOWN_TIMEOUT_SEC = 5.0
 CACHE_ERRORS = (sqlite3.Error, OSError, ValueError, TypeError)
+
+
+def _block_connect_reason(original: tuple[Any, ...] | None, reason: str) -> tuple[str, str] | None:
+    if reason == "proxy-own-port":
+        target = f"{original[0]}:{original[1]}" if original else "unknown"
+        return (
+            f"holon: BLOCKED connection to proxy's own port {target} to prevent self-loop dialing",
+            "Connection to proxy's own port blocked",
+        )
+    if reason == "not-allow-listed" and original and is_loopback_host(original[0]):
+        return (
+            f"holon: BLOCKED connection to undeclared loopback port {original[0]}:{original[1]}",
+            "Connection to undeclared loopback port blocked",
+        )
+    return None
 
 
 def _is_streaming_request(endpoint: str, request_json: dict[str, Any]) -> bool:
@@ -214,15 +230,11 @@ class MitmproxyAddon:
             )
             return
 
-        if decision.reason == "proxy-own-port":
-            if original:
-                log_telemetry(
-                    f"holon: BLOCKED connection to proxy's own port {original[0]}:{original[1]} "
-                    "to prevent self-loop dialing"
-                )
-            server = getattr(data, "server", None)
+        blocked = _block_connect_reason(original, decision.reason)
+        if blocked is not None:
+            log_telemetry(blocked[0])
             if server is not None and hasattr(server, "error"):
-                server.error = "Connection to proxy's own port blocked"
+                server.error = blocked[1]
             return
 
         if decision.reason == "gateway-unresolved" and not self._warned_gateway:

@@ -28,6 +28,13 @@ def probe_routing_addresses() -> set[str]:
     return probe_addresses
 
 
+def detect_host_name() -> str:
+    try:
+        return socket.gethostname()
+    except OSError:
+        return ""
+
+
 def hostname_addresses() -> set[str]:
     addresses: set[str] = set()
     try:

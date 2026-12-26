@@ -69,8 +69,9 @@ def _quoted_output(raw: bytes) -> str:
 
 
 def _kill_probe_group(probe: subprocess.Popen[bytes]) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(probe.pid, signal.SIGKILL)
+    if probe.poll() is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(probe.pid, signal.SIGKILL)
     probe.communicate()
 
 

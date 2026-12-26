@@ -867,17 +867,28 @@ def test_capability_is_answered_for_the_proxy_itself_before_any_routing(
 @pytest.mark.parametrize(
     ("url", "method", "host_header"),
     [
-        (f"https://api.openai.com{CAPABILITY_PATH}", "GET", "api.openai.com"),
         (f"http://127.0.0.1:8080{CAPABILITY_PATH}", "POST", "127.0.0.1:8080"),
         ("http://127.0.0.1:8080/holon/api/capabilities", "GET", "127.0.0.1:8080"),
     ],
-    ids=["upstream-host", "post", "other-path"],
+    ids=["post", "other-path"],
 )
 def test_capability_step_ignores_other_requests(addon: MitmproxyAddon, url: str, method: str, host_header: str) -> None:
     path = "/" + url.split("://", 1)[1].split("/", 1)[1]
     flow = _flow(url=url, method=method, path=path, headers={"Host": host_header})
     assert serve_capability(_req_ctx(addon, flow)) is Outcome.CONTINUE
     assert flow.response is None
+
+
+def test_capability_step_refuses_non_loopback_host(addon: MitmproxyAddon) -> None:
+    flow = _flow(
+        url=f"https://api.openai.com{CAPABILITY_PATH}",
+        method="GET",
+        path=CAPABILITY_PATH,
+        headers={"Host": "api.openai.com"},
+    )
+    assert serve_capability(_req_ctx(addon, flow)) is Outcome.HALT
+    assert flow.response is not None
+    assert flow.response.status_code == 421
 
 
 def test_dashboard_paths_are_still_served_after_the_capability_step(addon: MitmproxyAddon) -> None:

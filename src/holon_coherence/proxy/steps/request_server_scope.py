@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from holon_coherence.host_local import LocalTarget, decode_declared_servers, normalize_host
+from holon_coherence.host_local import LocalTarget, decode_declared_servers
 from holon_coherence.local_server_cache_scope import server_scope_of
+from holon_coherence.proxy.forwarding_refusal import effective_request_authority
 from holon_coherence.proxy.local_server_selection import choose_local_server, read_server_name
 from holon_coherence.proxy.steps.base import Outcome, RequestContext
 from holon_coherence.proxy.steps.route_local_target import is_request_for_this_proxy
@@ -25,9 +26,10 @@ def _named_scope(request: Any, servers: Servers) -> str:
 
 
 def _intercepted_scope(request: Any, servers: Servers) -> str:
-    host = normalize_host(str(getattr(request, "host", "") or ""))
-    port = getattr(request, "port", None)
-    for target in (LocalTarget(host, port), LocalTarget(host)):
+    authority = effective_request_authority(request)
+    if authority is None:
+        return ""
+    for target in (authority, LocalTarget(authority.host)):
         if scope := _scope_of_target(target, servers):
             return scope
     return ""

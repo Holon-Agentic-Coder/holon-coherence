@@ -198,18 +198,21 @@ class TestEquivalenceClass:
 class TestRewriteDecision:
     TARGETS = decode_targets("localhost:8081,127.0.0.1:8081,[::1]:8081,192.168.2.13:8081")
 
-    # why: inside the container loopback is never where the agent's model server lives, so any loopback authority
-    # why: goes to the host
-    def test_loopback_is_rewritten_even_on_undeclared_ports(self) -> None:
+    def test_loopback_is_rewritten_only_on_declared_ports(self) -> None:
         for host in ("localhost", "127.0.0.1", "::1"):
             decision = decide_rewrite(host, 8081, self.TARGETS, GATEWAY)
             assert decision.should_rewrite
             assert decision.address == (GATEWAY, 8081)
             assert decision.reason == "loopback"
-        assert decide_rewrite("127.0.0.1", 3000, self.TARGETS, GATEWAY).should_rewrite
+        for undeclared_port in (3000, 11434):
+            decision = decide_rewrite("127.0.0.1", undeclared_port, self.TARGETS, GATEWAY)
+            assert not decision.should_rewrite
+            assert decision.reason == "not-allow-listed"
 
     def test_port_is_preserved(self) -> None:
-        assert decide_rewrite("localhost", 11434, self.TARGETS, GATEWAY).address == (GATEWAY, 11434)
+        targets = decode_targets("localhost:11434")
+        assert decide_rewrite("localhost", 11434, targets, GATEWAY).address == (GATEWAY, 11434)
+        assert decide_rewrite("localhost", 11434, self.TARGETS, GATEWAY).reason == "not-allow-listed"
 
     def test_allow_listed_host_ip_is_rewritten(self) -> None:
         decision = decide_rewrite("192.168.2.13", 8081, self.TARGETS, GATEWAY)
@@ -591,6 +594,22 @@ class TestDeclaredServers:
         assert decode_declared_servers(None) == ()
         assert decode_declared_servers("") == ()
         assert decode_declared_servers(";;") == ()
+
+    def test_this_machine_host_name_unifies_with_loopback_on_same_port(self) -> None:
+        own_host = (LocalTarget("devbox", 11434), LocalTarget(GATEWAY_HOSTNAME, 11434))
+        remote_host = (LocalTarget("lanbox", 11434),)
+        encoded = encode_declared_servers((OLLAMA, own_host, remote_host))
+        decoded = decode_declared_servers(encoded)
+        assert len(decoded) == 2
+        assert LocalTarget("localhost", 11434) in decoded[0]
+        assert LocalTarget("devbox", 11434) in decoded[0]
+        assert decoded[1] == remote_host
+
+        raw_grouped = "localhost:11434,127.0.0.1:11434;devbox:11434,host.docker.internal:11434;lanbox:11434;"
+        raw_decoded = decode_declared_servers(raw_grouped)
+        assert len(raw_decoded) == 2
+        assert LocalTarget("devbox", 11434) in raw_decoded[0]
+        assert raw_decoded[1] == remote_host
 
 
 class TestLegacyDeclaredServers:

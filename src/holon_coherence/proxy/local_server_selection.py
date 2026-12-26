@@ -6,6 +6,8 @@ from holon_coherence.host_local import LocalTarget
 from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, parse_server_name, server_name_prefix
 
 __all__ = [
+    "MALFORMED_NAME_STATUS",
+    "UNMATCHED_SERVER_STATUS",
     "LocalServerChoice",
     "ServerName",
     "choose_local_server",
