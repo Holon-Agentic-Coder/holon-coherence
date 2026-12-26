@@ -266,6 +266,17 @@ class TestRewriteDecision:
         assert decision.address is None
         assert decision.reason == "not-allow-listed"
 
+    def test_loopback_rewritten_when_port_declared_via_gateway_spelling(self) -> None:
+        targets = decode_targets(f"devbox:8081,{GATEWAY_HOSTNAME}:8081")
+        for host in ("localhost", "127.0.0.1", "::1"):
+            decision = decide_rewrite(host, 8081, targets, GATEWAY)
+            assert decision.should_rewrite
+            assert decision.address == (GATEWAY, 8081)
+            assert decision.reason == "loopback"
+        other_port = decide_rewrite("localhost", 9999, targets, GATEWAY)
+        assert other_port.address is None
+        assert other_port.reason == "not-allow-listed"
+
 
 class _FakeServer:
     def __init__(self, address: tuple[str, int] | None) -> None:
