@@ -5,12 +5,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from holon_coherence.host_addresses import (
-    is_local_ip,
-    parse_authority,
-    parse_ip_lenient,
-    syntactically_reaches_this_machine,
-)
+from holon_coherence.host_addresses import parse_authority, syntactically_reaches_this_machine
 from holon_coherence.host_local import LocalTarget, normalize_host
 from holon_coherence.local_server_groups import LOCAL_SERVER_PATH_PREFIX, targets_on_this_machine
 from holon_coherence.proxy.routing import _make_http_response
@@ -84,61 +79,20 @@ def _check_local_port(
     return None
 
 
-def _pin_server(server: Any, ip: str, port: int, sni_host: str | None = None) -> None:
-    if server is None:
-        return
-    if sni_host and hasattr(server, "sni") and not getattr(server, "sni", None):
-        server.sni = sni_host
-    server.address = (ip, port)
-
-
-def _resolve_and_guard(
-    addon: Any,
-    server: Any,
-    host_port: tuple[str, int],
-    policy: tuple[tuple[LocalTarget, ...], tuple[int, ...], tuple[str, ...]],
-) -> str | None:
-    host, port = host_port
-    targets, proxy_ports, host_addresses = policy
-    try:
-        raw_ips = addon._resolve_host(host, port)
-    except OSError:
-        raw_ips = ()
-    parsed_ips = [ip for raw in raw_ips if (ip := parse_ip_lenient(raw)) is not None]
-    if not parsed_ips:
-        msg = f"Connection to unresolvable host {host} blocked"
-        return _block_connect(server, msg, f"holon: BLOCKED connection to unresolvable host {host}:{port}")
-    local_ip = next((ip for ip in parsed_ips if is_local_ip(ip, host_addresses)), None)
-    if local_ip is not None:
-        if blocked := _check_local_port(server, host, port, targets, proxy_ports):
-            return blocked
-        _pin_server(server, str(local_ip), port)
-        return None
-    _pin_server(server, str(parsed_ips[0]), port, sni_host=host)
-    return None
-
-
 def guard_server_connect(
     addon: Any,
     data: Any,
     targets: tuple[LocalTarget, ...],
     proxy_ports: tuple[int, ...],
-    is_in_container: bool = False,
 ) -> str | None:
     server = getattr(data, "server", None)
     address = getattr(server, "address", None) if server is not None else None
     if not address:
         return None
     host, port = str(address[0]), int(address[1])
-    host_addresses = addon._host_addresses()
-    if syntactically_reaches_this_machine(host, host_addresses, addon._host_name_fn):
+    if syntactically_reaches_this_machine(host, addon._host_name_fn):
         return _check_local_port(server, host, port, targets, proxy_ports)
-    normalized = normalize_host(host)
-    if is_in_container and any(t.host == normalized and (t.port or 80) == port for t in targets):
-        return _check_local_port(server, host, port, targets, proxy_ports)
-    if parse_ip_lenient(host) is not None:
-        return None
-    return _resolve_and_guard(addon, server, (host, port), (targets, proxy_ports, host_addresses))
+    return None
 
 
 def _refuse_flow(flow: Any, message: str) -> bool:
@@ -164,8 +118,6 @@ def refuse_cloud_internal_path(ctx: RequestContext) -> bool:
 
 
 def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
-    host_addrs_fn = getattr(ctx.addon, "_host_addresses", None)
-    host_addrs = host_addrs_fn() if callable(host_addrs_fn) else ()
     host_name = getattr(ctx.addon, "_host_name_fn", None)
     proxy_ports = ctx.addon._proxy_own_ports()
     targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
@@ -175,7 +127,7 @@ def refuse_undeclared_loopback(ctx: RequestContext) -> bool:
         default_port = 443 if str(getattr(ctx.flow.request, "scheme", "") or "").lower() == "https" else 80
         hdr_port = target_port if hdr_host == target_host and target_port is not None else default_port
     for host, port in ((target_host, target_port), (hdr_host, hdr_port)):
-        if not host or not syntactically_reaches_this_machine(host, host_addrs, host_name):
+        if not host or not syntactically_reaches_this_machine(host, host_name):
             continue
         if port in proxy_ports or is_loopback_port_declared(port, targets):
             continue
@@ -190,7 +142,7 @@ def refuse_undeclared_local_connect(addon: Any, flow: Any) -> bool:
         return False
     host = normalize_host(str(getattr(request, "host", "") or ""))
     port = getattr(request, "port", None)
-    if not host or not syntactically_reaches_this_machine(host, addon._host_addresses(), addon._host_name_fn):
+    if not host or not syntactically_reaches_this_machine(host, addon._host_name_fn):
         return False
     targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
     if port not in addon._proxy_own_ports() and is_loopback_port_declared(port, targets):

@@ -422,17 +422,14 @@ class TestMitmproxyServerConnectHook:
         monkeypatch.setenv(HOST_LOCAL_ENV_VAR, self.ALLOW_LIST)
         monkeypatch.setattr("holon_coherence.proxy.addon.in_container", lambda: True)
         monkeypatch.setattr("holon_coherence.proxy.addon.resolve_gateway_address", lambda: GATEWAY)
-        for host, port, expected_host in (
-            ("api.anthropic.com", 443, "160.79.104.10"),
-            ("192.168.2.99", 8081, "192.168.2.99"),
-            ("169.254.169.254", 80, "169.254.169.254"),
+        for host, port in (
+            ("api.anthropic.com", 443),
+            ("192.168.2.99", 8081),
+            ("169.254.169.254", 80),
         ):
-            addon = self._addon()
-            addon._host_addresses_fn = lambda: ()
-            addon._resolve_host = lambda _h, _p: ("160.79.104.10",)
             data: Any = _FakeConnectData((host, port))
-            addon.server_connect(data)
-            assert data.server.address == (expected_host, port)
+            self._addon().server_connect(data)
+            assert data.server.address == (host, port)
             assert data.server.error is None
 
     def test_gateway_failure_warns_once(self, monkeypatch: pytest.MonkeyPatch) -> None:

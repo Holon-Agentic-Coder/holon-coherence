@@ -13,10 +13,8 @@ try:
 except ImportError:
     ctx = None  # type: ignore[assignment]
 
-from holon_coherence.host_addresses import resolve_host_addresses
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
-    detect_host_addresses,
     resolve_gateway_address,
     rewrite_connection,
 )
@@ -170,10 +168,7 @@ class MitmproxyAddon:
         self._gateway_ip: str | None = None
         self._warned_gateway = False
         self._base_wire_log_dir: str | None = None
-        self._resolve_host: Callable[[str, int], tuple[str, ...]] = resolve_host_addresses
-        self._host_addresses_fn: Callable[[], tuple[str, ...]] = detect_host_addresses
         self._host_name_fn: Callable[[], str] = socket.gethostname
-        self._cached_host_addresses: tuple[str, ...] | None = None
 
     def done(self) -> None:
         shutdown_wire_logs(wait=True, timeout=WIRE_LOG_SHUTDOWN_TIMEOUT_SEC)
@@ -232,13 +227,6 @@ class MitmproxyAddon:
                 "server to a non-loopback interface."
             )
 
-    def _host_addresses(self) -> tuple[str, ...]:
-        if self._host_addresses_fn is not detect_host_addresses:
-            return self._host_addresses_fn()
-        if self._cached_host_addresses is None:
-            self._cached_host_addresses = self._host_addresses_fn()
-        return self._cached_host_addresses
-
     def http_connect(self, flow: Any) -> None:
         if getattr(flow, "request", None) is None:
             return
@@ -247,12 +235,11 @@ class MitmproxyAddon:
     def server_connect(self, data: Any) -> None:
         targets = targets_on_this_machine(CoherenceSettings.from_env().host_local_hosts)
         proxy_ports = self._proxy_own_ports()
-        container_mode = in_container()
-        blocked = guard_server_connect(self, data, targets, proxy_ports, container_mode)
+        blocked = guard_server_connect(self, data, targets, proxy_ports)
         if blocked is not None:
             log_telemetry(blocked)
             return
-        if not container_mode or not targets:
+        if not in_container() or not targets:
             return
         server = getattr(data, "server", None)
         address = getattr(server, "address", None) if server is not None else None

@@ -96,11 +96,13 @@ def parse_ip_lenient(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address
     return parsed
 
 
-def is_local_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, host_addresses: tuple[str, ...] = ()) -> bool:
-    return ip.is_loopback or ip.is_unspecified or str(ip) in host_addresses
+def is_local_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return ip.is_loopback or ip.is_unspecified
 
 
-_LOCAL_MACHINE_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
+_LOCAL_MACHINE_NAMES = frozenset(
+    {"localhost", "ip6-localhost", "ip6-loopback", "host.docker.internal", "gateway.docker.internal"}
+)
 
 
 def own_host_names(host_name: Callable[[], str] | None = None) -> frozenset[str]:
@@ -111,9 +113,7 @@ def own_host_names(host_name: Callable[[], str] | None = None) -> frozenset[str]
     return frozenset({raw, short}) if short else frozenset({raw})
 
 
-def syntactically_reaches_this_machine(
-    host: str, host_addresses: tuple[str, ...] = (), host_name: Callable[[], str] | None = None
-) -> bool:
+def syntactically_reaches_this_machine(host: str, host_name: Callable[[], str] | None = None) -> bool:
     normalized = host.strip().strip("[]").split("%", 1)[0].rstrip(".").lower()
     if not normalized:
         return False
@@ -124,7 +124,7 @@ def syntactically_reaches_this_machine(
     ):
         return True
     parsed = parse_ip_lenient(normalized)
-    return parsed is not None and is_local_ip(parsed, host_addresses)
+    return parsed is not None and is_local_ip(parsed)
 
 
 _BRACKETED_AUTHORITY_RE = re.compile(r"^\[([^\]]+)\](?::([0-9]{1,5}))?$")
@@ -153,8 +153,3 @@ def parse_authority(raw: str) -> tuple[str, int | None]:
         if (port := _valid_port(tail)) is not None:
             return head.strip().strip("[]").split("%", 1)[0].rstrip(".").lower(), port
     return authority.strip().strip("[]").split("%", 1)[0].rstrip(".").lower(), default_port
-
-
-def resolve_host_addresses(host: str, port: int) -> tuple[str, ...]:
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return tuple(dict.fromkeys(str(info[4][0]).strip("[]").split("%", 1)[0] for info in infos))
