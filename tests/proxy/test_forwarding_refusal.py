@@ -286,6 +286,27 @@ def test_cloud_target_with_proxy_host_header_is_never_routed_to_local_server(
 
 
 @pytest.mark.parametrize(
+    ("target", "port", "host_header", "expected_local"),
+    [
+        ("203.0.113.10", 443, "api.anthropic.com", False),
+        ("api.anthropic.com", 443, "api.anthropic.com", False),
+        ("api.anthropic.com", 443, f"127.0.0.1:{PROXY_PORT}", False),
+        ("api.anthropic.com", 443, "localhost", False),
+        ("api.anthropic.com", 443, "host.docker.internal", False),
+        ("203.0.113.10", 443, "llm.internal.example", True),
+        ("127.0.0.1", DECLARED_LOOPBACK_PORT, f"127.0.0.1:{DECLARED_LOOPBACK_PORT}", True),
+        ("127.0.0.1", DECLARED_LOOPBACK_PORT, "api.anthropic.com", True),
+    ],
+)
+def test_host_header_decides_unless_only_it_names_this_machine(
+    monkeypatch: pytest.MonkeyPatch, target: str, port: int, host_header: str, expected_local: bool
+) -> None:
+    _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+    req = _Request(host=target, port=port, path="/v1/messages", headers={"Host": host_header})
+    assert is_local_target(SimpleNamespace(request=req, provider="anthropic")) is expected_local
+
+
+@pytest.mark.parametrize(
     ("method", "path"),
     [
         ("POST", f"//holon-local/127.0.0.1:{DECLARED_LOOPBACK_PORT}/v1/messages"),
@@ -595,7 +616,7 @@ def _build_tls_context(tmp_path: Path, dns_names: tuple[str, ...]) -> ssl.SSLCon
 
 
 class _FakeTlsUpstream:
-    def __init__(self, tls_ctx: ssl.SSLContext) -> None:
+    def __init__(self, tls_ctx: ssl.SSLContext | None) -> None:
         self._tls_ctx = tls_ctx
         self.connections = 0
         self.requests: list[dict[str, Any]] = []
@@ -977,5 +998,109 @@ def test_real_proxy_connect_undeclared_literal_local_spelling_sends_nothing_to_l
         finally:
             listener.close()
             await listener.wait_closed()
+
+    asyncio.run(_run())
+
+
+CLOUD_ADDRESS = "203.0.113.10"
+CLOUD_ADDRESS_CASES: dict[str, tuple[str, str, dict[str, Any]]] = {
+    "claude": (
+        "api.anthropic.com",
+        "/v1/messages",
+        {
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 1024,
+            "thinking": {"type": "enabled", "budget_tokens": 512},
+            "system": [{"type": "text", "text": "Be concise.", "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": "Hello cloud"}],
+        },
+    ),
+    "gemini": (
+        "generativelanguage.googleapis.com",
+        "/v1beta/models/gemini-2.5-pro:generateContent",
+        {"contents": [{"role": "user", "parts": [{"text": "Ping Gemini"}]}]},
+    ),
+}
+
+
+def _lead_cloud_address_to_upstream(monkeypatch: pytest.MonkeyPatch, cloud_port: int, upstream_port: int) -> list[Any]:
+    dialled: list[Any] = []
+    real_open_connection = asyncio.open_connection
+
+    async def _open_connection(host: Any = None, port: Any = None, **kwargs: Any) -> Any:
+        if host == "127.0.0.1":
+            return await real_open_connection(host, port, **kwargs)
+        dialled.append((host, port))
+        assert (host, port) == (CLOUD_ADDRESS, cloud_port)
+        return await real_open_connection("127.0.0.1", upstream_port, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", _open_connection)
+    return dialled
+
+
+async def _post_to_cloud_address(proxy_port: int, transport: str, cloud_host: str, path: str, body: bytes) -> int:
+    reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
+    try:
+        request_target = path
+        if transport == "connect":
+            writer.write(f"CONNECT {CLOUD_ADDRESS}:443 HTTP/1.1\r\nHost: {CLOUD_ADDRESS}:443\r\n\r\n".encode("ascii"))
+            await writer.drain()
+            connect_status, _ = await _read_http_response(reader)
+            assert connect_status == 200
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls_ctx.check_hostname = False
+            tls_ctx.verify_mode = ssl.CERT_NONE
+            await writer.start_tls(tls_ctx, server_hostname=cloud_host)
+        else:
+            request_target = f"http://{CLOUD_ADDRESS}{path}"
+        writer.write(
+            f"POST {request_target} HTTP/1.1\r\nHost: {cloud_host}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+            f"Connection: close\r\n\r\n".encode("ascii")
+            + body
+        )
+        await writer.drain()
+        status, _ = await _read_http_response(reader)
+        return status
+    finally:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+
+@pytest.mark.parametrize("provider", sorted(CLOUD_ADDRESS_CASES))
+@pytest.mark.parametrize("transport", ["connect", "plain"])
+def test_real_proxy_cloud_address_target_named_by_host_header_matches_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: str, provider: str
+) -> None:
+    cloud_host, path, payload = CLOUD_ADDRESS_CASES[provider]
+    body = json.dumps(payload).encode("utf-8")
+    cloud_port = 443 if transport == "connect" else 80
+
+    async def _run() -> None:
+        tls_ctx = _build_tls_context(tmp_path, (cloud_host,)) if transport == "connect" else None
+        results: dict[str, dict[str, Any]] = {}
+        for label, with_addon in (("baseline", False), ("addon", True)):
+            upstream = _FakeTlsUpstream(tls_ctx)
+            await upstream.start()
+            try:
+                _install_injected_dns(monkeypatch, {})
+                _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+                with monkeypatch.context() as redirect:
+                    dialled = _lead_cloud_address_to_upstream(redirect, cloud_port, upstream.port)
+                    async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as (
+                        proxy_port,
+                        _addon,
+                    ):
+                        assert await _post_to_cloud_address(proxy_port, transport, cloud_host, path, body) == 200
+                assert dialled == [(CLOUD_ADDRESS, cloud_port)]
+                assert len(upstream.requests) == 1
+                results[label] = upstream.requests[0]
+            finally:
+                await upstream.close()
+
+        assert results["addon"]["path"] == results["baseline"]["path"] == path
+        assert results["addon"]["headers"]["host"] == results["baseline"]["headers"]["host"] == cloud_host
+        assert json.loads(results["addon"]["body"]) == json.loads(results["baseline"]["body"]) == payload
 
     asyncio.run(_run())

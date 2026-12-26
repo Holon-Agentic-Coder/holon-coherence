@@ -9,6 +9,7 @@ try:
 except ImportError:
     http = None  # type: ignore[assignment]
 
+from holon_coherence.host_addresses import syntactically_reaches_this_machine
 from holon_coherence.host_local import (
     GATEWAY_HOSTNAME,
     LocalTarget,
@@ -50,9 +51,18 @@ def _make_http_response(flow: Any, status_code: int, content: bytes, headers: di
     return _SimpleResponse(status_code, content, headers)
 
 
+def _names_this_machine(host: str) -> bool:
+    return host.lower() in LOCAL_LOOPBACK_HOSTS or syntactically_reaches_this_machine(host)
+
+
 def _request_host(req: Any) -> str:
-    host = getattr(req, "host", "") or getattr(req, "pretty_host", "")
-    url = getattr(req, "url", "") or getattr(req, "pretty_url", "")
+    named = getattr(req, "pretty_host", "")
+    target = getattr(req, "host", "")
+    # why: a Host header that names this machine must not make a request aimed at another machine count as local
+    if named and target and _names_this_machine(named) and not _names_this_machine(target):
+        return target
+    host = named or target
+    url = getattr(req, "pretty_url", "")
     if not host and url:
         parsed = urlparse(url if "://" in url else f"https://{url}")
         host = parsed.hostname or ""

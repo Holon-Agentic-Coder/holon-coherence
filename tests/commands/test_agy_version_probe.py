@@ -60,6 +60,8 @@ EXPECTED_FAIL_CLOSED_ENV = {
     "AGY_DISABLE_AUTO_UPDATE": "1",
 }
 FIX_TEXT = "install or update agy to 1.6.4 or newer outside the local route"
+FAKE_PROBE_LIFETIME_SECONDS = 300
+OUTPUT_CLOSES_AFTER_KILL_SECONDS = 5.0
 
 
 class RecordedProbe:
@@ -187,25 +189,29 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
 ) -> None:
     parent_pid_file = tmp_path / "parent.pid"
     child_pid_file = tmp_path / "child.pid"
+    outlived_file = tmp_path / "outlived"
     if mode == "hanging":
         version_answer = (
             f'printf "%s\\n" "$$" > "{parent_pid_file}.tmp" && mv "{parent_pid_file}.tmp" "{parent_pid_file}"; '
-            "printf 'ready\\n'; exec sleep 300"
+            f"printf 'ready\\n'; exec sleep {FAKE_PROBE_LIFETIME_SECONDS}"
         )
     else:
         version_answer = (
             f'printf "%s\\n" "$$" > "{parent_pid_file}.tmp" && mv "{parent_pid_file}.tmp" "{parent_pid_file}"; '
-            f'sleep 300 & printf "%s\\n" "$!" > "{child_pid_file}.tmp"; '
+            f'(sleep {FAKE_PROBE_LIFETIME_SECONDS}; : > "{outlived_file}") & '
+            f'printf "%s\\n" "$!" > "{child_pid_file}.tmp"; '
             f'mv "{child_pid_file}.tmp" "{child_pid_file}"; printf "ready\\n"; wait'
         )
 
     real_popen = subprocess.Popen
     observed_pids: dict[str, int] = {}
+    started: list[subprocess.Popen[bytes]] = []
 
     class _TimeoutAfterReadyPopen:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             self._proc: Any = real_popen(*args, **kwargs)
             self._timed_out = False
+            started.append(self._proc)
 
         @property
         def pid(self) -> int:
@@ -230,7 +236,8 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
                     os.kill(child_pid, 0)
                     observed_pids["child"] = child_pid
                 raise subprocess.TimeoutExpired(self._proc.args, timeout)
-            return self._proc.communicate()
+            # why: a process that outlives the kill keeps the output open, so the deadline turns it into an error
+            return self._proc.communicate(timeout=OUTPUT_CLOSES_AFTER_KILL_SECONDS)
 
     monkeypatch.setattr(f"{PROBE_MODULE}.subprocess.Popen", _TimeoutAfterReadyPopen)
     try:
@@ -238,13 +245,17 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
         assert refusal is not None
         assert "gave no answer within" in refusal
         assert FIX_TEXT in refusal
+        (probe,) = started
+        assert probe.returncode == -signal.SIGKILL
+        assert not outlived_file.exists()
         parent_pid = observed_pids["parent"]
         expected_pids = (parent_pid, observed_pids["child"]) if mode == "hanging-child" else (parent_pid,)
         _assert_process_group_dead(parent_pid, expected_pids)
     finally:
-        if "parent" in observed_pids:
+        for probe in started:
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(observed_pids["parent"], signal.SIGKILL)
+                os.killpg(probe.pid, signal.SIGKILL)
+            probe.communicate()
 
 
 def test_missing_binary_is_refused(tmp_path: Path) -> None:
