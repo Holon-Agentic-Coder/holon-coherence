@@ -12,7 +12,11 @@ from typing import Any, NoReturn, cast
 import pytest
 
 from holon_coherence.command_errors import CommandExit
-from holon_coherence.commands.local_server_handshake import OLD_PROXY_REFUSAL, STARTED_OLD_PROXY_REFUSAL
+from holon_coherence.commands.local_server_handshake import (
+    OLD_PROXY_REFUSAL,
+    RECREATED_OLD_PROXY_REFUSAL,
+    STARTED_OLD_PROXY_REFUSAL,
+)
 from holon_coherence.commands.runner import handle_run
 from holon_coherence.commands.start import (
     ensure_proxy_running,
@@ -403,3 +407,19 @@ class TestOldProxyRefusalNamesAWorkingFix:
         with pytest.raises(CommandExit) as exc_info:
             ensure_proxy_running(port=8080, host_local_spec="localhost:11434")
         assert exc_info.value.message == OLD_PROXY_REFUSAL
+
+    def test_recreated_old_proxy_is_not_called_nothing_started(
+        self, host: _OldProxyOnThePort, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fake_recreate(self: ProxyLifecycle, recreate_if_mismatch: bool = True) -> bool:
+            self.last_action = "recreated"
+            return False
+
+        monkeypatch.setattr(ProxyLifecycle, "start", fake_recreate)
+        with pytest.raises(CommandExit) as exc_info:
+            ensure_proxy_running(port=8080, host_local_spec="localhost:11434")
+        message = exc_info.value.message or ""
+        assert message == RECREATED_OLD_PROXY_REFUSAL
+        assert "nothing was started" not in message
+        assert "recreated the running proxy container" in message
+        assert "nothing was sent" in message

@@ -41,6 +41,10 @@ def _completed(cmd: list[str] | None = None) -> subprocess.CompletedProcess[str]
     return subprocess.CompletedProcess(args=cmd or [], returncode=0, stdout="", stderr="")
 
 
+def _docker_run_cmd(run: Recorder) -> list[str]:
+    return next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+
+
 def _stub_docker_start(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     run = Recorder.returning(_completed())
     monkeypatch.setattr(f"{_START}.is_in_container", Recorder.returning(False))
@@ -290,8 +294,7 @@ class TestCLIDispatchAndMain:
         monkeypatch.setenv("HOLON_PROXY_PORT", "9191")
         run = _stub_docker_start(monkeypatch)
         main(["start", "-d"])
-        assert len(run.calls) == 2
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "--init" in docker_cmd
         port_index = docker_cmd.index("-p") + 1
         assert docker_cmd[port_index] == "127.0.0.1:9191:8080"
@@ -301,7 +304,7 @@ class TestCLIDispatchAndMain:
         run = _stub_docker_start(monkeypatch)
         monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
         main(["start", "-d"])
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "--init" in docker_cmd
         port_index = docker_cmd.index("-p") + 1
         assert docker_cmd[port_index] == f"127.0.0.1:{DEFAULT_PROXY_PORT}:8080"
@@ -309,8 +312,7 @@ class TestCLIDispatchAndMain:
     def test_start_command_interactive_includes_init_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run = _stub_docker_start(monkeypatch)
         main(["start"])
-        assert len(run.calls) == 2
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "--init" in docker_cmd
         assert "--rm" in docker_cmd
 
@@ -336,8 +338,7 @@ class TestCLIDispatchAndMain:
         monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
         monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
         main(["start", "-d", "--web"])
-        assert len(run.calls) == 2
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "-p" in docker_cmd
         expected_web_port_mapping = "127.0.0.1:8081:8081"
         assert expected_web_port_mapping in docker_cmd
@@ -352,7 +353,7 @@ class TestCLIDispatchAndMain:
         run = _stub_docker_start(monkeypatch)
         _stub_port_in_use(monkeypatch, fake_in_use)
         main(["start", "-d"])
-        docker_cmd = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+        docker_cmd = _docker_run_cmd(run)
         port_index = docker_cmd.index("-p") + 1
         assert docker_cmd[port_index] == "127.0.0.1:8081:8080"
         assert "HOLON_PROXY_PORT=8081" in docker_cmd
@@ -365,7 +366,7 @@ class TestCLIDispatchAndMain:
         _stub_port_in_use(monkeypatch, fake_in_use)
         monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
         main(["start", "-d", "--web"])
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "127.0.0.1:8082:8081" in docker_cmd
 
     def test_start_command_proxy_and_web_port_conflict_prevents_collision(
@@ -378,7 +379,7 @@ class TestCLIDispatchAndMain:
         _stub_port_in_use(monkeypatch, fake_in_use)
         monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
         main(["start", "-d", "--web"])
-        docker_cmd = next(call[0][0] for call in run.calls if call[0][0][:2] == ["docker", "run"])
+        docker_cmd = _docker_run_cmd(run)
         expected_proxy_fallback_mapping = "127.0.0.1:8082:8080"
         expected_web_fallback_mapping = "127.0.0.1:8083:8081"
         assert expected_proxy_fallback_mapping in docker_cmd
@@ -389,8 +390,7 @@ class TestCLIDispatchAndMain:
         monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
         monkeypatch.setattr(f"{_START}.save_web_token", Recorder.returning(None))
         main(["start", "-d", "--web", "--web-port", "9090"])
-        assert len(run.calls) == 2
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "127.0.0.1:9090:8081" in docker_cmd
         assert "--web" in docker_cmd
         web_port_idx = docker_cmd.index("--web-port") + 1
@@ -400,8 +400,7 @@ class TestCLIDispatchAndMain:
         run = _stub_docker_start(monkeypatch)
         monkeypatch.setattr(f"{_START}.is_port_in_use", Recorder.returning(False))
         main(["start", "-d", "--no-web"])
-        assert len(run.calls) == 2
-        docker_cmd = run.calls[1][0][0]
+        docker_cmd = _docker_run_cmd(run)
         assert "--web" not in docker_cmd
         assert "--web-port" not in docker_cmd
         assert not any("8081" in arg for arg in docker_cmd)

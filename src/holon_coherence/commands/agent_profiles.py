@@ -12,20 +12,43 @@ from holon_coherence.host_local import is_loopback_host
 
 class LocalLlmEnvApplier(Protocol):
     def __call__(
-        self, env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+        self,
+        env: dict[str, str],
+        port: int | tuple[str, int],
+        model: str | None,
+        holon_key: str | None,
+        server_path: str = "",
     ) -> None: ...
 
 
+def _split_proxy_target(target: int | tuple[str, int]) -> tuple[str, int]:
+    return target if isinstance(target, tuple) else ("127.0.0.1", target)
+
+
+def _format_proxy_host(proxy_host: str) -> str:
+    stripped = proxy_host.strip().strip("[]")
+    return f"[{stripped}]" if ":" in stripped else stripped
+
+
 def _apply_no_local_llm_env(
-    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+    env: dict[str, str],
+    port: int | tuple[str, int],
+    model: str | None,
+    holon_key: str | None,
+    server_path: str = "",
 ) -> None:
     pass
 
 
 def _apply_anthropic_env(
-    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+    env: dict[str, str],
+    port: int | tuple[str, int],
+    model: str | None,
+    holon_key: str | None,
+    server_path: str = "",
 ) -> None:
-    env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}{server_path}"
+    proxy_host, proxy_port = _split_proxy_target(port)
+    env["ANTHROPIC_BASE_URL"] = f"http://{_format_proxy_host(proxy_host)}:{proxy_port}{server_path}"
     env["ANTHROPIC_AUTH_TOKEN"] = holon_key or "sk-ant-local"
     env["ANTHROPIC_API_KEY"] = holon_key or "sk-ant-local"
     if model:
@@ -47,14 +70,20 @@ def loopback_gateway_diagnostic(gateway_url: str) -> str | None:
 
 
 def _apply_gemini_gateway_env(
-    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+    env: dict[str, str],
+    port: int | tuple[str, int],
+    model: str | None,
+    holon_key: str | None,
+    server_path: str = "",
 ) -> None:
+    proxy_host, proxy_port = _split_proxy_target(port)
     existing_gateway = env.get("AGY_GATEWAY_URL")
     if existing_gateway:
         diagnostic = loopback_gateway_diagnostic(existing_gateway)
         if diagnostic:
             print(f"⚠️  {diagnostic}", file=sys.stderr)
-    env["AGY_GATEWAY_URL"] = f"http://127.0.0.1.nip.io:{port}{server_path}"
+    gateway_host = "127.0.0.1.nip.io" if is_loopback_host(proxy_host) else _format_proxy_host(proxy_host)
+    env["AGY_GATEWAY_URL"] = f"http://{gateway_host}:{proxy_port}{server_path}"
     if model:
         env["AGY_MODEL"] = model
     env.setdefault("GEMINI_API_KEY", holon_key or "dummy-local-key")
@@ -62,9 +91,15 @@ def _apply_gemini_gateway_env(
 
 
 def _apply_openai_compatible_env(
-    env: dict[str, str], port: int, model: str | None, holon_key: str | None, server_path: str = ""
+    env: dict[str, str],
+    port: int | tuple[str, int],
+    model: str | None,
+    holon_key: str | None,
+    server_path: str = "",
 ) -> None:
-    env["OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}{server_path}/v1"
+    proxy_host, proxy_port = _split_proxy_target(port)
+    env["OPENAI_BASE_URL"] = f"http://{_format_proxy_host(proxy_host)}:{proxy_port}{server_path}/v1"
+    env["OPENAI_API_KEY"] = holon_key or "sk-local"
     if model:
         env["OPENAI_MODEL"] = model
 

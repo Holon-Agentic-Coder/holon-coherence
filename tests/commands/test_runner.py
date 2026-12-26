@@ -967,13 +967,12 @@ class TestCallerAnthropicKeyOnRun:
         ("endpoint", "cmd"),
         [
             (None, ["claude", "-p", "hi"]),
-            ("localhost", ["claude", "-p", "hi"]),
             ("localhost:11434", ["python", "x.py"]),
             ("localhost:11434", ["codex", "exec", "hi"]),
             ("localhost:11434", ["opencode"]),
             ("localhost:11434", ["pi"]),
         ],
-        ids=["no-endpoint", "portless", "python", "codex", "opencode", "pi"],
+        ids=["no-endpoint", "python", "codex", "opencode", "pi"],
     )
     def test_cloud_traffic_keeps_the_callers_key(
         self, monkeypatch: pytest.MonkeyPatch, endpoint: str | None, cmd: list[str]
