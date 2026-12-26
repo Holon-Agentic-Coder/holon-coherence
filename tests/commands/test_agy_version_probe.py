@@ -175,6 +175,9 @@ def _assert_process_group_dead(pgid: int, pids: tuple[int, ...]) -> None:
             os.killpg(pgid, 0)
         except ProcessLookupError:
             break
+        except PermissionError:
+            # why: macOS answers EPERM while the group holds only zombies that still await reaping
+            pass
         select.select([], [], [], 0.01)
     with pytest.raises(ProcessLookupError):
         os.killpg(pgid, 0)

@@ -7,7 +7,7 @@ import importlib
 import json
 import socket
 import ssl
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -65,10 +65,7 @@ class _Request:
         host_part = f"[{self.host}]" if ":" in self.host else self.host
         return f"{self.scheme}://{host_part}:{self.port}{self.path}"
 
-    @property
-    def pretty_url(self) -> str:
-        host_part = f"[{self.host}]" if ":" in self.host else self.host
-        return f"{self.scheme}://{host_part}:{self.port}{self.path}"
+    pretty_url = url
 
     def get_text(self) -> str:
         return self.text
@@ -671,7 +668,7 @@ def _install_injected_dns(
 ) -> dict[str, int]:
     counts: dict[str, int] = {}
 
-    def _resolve_entries(host: Any, port: Any) -> list[tuple[Any, ...]]:
+    def _resolve_entries(host: Any, port: Any, *_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
         host_str = host.decode("ascii") if isinstance(host, bytes) else str(host)
         if host_str in ("127.0.0.1", "::1", "localhost"):
             port_num = int(port or 0)
@@ -686,20 +683,11 @@ def _install_injected_dns(
             for ip, dst_port in records[host_str]
         ]
 
-    async def _fake_loop_getaddrinfo(
-        self: asyncio.AbstractEventLoop,
-        host: Any,
-        port: Any,
-        *_args: Any,
-        **_kwargs: Any,
-    ) -> list[tuple[Any, ...]]:
-        return _resolve_entries(host, port)
-
-    def _fake_socket_getaddrinfo(host: Any, port: Any, *_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
+    async def _fake_loop_getaddrinfo(_loop: Any, host: Any, port: Any, *_args: Any, **_kwargs: Any) -> Any:
         return _resolve_entries(host, port)
 
     monkeypatch.setattr(asyncio.AbstractEventLoop, "getaddrinfo", _fake_loop_getaddrinfo)
-    monkeypatch.setattr(socket, "getaddrinfo", _fake_socket_getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", _resolve_entries)
     return counts
 
 
@@ -710,7 +698,7 @@ async def _running_real_proxy(
     *,
     with_addon: bool,
     tag: str,
-) -> AsyncGenerator[tuple[int, MitmproxyAddon | None]]:
+) -> AsyncGenerator[int]:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("ENABLE_WIRE_LOGGING", raising=False)
     monkeypatch.delenv("HOLON_PASSIVE_MONITORING", raising=False)
@@ -728,7 +716,6 @@ async def _running_real_proxy(
         with_termlog=False,
         with_dumper=False,
     )
-    addon_obj: MitmproxyAddon | None = None
     if with_addon:
         addon_obj = MitmproxyAddon(cache_dir=str(tmp_path / f"cache-{tag}"), wire_log_dir=str(tmp_path / f"wire-{tag}"))
         addon_obj._host_name_fn = lambda: "devbox.local"
@@ -745,7 +732,7 @@ async def _running_real_proxy(
             await asyncio.sleep(0.01)
         assert proxy_port > 0
         monkeypatch.setenv("HOLON_PROXY_PORT", str(proxy_port))
-        yield proxy_port, addon_obj
+        yield proxy_port
     finally:
         master.shutdown()
         with contextlib.suppress(asyncio.CancelledError):
@@ -770,30 +757,36 @@ async def _read_http_response(reader: asyncio.StreamReader) -> tuple[int, bytes]
     return status, body
 
 
-async def _connect_and_post_https(
+Exchange = tuple[int, list[tuple[int, bytes]]]
+
+
+async def _post_through_proxy(
     proxy_port: int,
-    target_host: str,
-    target_port: int,
+    authority: str,
     requests_spec: list[tuple[str, bytes]],
-) -> tuple[int, list[tuple[int, bytes]]]:
+    *,
+    named_host: str | None = None,
+    connect: bool = True,
+) -> Exchange:
     reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
     try:
-        writer.write(
-            f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n".encode("ascii")
-        )
-        await writer.drain()
-        connect_status, connect_body = await _read_http_response(reader)
-        if connect_status != 200:
-            return connect_status, [(connect_status, connect_body)]
-        tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        tls_ctx.check_hostname = False
-        tls_ctx.verify_mode = ssl.CERT_NONE
-        await writer.start_tls(tls_ctx, server_hostname=target_host)
+        connect_status = 200
+        if connect:
+            writer.write(f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode("ascii"))
+            await writer.drain()
+            connect_status, connect_body = await _read_http_response(reader)
+            if connect_status != 200:
+                return connect_status, [(connect_status, connect_body)]
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls_ctx.check_hostname = False
+            tls_ctx.verify_mode = ssl.CERT_NONE
+            await writer.start_tls(tls_ctx, server_hostname=named_host or authority.rsplit(":", 1)[0])
+        origin = "" if connect else f"http://{authority}"
         responses: list[tuple[int, bytes]] = []
         for idx, (path, body) in enumerate(requests_spec):
             conn_hdr = "close" if idx == len(requests_spec) - 1 else "keep-alive"
             writer.write(
-                f"POST {path} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n"
+                f"POST {origin}{path} HTTP/1.1\r\nHost: {named_host or authority}\r\n"
                 f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
                 f"Connection: {conn_hdr}\r\n\r\n".encode("ascii")
                 + body
@@ -813,193 +806,36 @@ def _reserve_closed_loopback_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def test_real_proxy_connect_cloud_anthropic_thinking_and_cache_control_matches_main(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def _run() -> None:
-        tls_ctx = _build_tls_context(tmp_path, ("api.anthropic.com",))
-        payload = json.dumps(
-            {
-                "model": "claude-sonnet-4-5",
-                "max_tokens": 1024,
-                "thinking": {"type": "enabled", "budget_tokens": 512},
-                "system": [{"type": "text", "text": "Be concise.", "cache_control": {"type": "ephemeral"}}],
-                "messages": [{"role": "user", "content": "Hello cloud"}],
-            }
-        ).encode("utf-8")
+def _post_through_baseline_and_addon(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post: Callable[[int, _FakeTlsUpstream], Awaitable[Exchange]],
+    *,
+    tls_name: str | None,
+    resolved_name: str | None = None,
+) -> dict[str, tuple[_FakeTlsUpstream, dict[str, int]]]:
+    tls_ctx = _build_tls_context(tmp_path, (tls_name,)) if tls_name else None
 
-        results: dict[str, dict[str, Any]] = {}
+    async def _run() -> dict[str, tuple[_FakeTlsUpstream, dict[str, int]]]:
+        seen: dict[str, tuple[_FakeTlsUpstream, dict[str, int]]] = {}
         for label, with_addon in (("baseline", False), ("addon", True)):
             upstream = _FakeTlsUpstream(tls_ctx)
             await upstream.start()
             try:
-                _install_injected_dns(monkeypatch, {"api.anthropic.com": [("127.0.0.1", upstream.port)]})
+                records = {resolved_name: [("127.0.0.1", upstream.port)]} if resolved_name else {}
+                lookups = _install_injected_dns(monkeypatch, records)
                 _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-                async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as (
-                    proxy_port,
-                    _addon,
-                ):
-                    connect_status, responses = await _connect_and_post_https(
-                        proxy_port, "api.anthropic.com", upstream.port, [("/v1/messages", payload)]
-                    )
+                async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as proxy_port:
+                    connect_status, responses = await post(proxy_port, upstream)
                     assert connect_status == 200
-                    assert responses[0][0] == 200
-                assert len(upstream.requests) == 1
-                results[label] = upstream.requests[0]
+                    assert [status for status, _ in responses] == [200] * len(responses)
+                assert len(upstream.requests) == len(responses)
+                seen[label] = (upstream, lookups)
             finally:
                 await upstream.close()
+        return seen
 
-        assert results["addon"]["path"] == results["baseline"]["path"] == "/v1/messages"
-        assert results["addon"]["headers"]["host"].split(":", 1)[0] == "api.anthropic.com"
-        assert json.loads(results["addon"]["body"]) == json.loads(results["baseline"]["body"])
-        assert json.loads(results["addon"]["body"])["thinking"] == {"type": "enabled", "budget_tokens": 512}
-        assert json.loads(results["addon"]["body"])["system"][0]["cache_control"] == {"type": "ephemeral"}
-
-    asyncio.run(_run())
-
-
-def test_real_proxy_connect_gemini_keeps_host_path_and_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _run() -> None:
-        host = "generativelanguage.googleapis.com"
-        path = "/v1beta/models/gemini-2.5-pro:generateContent"
-        tls_ctx = _build_tls_context(tmp_path, (host,))
-        payload = json.dumps({"contents": [{"role": "user", "parts": [{"text": "Ping Gemini"}]}]}).encode("utf-8")
-
-        results: dict[str, dict[str, Any]] = {}
-        for label, with_addon in (("baseline", False), ("addon", True)):
-            upstream = _FakeTlsUpstream(tls_ctx)
-            await upstream.start()
-            try:
-                _install_injected_dns(monkeypatch, {host: [("127.0.0.1", upstream.port)]})
-                _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-                async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as (
-                    proxy_port,
-                    _addon,
-                ):
-                    connect_status, responses = await _connect_and_post_https(
-                        proxy_port, host, upstream.port, [(path, payload)]
-                    )
-                    assert connect_status == 200
-                    assert responses[0][0] == 200
-                assert len(upstream.requests) == 1
-                results[label] = upstream.requests[0]
-            finally:
-                await upstream.close()
-
-        assert results["addon"]["path"] == results["baseline"]["path"] == path
-        assert results["addon"]["headers"]["host"].split(":", 1)[0] == host
-        assert json.loads(results["addon"]["body"]) == json.loads(results["baseline"]["body"])
-
-    asyncio.run(_run())
-
-
-def test_real_proxy_connect_dead_first_address_falls_back_to_second_address(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def _run() -> None:
-        host = "cloud-failover.example"
-        tls_ctx = _build_tls_context(tmp_path, (host,))
-        upstream = _FakeTlsUpstream(tls_ctx)
-        await upstream.start()
-        try:
-            dead_port = _reserve_closed_loopback_port()
-            _install_injected_dns(
-                monkeypatch,
-                {host: [("127.0.0.1", dead_port), ("127.0.0.1", upstream.port)]},
-            )
-            _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-            async with _running_real_proxy(tmp_path, monkeypatch, with_addon=True, tag="failover") as (
-                proxy_port,
-                _addon,
-            ):
-                connect_status, responses = await _connect_and_post_https(
-                    proxy_port, host, upstream.port, [("/v1/messages", b'{"model":"m","messages":[]}')]
-                )
-                assert connect_status == 200
-                assert responses[0][0] == 200
-            assert upstream.connections == 1
-            assert len(upstream.requests) == 1
-        finally:
-            await upstream.close()
-
-    asyncio.run(_run())
-
-
-def test_real_proxy_connect_three_requests_match_main_lookup_and_connection_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def _run() -> None:
-        host = "api.anthropic.com"
-        tls_ctx = _build_tls_context(tmp_path, (host,))
-        requests_spec = [
-            (
-                "/v1/messages",
-                json.dumps({"model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": f"q-{i}"}]}).encode(
-                    "utf-8"
-                ),
-            )
-            for i in range(3)
-        ]
-
-        counts: dict[str, tuple[int, int]] = {}
-        for label, with_addon in (("baseline", False), ("addon", True)):
-            upstream = _FakeTlsUpstream(tls_ctx)
-            await upstream.start()
-            try:
-                dns_counts = _install_injected_dns(monkeypatch, {host: [("127.0.0.1", upstream.port)]})
-                _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-                async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as (
-                    proxy_port,
-                    _addon,
-                ):
-                    connect_status, responses = await _connect_and_post_https(
-                        proxy_port, host, upstream.port, requests_spec
-                    )
-                    assert connect_status == 200
-                    assert [status for status, _ in responses] == [200, 200, 200]
-                assert len(upstream.requests) == 3
-                counts[label] = (dns_counts.get(host, 0), upstream.connections)
-            finally:
-                await upstream.close()
-
-        assert counts["addon"] == counts["baseline"]
-        assert counts["addon"][0] >= 1
-        assert counts["addon"][1] == 1
-
-    asyncio.run(_run())
-
-
-def test_real_proxy_connect_undeclared_literal_local_spelling_sends_nothing_to_listener(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def _run() -> None:
-        accepted = 0
-
-        async def _on_accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            nonlocal accepted
-            accepted += 1
-            writer.close()
-            with contextlib.suppress(OSError):
-                await writer.wait_closed()
-
-        listener = await asyncio.start_server(_on_accept, "127.0.0.1", 0)
-        undeclared_port = int(listener.sockets[0].getsockname()[1])
-        try:
-            _install_injected_dns(monkeypatch, {})
-            _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-            async with _running_real_proxy(tmp_path, monkeypatch, with_addon=True, tag="refuse") as (
-                proxy_port,
-                _addon,
-            ):
-                for spelling in ("127.1", "2130706433", "host.docker.internal", "gateway.docker.internal"):
-                    connect_status, _ = await _connect_and_post_https(proxy_port, spelling, undeclared_port, [])
-                    assert connect_status == 403
-            assert accepted == 0
-        finally:
-            listener.close()
-            await listener.wait_closed()
-
-    asyncio.run(_run())
+    return asyncio.run(_run())
 
 
 CLOUD_ADDRESS = "203.0.113.10"
@@ -1023,6 +859,95 @@ CLOUD_ADDRESS_CASES: dict[str, tuple[str, str, dict[str, Any]]] = {
 }
 
 
+@pytest.mark.parametrize("provider", sorted(CLOUD_ADDRESS_CASES))
+def test_real_proxy_connect_cloud_request_keeps_host_path_and_body_as_on_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    host, path, payload = CLOUD_ADDRESS_CASES[provider]
+    body = json.dumps(payload).encode("utf-8")
+    seen = _post_through_baseline_and_addon(
+        tmp_path,
+        monkeypatch,
+        lambda proxy_port, upstream: _post_through_proxy(proxy_port, f"{host}:{upstream.port}", [(path, body)]),
+        tls_name=host,
+        resolved_name=host,
+    )
+    baseline, with_addon = (seen[label][0].requests[0] for label in ("baseline", "addon"))
+    assert with_addon["path"] == baseline["path"] == path
+    assert with_addon["headers"]["host"].split(":", 1)[0] == host
+    assert json.loads(with_addon["body"]) == json.loads(baseline["body"]) == payload
+
+
+def test_real_proxy_connect_dead_first_address_falls_back_to_second_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = "cloud-failover.example"
+
+    async def _post(proxy_port: int, upstream: _FakeTlsUpstream) -> Exchange:
+        addresses = [("127.0.0.1", _reserve_closed_loopback_port()), ("127.0.0.1", upstream.port)]
+        _install_injected_dns(monkeypatch, {host: addresses})
+        return await _post_through_proxy(
+            proxy_port, f"{host}:{upstream.port}", [("/v1/messages", b'{"model":"m","messages":[]}')]
+        )
+
+    seen = _post_through_baseline_and_addon(tmp_path, monkeypatch, _post, tls_name=host)
+    assert seen["addon"][0].connections == seen["baseline"][0].connections == 1
+
+
+def test_real_proxy_connect_three_requests_match_main_lookup_and_connection_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = "api.anthropic.com"
+    requests_spec = [
+        (
+            "/v1/messages",
+            json.dumps({"model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": f"q-{i}"}]}).encode(),
+        )
+        for i in range(3)
+    ]
+    seen = _post_through_baseline_and_addon(
+        tmp_path,
+        monkeypatch,
+        lambda proxy_port, upstream: _post_through_proxy(proxy_port, f"{host}:{upstream.port}", requests_spec),
+        tls_name=host,
+        resolved_name=host,
+    )
+    counts = {label: (lookups.get(host, 0), upstream.connections) for label, (upstream, lookups) in seen.items()}
+    assert counts["addon"] == counts["baseline"]
+    assert counts["addon"][0] >= 1
+    assert counts["addon"][1] == 1
+
+
+def test_real_proxy_connect_undeclared_literal_local_spelling_sends_nothing_to_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _run() -> None:
+        accepted = 0
+
+        async def _on_accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal accepted
+            accepted += 1
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
+
+        listener = await asyncio.start_server(_on_accept, "127.0.0.1", 0)
+        undeclared_port = int(listener.sockets[0].getsockname()[1])
+        try:
+            _install_injected_dns(monkeypatch, {})
+            _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
+            async with _running_real_proxy(tmp_path, monkeypatch, with_addon=True, tag="refuse") as proxy_port:
+                for spelling in ("127.1", "2130706433", "host.docker.internal", "gateway.docker.internal"):
+                    connect_status, _ = await _post_through_proxy(proxy_port, f"{spelling}:{undeclared_port}", [])
+                    assert connect_status == 403
+            assert accepted == 0
+        finally:
+            listener.close()
+            await listener.wait_closed()
+
+    asyncio.run(_run())
+
+
 def _lead_cloud_address_to_upstream(monkeypatch: pytest.MonkeyPatch, cloud_port: int, upstream_port: int) -> list[Any]:
     dialled: list[Any] = []
     real_open_connection = asyncio.open_connection
@@ -1038,36 +963,6 @@ def _lead_cloud_address_to_upstream(monkeypatch: pytest.MonkeyPatch, cloud_port:
     return dialled
 
 
-async def _post_to_cloud_address(proxy_port: int, transport: str, cloud_host: str, path: str, body: bytes) -> int:
-    reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
-    try:
-        request_target = path
-        if transport == "connect":
-            writer.write(f"CONNECT {CLOUD_ADDRESS}:443 HTTP/1.1\r\nHost: {CLOUD_ADDRESS}:443\r\n\r\n".encode("ascii"))
-            await writer.drain()
-            connect_status, _ = await _read_http_response(reader)
-            assert connect_status == 200
-            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            tls_ctx.check_hostname = False
-            tls_ctx.verify_mode = ssl.CERT_NONE
-            await writer.start_tls(tls_ctx, server_hostname=cloud_host)
-        else:
-            request_target = f"http://{CLOUD_ADDRESS}{path}"
-        writer.write(
-            f"POST {request_target} HTTP/1.1\r\nHost: {cloud_host}\r\n"
-            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
-            f"Connection: close\r\n\r\n".encode("ascii")
-            + body
-        )
-        await writer.drain()
-        status, _ = await _read_http_response(reader)
-        return status
-    finally:
-        writer.close()
-        with contextlib.suppress(OSError):
-            await writer.wait_closed()
-
-
 @pytest.mark.parametrize("provider", sorted(CLOUD_ADDRESS_CASES))
 @pytest.mark.parametrize("transport", ["connect", "plain"])
 def test_real_proxy_cloud_address_target_named_by_host_header_matches_main(
@@ -1075,32 +970,20 @@ def test_real_proxy_cloud_address_target_named_by_host_header_matches_main(
 ) -> None:
     cloud_host, path, payload = CLOUD_ADDRESS_CASES[provider]
     body = json.dumps(payload).encode("utf-8")
-    cloud_port = 443 if transport == "connect" else 80
+    connect = transport == "connect"
+    cloud_port = 443 if connect else 80
 
-    async def _run() -> None:
-        tls_ctx = _build_tls_context(tmp_path, (cloud_host,)) if transport == "connect" else None
-        results: dict[str, dict[str, Any]] = {}
-        for label, with_addon in (("baseline", False), ("addon", True)):
-            upstream = _FakeTlsUpstream(tls_ctx)
-            await upstream.start()
-            try:
-                _install_injected_dns(monkeypatch, {})
-                _declare_loopback(monkeypatch, DECLARED_LOOPBACK_PORT)
-                with monkeypatch.context() as redirect:
-                    dialled = _lead_cloud_address_to_upstream(redirect, cloud_port, upstream.port)
-                    async with _running_real_proxy(tmp_path, monkeypatch, with_addon=with_addon, tag=label) as (
-                        proxy_port,
-                        _addon,
-                    ):
-                        assert await _post_to_cloud_address(proxy_port, transport, cloud_host, path, body) == 200
-                assert dialled == [(CLOUD_ADDRESS, cloud_port)]
-                assert len(upstream.requests) == 1
-                results[label] = upstream.requests[0]
-            finally:
-                await upstream.close()
+    async def _post(proxy_port: int, upstream: _FakeTlsUpstream) -> Exchange:
+        with monkeypatch.context() as redirect:
+            dialled = _lead_cloud_address_to_upstream(redirect, cloud_port, upstream.port)
+            exchange = await _post_through_proxy(
+                proxy_port, f"{CLOUD_ADDRESS}:{cloud_port}", [(path, body)], named_host=cloud_host, connect=connect
+            )
+        assert dialled == [(CLOUD_ADDRESS, cloud_port)]
+        return exchange
 
-        assert results["addon"]["path"] == results["baseline"]["path"] == path
-        assert results["addon"]["headers"]["host"] == results["baseline"]["headers"]["host"] == cloud_host
-        assert json.loads(results["addon"]["body"]) == json.loads(results["baseline"]["body"]) == payload
-
-    asyncio.run(_run())
+    seen = _post_through_baseline_and_addon(tmp_path, monkeypatch, _post, tls_name=cloud_host if connect else None)
+    baseline, with_addon = (seen[label][0].requests[0] for label in ("baseline", "addon"))
+    assert with_addon["path"] == baseline["path"] == path
+    assert with_addon["headers"]["host"] == baseline["headers"]["host"] == cloud_host
+    assert json.loads(with_addon["body"]) == json.loads(baseline["body"]) == payload
