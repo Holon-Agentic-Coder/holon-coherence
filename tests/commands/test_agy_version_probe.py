@@ -204,7 +204,7 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
 
     class _TimeoutAfterReadyPopen:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            self._proc = real_popen(*args, **kwargs)
+            self._proc: Any = real_popen(*args, **kwargs)
             self._timed_out = False
 
         @property
