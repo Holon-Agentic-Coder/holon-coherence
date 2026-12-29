@@ -20,6 +20,9 @@ RUN mkdir -p /home/mitmproxy/.holon/cache /tmp/wire_logs && \
 ENV HOME=/home/mitmproxy
 ENV WIRE_LOG_DIR=/tmp/wire_logs
 
+ARG SOURCE_COMMIT=unknown
+LABEL org.holon.source-commit="${SOURCE_COMMIT}"
+
 USER mitmproxy
 WORKDIR /home/mitmproxy
 

@@ -6,6 +6,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
 DOCKERIGNORE_PATH = REPO_ROOT / ".dockerignore"
+DOCKER_BAKE_PATH = REPO_ROOT / "docker-bake.hcl"
 
 EXPECTED_BASE_IMAGE = (
     "mitmproxy/mitmproxy:12.2.3@sha256:00b77b5d8804c8ad18cb6caefbf9d5849e895e8986c5ce011f4ae30f4385962f"
@@ -130,3 +131,28 @@ def test_dockerignore_excludes_non_runtime_trees_and_keeps_readme() -> None:
 
     for required_runtime_path in ("pyproject.toml", "uv.lock", "src", "src/"):
         assert required_runtime_path not in lines
+
+
+def test_dockerfile_carries_source_commit_label() -> None:
+    lines = _unfold_dockerfile_lines(_read_dockerfile())
+
+    assert "ARG SOURCE_COMMIT=unknown" in lines
+    assert 'LABEL org.holon.source-commit="${SOURCE_COMMIT}"' in lines
+
+    env_indices = [i for i, line in enumerate(lines) if line.startswith("ENV ")]
+    user_index = lines.index("USER mitmproxy")
+    arg_index = lines.index("ARG SOURCE_COMMIT=unknown")
+    label_index = lines.index('LABEL org.holon.source-commit="${SOURCE_COMMIT}"')
+    assert max(env_indices) < arg_index < label_index < user_index
+
+
+def test_docker_bake_hcl_wires_source_commit_arg_and_label() -> None:
+    text = DOCKER_BAKE_PATH.read_text(encoding="utf-8")
+    collapsed = re.sub(r"\s+", " ", text)
+
+    assert re.search(r'variable\s+"SOURCE_COMMIT"\s*\{', collapsed)
+    assert re.search(r"args\s*=\s*\{\s*SOURCE_COMMIT\s*=\s*SOURCE_COMMIT\s*\}", collapsed)
+    assert re.search(
+        r'labels\s*=\s*\{\s*"org\.holon\.source-commit"\s*=\s*SOURCE_COMMIT\s*\}',
+        collapsed,
+    )
