@@ -200,14 +200,6 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
         def returncode(self) -> int | None:
             return self._proc.returncode
 
-        @property
-        def stdout(self) -> Any:
-            return self._proc.stdout
-
-        @property
-        def stderr(self) -> Any:
-            return self._proc.stderr
-
         def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
             if timeout is not None and not self._timed_out:
                 self._timed_out = True
