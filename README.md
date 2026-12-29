@@ -327,8 +327,9 @@ When `--local-llm-base` (or `--local-llm-endpoint`) and `--model` are supplied:
       `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, in upper and lower case, point at a loopback port on which nothing
       listens (a socket the runner holds bound, without listening, for the whole run); `NO_PROXY` and `no_proxy` hold
       only `localhost,127.0.0.1,::1`; and no `AGY_` variable is passed except the four gateway values and the auto
-      update switch, so `AGY_LLM_GATEWAY_PROXY_URL` and any shared server switch are absent. Login, update, telemetry
-      and commands typed in an interactive session therefore cannot reach an address outside the machine.
+      update switch, so `AGY_LLM_GATEWAY_PROXY_URL` and any shared server switch are absent. This isolation rests on
+      the proxy variables alone: the runner applies no operating system block and no firewall. A process that ignores
+      the proxy environment, or that connects without using it, is therefore not blocked by the runner.
     - **Keys**: `HOLON_AGENT_KEY` is not passed as `GEMINI_API_KEY` or `AGY_USER_TOKEN` on the local route, and
       `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AGY_USER_TOKEN` and `HOLON_AGENT_KEY` are removed from the `agy` process.
       Without a local endpoint the key mapping is unchanged.
