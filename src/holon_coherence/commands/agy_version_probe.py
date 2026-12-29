@@ -18,9 +18,10 @@ PROXY_VARIABLES: tuple[str, ...] = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "h
 NO_PROXY_VARIABLES: tuple[str, ...] = ("NO_PROXY", "no_proxy")
 LOOPBACK_NO_PROXY = "localhost,127.0.0.1,::1"
 AGY_VERSION_PROBE_TIMEOUT_SECONDS = 5.0
+_PROBE_DRAIN_TIMEOUT_SECONDS = 1.0
 QUOTED_OUTPUT_LIMIT = 80
 
-_VERSION_PATTERN = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+_VERSION_PATTERN = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
 _REPLACED_VARIABLES = frozenset(name.upper() for name in (*PROXY_VARIABLES, *NO_PROXY_VARIABLES, *AGY_KEY_VARIABLES))
 _VERSION_FIX = (
     f"install or update agy to {OLDEST_PROVEN_AGY_VERSION_TEXT} or newer outside the local route, then check that "
@@ -71,7 +72,9 @@ def _quoted_output(raw: bytes) -> str:
 def _kill_probe_group(probe: subprocess.Popen[bytes]) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(probe.pid, signal.SIGKILL)
-    probe.communicate()
+    # why: a setsid-escaped child can hold the output pipes open, so the post-kill drain stays bounded
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        probe.communicate(timeout=_PROBE_DRAIN_TIMEOUT_SECONDS)
 
 
 def agy_version_refusal(binary_path: str, base_env: Mapping[str, str], closed_port: int) -> str | None:

@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import signal
 import socket
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 
 from holon_coherence.commands.agy_version_probe import (
+    AGY_VERSION_PROBE_TIMEOUT_SECONDS,
     LOOPBACK_NO_PROXY,
     agy_fail_closed_env,
     agy_version_refusal,
@@ -221,6 +224,39 @@ def test_hanging_probe_is_killed_with_its_process_group_and_refused(
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(probe.pid, signal.SIGKILL)
             probe.communicate()
+
+
+def test_thousands_digit_version_is_refused_not_traceback(tmp_path: Path) -> None:
+    enormous = "9" * 5000
+    assert parse_agy_version(f"{enormous}.0.0") is None
+    refusal = probe_with_answer(tmp_path, f"printf '%s\\n' '{enormous}.0.0'")
+    assert refusal is not None
+    assert "instead of one version" in refusal
+    assert FIX_TEXT in refusal
+
+
+def test_probe_child_leaving_process_group_does_not_delay_refusal(tmp_path: Path) -> None:
+    python = shutil.which("python3")
+    assert python is not None
+    child_pid_file = tmp_path / "setsid-child-pid"
+    version_answer = (
+        f"{python} -c 'import os,time; os.setsid(); "
+        f'open("{child_pid_file}","w").write(str(os.getpid())); time.sleep(300)\' &'
+    )
+    binary = install_fake_agy(tmp_path, version_answer=version_answer)
+    base_env = {"PATH": f"{Path(python).parent}:/usr/bin:/bin"}
+    started = time.monotonic()
+    try:
+        refusal = agy_version_refusal(str(binary), base_env, CLOSED_PORT)
+    finally:
+        if child_pid_file.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(child_pid_file.read_text(encoding="utf-8").strip()), signal.SIGKILL)
+    elapsed = time.monotonic() - started
+    assert refusal is not None
+    assert "gave no answer within" in refusal
+    # why: the ceiling has to cover one full probe timeout, so only a refusal that waits forever would breach it
+    assert elapsed < 2 * AGY_VERSION_PROBE_TIMEOUT_SECONDS
 
 
 def test_missing_binary_is_refused(tmp_path: Path) -> None:
