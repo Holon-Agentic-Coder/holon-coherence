@@ -77,8 +77,14 @@ print_log_with_timestamps() {
   done
 }
 
+resolve_source_commit() {
+  git -C "$REPO_ROOT" rev-parse --verify --quiet HEAD 2>/dev/null || echo "unknown"
+}
+
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   echo "Starting Docker Buildx Bake build for holon-coherence..."
+
+  export SOURCE_COMMIT="${SOURCE_COMMIT:-$(resolve_source_commit)}"
 
   BAKE_ARGS=("-f" "$REPO_ROOT/docker-bake.hcl")
 
