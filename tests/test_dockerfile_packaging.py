@@ -9,7 +9,7 @@ DOCKERIGNORE_PATH = REPO_ROOT / ".dockerignore"
 DOCKER_BAKE_PATH = REPO_ROOT / "docker-bake.hcl"
 
 EXPECTED_BASE_IMAGE = (
-    "mitmproxy/mitmproxy:12.2.3@sha256:00b77b5d8804c8ad18cb6caefbf9d5849e895e8986c5ce011f4ae30f4385962f"
+    "mitmproxy/mitmproxy:12.3.2@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687"
 )
 EXPECTED_UV_IMAGE = "ghcr.io/astral-sh/uv:0.9.5@sha256:f459f6f73a8c4ef5d69f4e6fbbdb8af751d6fa40ec34b39a1ab469acd6e289b7"
 DIGEST_PATTERN = re.compile(r"@sha256:[0-9a-f]{64}$")
