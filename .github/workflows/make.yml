@@ -120,7 +120,7 @@ jobs:
 
       - name: Install Conda
         if: steps.bookkeeping_gate.outputs.skip != 'true' && steps.macos_gate.outputs.skip != 'true'
-        uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167 # why: v3
+        uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # why: v4.1.0
         with:
           miniforge-version: "latest"
           auto-update-conda: true
