@@ -27,7 +27,7 @@ dependencies = []
 dev = [
     "mitmproxy==12.2.3",
     "pytest==9.1.1",
-    "ruff==0.16.7",
+    "ruff==0.17.8",
     "taskipy>=1.14.1",
     "ty==1.4.0",
 ]
