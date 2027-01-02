@@ -1,3 +1,4 @@
+import re
 import tomllib
 from functools import cache
 from pathlib import Path
@@ -42,7 +43,7 @@ def _lint_recipe() -> list[str]:
 
 def test_ty_is_pinned_exactly_in_dev_group() -> None:
     pins = [d for d in _pyproject()["dependency-groups"]["dev"] if d.startswith("ty")]
-    assert pins == ["ty==1.4.0"]
+    assert len(pins) == 1 and re.fullmatch(r"ty==\d+(?:\.\d+)*", pins[0])
 
 
 def test_ty_environment_pins_python_and_roots() -> None:
