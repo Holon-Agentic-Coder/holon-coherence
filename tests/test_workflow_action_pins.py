@@ -11,7 +11,7 @@ VERIFIED_PINS: dict[str, tuple[str, str]] = {
     "actions/cache": ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6.1.0"),
     "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2"),
     "astral-sh/setup-uv": ("36300bab3f61b84e19f32b6bd26b7897f3c7e951", "v10.4.2"),
-    "conda-incubator/setup-miniconda": ("fc2d68f6413eb2d87b895e92f8584b5b94a10167", "v3"),
+    "conda-incubator/setup-miniconda": ("be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb", "v4.1.0"),
     "docker/setup-qemu-action": ("99012661954931238ded8c8b007157a8430204e1", "v4.4.0"),
     "docker/setup-buildx-action": ("f87e5991a6d7451dcb8d9637bfbc97413f497069", "v4"),
     "crazy-max/ghaction-github-runtime": ("878d8b7a6623bf7103d29f99dc61bf060c1253a5", "v4"),
